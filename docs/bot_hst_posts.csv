@@ -229,3 +229,8 @@ CLUTCH-TARGET-KT,2026-11-27 05:02:34.000,jfq8kt020_drc.fits;jfq8kt010_drc.fits,f
 CLUTCH-TARGET-LS,2026-11-28 12:16:53.000,ifq8ls030_drz.fits,f098m,,skip: no named objects
 47TUC,2026-11-28 10:42:48.000,iffz41010_drc.fits;iffz46010_drc.fits,f300x,,skip: UV only
 CLUTCH-TARGET-KV,2026-11-28 03:54:00.000,jfq8kv010_drc.fits,f606w,,skip: no named objects
+47TUC,2026-11-28 17:00:35.000,iffz45010_drc.fits;iffz44010_drc.fits;iffz42010_drc.fits;iffz43010_drc.fits;iffz41010_drc.fits;iffz46010_drc.fits,f300x,,skip: UV only
+GD-71,2026-11-28 15:44:34.000,ifvo100b0_drc.fits;ifvo10030_drc.fits;ifvo100e0_drc.fits;ifvo10080_drc.fits;ifvo10090_drc.fits;ifvo10040_drc.fits;ifvo100d0_drc.fits;ifvo100a0_drc.fits;ifvo10070_drc.fits;ifvo100c0_drc.fits;ifvo10060_drc.fits;ifvo10050_drc.fits;ifvo10020_drc.fits;ifvo10010_drc.fits,f814w;f555w;f218w,,skip: no named objects
+CLUTCH-TARGET-LT,2026-11-28 14:01:14.000,ifq8lt030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-LS,2026-11-28 13:50:16.000,jfq8ls010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-LS,2026-11-28 12:58:36.000,ifq8ls040_drc.fits;ifq8ls030_drz.fits,f098m;f275w,,skip: no named objects
