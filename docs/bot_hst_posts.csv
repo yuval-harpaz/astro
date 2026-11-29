@@ -243,3 +243,7 @@ CLUTCH-TARGET-KW,2026-11-29 02:45:17.000,jfq8kw020_drc.fits;jfq8kw010_drc.fits,f
 CLUTCH-TARGET-KW,2026-11-29 00:53:52.000,ifq8kw040_drc.fits;ifq8kw030_drz.fits,f098m;f275w,,skip: no named objects
 NGC-4473,2026-11-29 02:01:09.000,ifey17010_drc.fits,f275w,,skip: UV only
 EM-AS-209,2026-11-29 01:52:10.000,ifpr10010_drz.fits;ifpr09010_drz.fits,f125w,,skip: no named objects
+NGC-4473,2026-11-29 12:04:43.000,ifey18010_drc.fits;ifey17010_drc.fits,f275w,,skip: UV only
+CLUTCH-TARGET-LX,2026-11-29 11:47:38.000,jfq8lx010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-LV,2026-11-29 08:09:39.000,ifq8lv030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-LU,2026-11-29 06:59:27.000,ifq8lu040_drc.fits;ifq8lu030_drz.fits,f098m;f275w,,skip: no named objects
