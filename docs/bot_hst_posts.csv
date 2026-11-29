@@ -247,3 +247,11 @@ NGC-4473,2026-11-29 12:04:43.000,ifey18010_drc.fits;ifey17010_drc.fits,f275w,,sk
 CLUTCH-TARGET-LX,2026-11-29 11:47:38.000,jfq8lx010_drc.fits,f606w,,skip: no named objects
 CLUTCH-TARGET-LV,2026-11-29 08:09:39.000,ifq8lv030_drz.fits,f098m,,skip: no named objects
 CLUTCH-TARGET-LU,2026-11-29 06:59:27.000,ifq8lu040_drc.fits;ifq8lu030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-LY,2026-11-29 16:19:01.000,jfq8ly010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-LY,2026-11-29 15:46:40.000,ifq8ly040_drc.fits;ifq8ly030_drz.fits,f098m;f275w,,skip: no named objects
+47TUC,2026-11-29 14:52:58.000,iffz47010_drc.fits;iffz45010_drc.fits;iffz44010_drc.fits;iffz42010_drc.fits;iffz43010_drc.fits;iffz41010_drc.fits;iffz46010_drc.fits,f300x,,skip: UV only
+CLUTCH-TARGET-LX,2026-11-29 14:02:54.000,ifq8lx040_drc.fits;ifq8lx030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-LV,2026-11-29 12:56:34.000,jfq8lv020_drc.fits;jfq8lv010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-LV,2026-11-29 09:42:35.000,ifq8lv040_drc.fits;ifq8lv030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-LW,2026-11-29 12:36:51.000,jfq8lw010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-LW,2026-11-29 10:22:50.000,ifq8lw040_drc.fits;ifq8lw030_drz.fits,f098m;f275w,,skip: no named objects
