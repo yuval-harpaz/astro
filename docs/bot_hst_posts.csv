@@ -260,3 +260,13 @@ CLUTCH-TARGET-KX,2026-11-29 22:42:18.000,ifq8kx040_drc.fits,f275w,,skip: UV only
 CLUTCH-TARGET-KY,2026-11-29 23:46:31.000,ifq8ky040_drc.fits,f275w,,skip: UV only
 GD-153,2026-11-29 21:53:45.000,ifvo02ypq_drz.fits,f300x,,skip: UV only
 CLUTCH-TARGET-LX,2026-11-29 17:25:17.000,jfq8lx020_drc.fits;jfq8lx010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-MA,2026-11-30 06:18:14.000,ifq8ma030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-LZ,2026-11-30 05:33:52.000,jfq8lz020_drc.fits;jfq8lz010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-LZ,2026-11-30 03:30:09.000,ifq8lz040_drc.fits;ifq8lz030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-KY,2026-11-30 05:30:13.000,jfq8ky020_drc.fits;jfq8ky010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-KY,2026-11-29 23:46:31.000,ifq8ky040_drc.fits;ifq8ky030_drz.fits,f098m;f275w,,skip: no named objects
+NGC-4473,2026-11-30 04:39:21.000,ifey19010_drc.fits;ifey19bgq_drc.fits;ifey18010_drc.fits;ifey17010_drc.fits,f390w;f275w,NGC 4473,https://bsky.app/profile/astrobothst.bsky.social/post/3n3j5pum5xs2j
+N300-C,2026-11-30 03:42:55.000,if9s39iiq_drc.fits;if9s39imq_drc.fits;if9s39ieq_drz.fits;if9s39ibq_drz.fits,f160w;f110w;f555w,,skip: no named objects
+ESO339-G011,2026-11-30 03:28:43.000,ifoc11020_drz.fits;ifoc11030_drz.fits;ifoc11010_drz.fits,f160w;f130n;f110w,ESO 339-11,https://bsky.app/profile/astrobothst.bsky.social/post/3n3j5qh67qf2j
+CLUTCH-TARGET-KX,2026-11-29 22:42:18.000,ifq8kx040_drc.fits;ifq8kx030_drz.fits,f098m;f275w,,skip: no named objects
+GD-153,2026-11-29 21:57:35.000,ifvo020a0_drc.fits;ifvo02010_drc.fits;ifvo02050_drc.fits;ifvo02070_drc.fits;ifvo020b0_drc.fits;ifvo02090_drc.fits;ifvo02060_drc.fits;ifvo020c0_drc.fits;ifvo02080_drc.fits;ifvo02020_drc.fits;ifvo02040_drc.fits;ifvo02030_drc.fits;ifvo02ypq_drz.fits,f814w;f555w;f218w,,skip: no named objects
