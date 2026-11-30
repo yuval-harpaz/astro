@@ -643,6 +643,229 @@ def miri_bg_arcsec(name):
     return MIRI_BG_ARCSEC.get(m.group(1)) if m else None
 
 
+# ---------- saturated MIRI cores from the raw ramps (uncal) ----------
+# The pipeline leaves NaN where a pixel saturates early in the ramp, but the first frame of each integration is often
+# still unsaturated there (Apep F770W-F2550W). Only frames 1-2 of each integration are read (HTTP range requests,
+# only the detector rows that see the holes), so memory stays small whatever the size of the uncal files.
+#   bias = 2 f1 - f2 (MIRI frames are equally spaced; the dithers move the source, so other exposures give the bias
+#   under it), rate1 = (f1 - bias) / TFRAME, sampled onto the layer grid with each exposure's WCS (cal SCI header, SIP),
+#   median over exposures, scaled to the layer in a ring around the holes and pasted into the holes.
+UNCAL_SAT = 55000.   # raw DN: f1, f2 below this for the bias estimate
+UNCAL_SAT1 = 61800.  # raw DN: f1 below this for the fill (the ramp tops out at ~62000; above ~55000 it is nonlinear, fine for a picture)
+UNCAL_MAX_INTS = 4   # integrations read per exposure
+UNCAL_MAX_EXP = 40   # exposures read per layer
+UNCAL = {}           # state of the layer being filled
+
+
+def is_miri(name):
+    return '_miri_' in os.path.basename(name).lower()
+
+
+def uncal_start(name, buf, ny, nx, header_text, factor):
+    """Find the enclosed NaN holes of a MIRI layer (binned data, before fill). Returns the number of hole pixels
+    (0 = nothing to do). Keeps the sky positions of a box around the holes for uncal_rows."""
+    UNCAL.clear()
+    if hasattr(buf, 'to_py'):
+        buf = buf.to_py()
+    data = np.frombuffer(buf, dtype=np.float32).reshape(int(ny), int(nx)) if not isinstance(buf, np.ndarray) else buf
+    fin = np.isfinite(data) & (data != 0)
+    holes = ndimage.binary_fill_holes(fin) & ~fin
+    lab, n = label(holes)
+    if not n:
+        return 0
+    # saturated cores: holes of >= 4 pixels with a bright rim (not mosaic-edge gaps or bad pixels in faint sky)
+    size = ndimage.sum(holes, lab, np.arange(1, n + 1))
+    rim = ndimage.binary_dilation(holes, iterations=2) & fin
+    bright = np.nanpercentile(data[fin], 95)
+    rim_level = ndimage.median(np.where(rim, data, np.nan), ndimage.grey_dilation(lab, size=5) * rim, np.arange(1, n + 1))
+    keep = 1 + np.nonzero((size >= 4) & (np.asarray(rim_level) > bright))[0]
+    if not len(keep):
+        return 0
+    holes = np.isin(lab, keep)
+    sl = ndimage.find_objects(lab)
+    ext = max(max(sl[i - 1][0].stop - sl[i - 1][0].start, sl[i - 1][1].stop - sl[i - 1][1].start) for i in keep)
+    ys, xs = np.nonzero(holes)
+    pad = int(max(6, 0.5 * ext))
+    y0, y1 = max(ys.min() - pad, 0), min(ys.max() + pad + 1, int(ny))
+    x0, x1 = max(xs.min() - pad, 0), min(xs.max() + pad + 1, int(nx))
+    wcs = binned_wcs(header_text, int(factor))
+    gy, gx = np.mgrid[y0:y1, x0:x1]
+    ra, dec = wcs.wcs_pix2world(gx.ravel(), gy.ravel(), 0)
+    UNCAL.update(name=name, box=(y0, y1, x0, x1), holes=holes[y0:y1, x0:x1], ra=ra, dec=dec, exp={}, rows=None)
+    return int(holes.sum())
+
+
+def uncal_members(header_text, buf):
+    """Exposures of an i2d from its HDRTAB extension: list of [base name, TFRAME], e.g.
+    ['jw05842001001_05101_00001_mirimage', 2.775]."""
+    if hasattr(buf, 'to_py'):
+        buf = buf.to_py()
+    text = header_text + ' ' * (-len(header_text) % 2880)
+    raw = bytes(buf)
+    tab = fits.BinTableHDU.fromstring(text.encode('ascii') + raw + b'\0' * (-len(raw) % 2880)).data
+    out, seen = [], set()
+    for i in range(len(tab)):
+        base = '_'.join(str(tab['FILENAME'][i]).split('_')[:4])
+        if base in seen or not base.startswith('jw'):
+            continue
+        seen.add(base)
+        out.append([base, float(tab['TFRAME'][i])])
+    return out[:UNCAL_MAX_EXP]
+
+
+def uncal_url(base, kind):
+    return f'{S3}{base[:7]}/{base[:13]}/{base}_{kind}.fits'
+
+
+def uncal_rows(base, cal_sci_header_text, tframe):
+    """Detector rows [y0, y1) of exposure base that see the box around the holes, or None."""
+    hdr = fits.Header.fromstring(cal_sci_header_text)
+    w = WCS(hdr)
+    try:
+        x, y = w.all_world2pix(UNCAL['ra'], UNCAL['dec'], 0, quiet=True)
+    except Exception:
+        x, y = w.wcs_world2pix(UNCAL['ra'], UNCAL['dec'], 0)
+    nx, ny = int(hdr['NAXIS1']), int(hdr['NAXIS2'])
+    inside = (x > -1) & (x < nx) & (y > -1) & (y < ny)
+    if not inside.any():
+        return None
+    UNCAL['exp'][base] = dict(x=x.astype(np.float32), y=y.astype(np.float32), tframe=float(tframe), nx=nx, ny=ny, s1=None, n1=None)
+    return [int(max(np.floor(y[inside].min()) - 2, 0)), int(min(np.ceil(y[inside].max()) + 3, ny))]
+
+
+def uncal_has(base):
+    return base in UNCAL.get('exp', {})
+
+
+def uncal_clear():
+    UNCAL.clear()
+    gc.collect()
+
+
+def uncal_set_rows(y0, y1, nx):
+    UNCAL['rows'] = (int(y0), int(y1))
+    UNCAL['bsum'] = np.zeros((int(y1) - int(y0), int(nx)), np.float32)
+    UNCAL['bcnt'] = np.zeros((int(y1) - int(y0), int(nx)), np.uint16)
+
+
+def _u16(buf, shape):
+    if hasattr(buf, 'to_py'):
+        buf = buf.to_py()
+    return (np.frombuffer(bytes(buf), '>u2') ^ 0x8000).reshape(shape).astype(np.float32)  # int16 with BZERO 32768
+
+
+def uncal_add(base, f1buf, f2buf):
+    """Frames 1 and 2 (raw bytes of rows UNCAL['rows']) of one integration of exposure base."""
+    y0, y1 = UNCAL['rows']
+    e = UNCAL['exp'][base]
+    f1, f2 = _u16(f1buf, (y1 - y0, e['nx'])), _u16(f2buf, (y1 - y0, e['nx']))
+    ok = (f1 < UNCAL_SAT) & (f2 < UNCAL_SAT)
+    UNCAL['bsum'][ok] += (2 * f1 - f2)[ok]
+    UNCAL['bcnt'][ok] += 1
+    ok1 = f1 < UNCAL_SAT1
+    if e['s1'] is None:
+        e['s1'] = np.zeros(f1.shape, np.float32); e['n1'] = np.zeros(f1.shape, np.uint16)
+    e['s1'][ok1] += f1[ok1]
+    e['n1'][ok1] += 1
+
+
+def uncal_fill(buf, ny, nx):
+    """Paste the frame-1 image into the holes of the layer (binned data, as given to uncal_start).
+    Returns (filled data bytes, holes before, holes after, ring scale)."""
+    if hasattr(buf, 'to_py'):
+        buf = buf.to_py()
+    data = np.frombuffer(buf, dtype=np.float32).reshape(int(ny), int(nx)).copy() if not isinstance(buf, np.ndarray) else buf.copy()
+    y0r, y1r = UNCAL['rows']
+    with np.errstate(all='ignore'):
+        bias = UNCAL['bsum'] / UNCAL['bcnt']
+    bias[UNCAL['bcnt'] == 0] = np.nan
+    col = np.nanmedian(bias, axis=0)  # pixels saturated in every exposure: median of the column
+    col[np.isnan(col)] = np.nanmedian(bias)
+    bias = np.where(np.isnan(bias), col[None, :], bias)
+    y0, y1, x0, x1 = UNCAL['box']
+    shape = (y1 - y0, x1 - x0)
+    samples = []
+    for base, e in UNCAL['exp'].items():
+        if e['s1'] is None:
+            continue
+        with np.errstate(all='ignore'):
+            r1 = (e['s1'] / e['n1'] - bias) / e['tframe']
+        r1[e['n1'] == 0] = np.nan
+        if e['nx'] == 1032:  # full frame: coronagraph / LRS area left of column 361, reference columns at the right
+            r1[:, :361] = np.nan
+            r1[:, 1028:] = np.nan
+        s = map_coordinates(r1, [e['y'] - y0r, e['x']], order=1, cval=np.nan, prefilter=False)
+        samples.append(s.reshape(shape).astype(np.float32))
+        e['s1'] = e['n1'] = None
+    UNCAL['bsum'] = UNCAL['bcnt'] = None
+    holes = UNCAL['holes']
+    if not samples:
+        return data.tobytes(), int(holes.sum()), int(holes.sum()), float('nan')
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        comb = np.nanmedian(np.array(samples), axis=0)
+    del samples
+    box = data[y0:y1, x0:x1]
+    ring = ndimage.binary_dilation(holes, iterations=3) & ~holes & np.isfinite(box) & (box != 0) & np.isfinite(comb) & (comb > 0)
+    if ring.sum() < 5:
+        return data.tobytes(), int(holes.sum()), int(holes.sum()), float('nan')
+    k = float(np.median(box[ring] / comb[ring]))
+    put = holes & np.isfinite(comb)
+    box[put] = k * comb[put]
+    return data.tobytes(), int(holes.sum()), int((holes & ~put).sum()), k
+
+
+def uncal_local(name, data, header_text, factor):
+    """Same as the browser (color_lab_worker.js uncalFill), with urllib: returns data with the holes filled."""
+    t = time.time()
+    n = uncal_start(name, data, data.shape[0], data.shape[1], header_text, factor)
+    if not n:
+        step(f'{short(name)}: raw frames: no saturated holes')
+        return data
+    url = s3url(name)
+    off = 0
+    for ext in range(12):
+        text, hdr, start, size = _read_header(url, off)
+        if hdr.get('EXTNAME', '').strip() == 'HDRTAB':
+            break
+        off = start + int(np.ceil(size / 2880)) * 2880
+    else:
+        step(f'{short(name)}: raw frames: no list of exposures (HDRTAB)')
+        return data
+    members = uncal_members(text, _get(url, start, start + size - 1))
+    rows = []
+    for base, tframe in members:
+        cu = uncal_url(base, 'cal')
+        _, _, s0, z0 = _read_header(cu, 0)
+        ctext, _, _, _ = _read_header(cu, s0 + int(np.ceil(z0 / 2880)) * 2880)
+        r = uncal_rows(base, ctext, tframe)
+        if r:
+            rows.append(r)
+    if not rows:
+        step(f'{short(name)}: raw frames: no exposure covers the holes')
+        return data
+    y0, y1 = min(r[0] for r in rows), max(r[1] for r in rows)
+    nxd = next(iter(UNCAL['exp'].values()))['nx']
+    uncal_set_rows(y0, y1, nxd)
+    nbytes = 0
+    for base in list(UNCAL['exp']):
+        uu = uncal_url(base, 'uncal')
+        _, _, s0, z0 = _read_header(uu, 0)
+        _, h1, d1, _ = _read_header(uu, s0 + int(np.ceil(z0 / 2880)) * 2880)
+        fx, fy, ng, ni = h1['NAXIS1'], h1['NAXIS2'], h1['NAXIS3'], h1['NAXIS4']
+        for i in range(min(ni, UNCAL_MAX_INTS)):
+            a = d1 + (i * ng) * fy * fx * 2
+            f1 = _get(uu, a + y0 * fx * 2, a + y1 * fx * 2 - 1)
+            f2 = _get(uu, a + (fy + y0) * fx * 2, a + (fy + y1) * fx * 2 - 1)
+            uncal_add(base, f1, f2)
+            nbytes += len(f1) + len(f2)
+    out, before, after, k = uncal_fill(data, data.shape[0], data.shape[1])
+    step(f'{short(name)}: raw frames: {len(UNCAL["exp"])} exposures, rows {y0}-{y1}, {nbytes / 2 ** 20:.0f} MB; '
+         f'saturated hole pixels {before} -> {after}, scale {k:.3g}, {time.time() - t:.1f}s')
+    UNCAL.clear()
+    return np.frombuffer(out, np.float32).reshape(data.shape).copy()
+
+
 def _add(name, data, header_text, factor, fill, mask=None, bg=True):
     """mask: fraction of cosmic-ray pixels per pixel of data (read_sci), kept as layer 'cosmic' (see reproject_to).
     bg: subtract the low spatial frequency background of MIRI images (MIRI_BG_ARCSEC)."""
@@ -1196,12 +1419,14 @@ def brightness_contrast(rgb, brightness=0, contrast=0):
     return lut[rgb]
 
 
-def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='', cosmic=True, bg=True, **opts):
+def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='', cosmic=True, bg=True, uncal=False, **opts):
     """Stand-alone: download, process and save a jpg. max_mp=0 means full resolution. opts: see compose_rgb."""
     reset_clock()
     set_filters(opts.get('filters'))
     for name in dict.fromkeys(list(red) + list(green) + list(blue)):
         data, text, f, mask = read_sci(name, max_mp, cosmic)
+        if uncal and is_miri(name):
+            data = uncal_local(name, data, text, f)
         _add(name, data, text, f, fill, mask, bg)
     names = list(dict.fromkeys(list(red) + list(green) + list(blue)))
     size_report(names, opts.get('ref') if opts.get('ref') in names else names[0], max_mp)

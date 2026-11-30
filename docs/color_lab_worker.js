@@ -185,6 +185,73 @@ async function readSci(fname, maxMP, cosmic) {
   return { data: out, ny: oy, nx: ox, header: hdr.text, factor: f, moving, crmask };
 }
 
+// Saturated MIRI cores from the raw ramps (color_lab.uncal_*): frames 1-2 of each integration, only the detector rows
+// that see the holes, read with range requests from the uncal files of the exposures listed in the i2d HDRTAB.
+const uncalUrl = (base, kind) => `${S3}${base.slice(0, 7)}/${base.slice(0, 13)}/${base}_${kind}.fits`;
+const nextHdu = (h) => h.dataStart + Math.ceil(h.dataSize / BLOCK) * BLOCK;
+
+async function pool(items, n, fn) {  // run fn over items, at most n at a time
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); }
+  }));
+  return out;
+}
+
+async function uncalFill(fname, L) {
+  const s = shortName(fname), t = performance.now();
+  const cl = py.pyimport('color_lab');
+  try {
+    const nHole = cl.uncal_start(fname, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor);
+    if (!nHole) { step(`${s}: saturated cores: none`); return; }
+    const url = s3url(fname);
+    let h = null, off = 0;
+    for (let ext = 0; ext < 12; ext++) {
+      h = await readHeader(url, off);
+      if (ext > 0 && h.cards.EXTNAME === 'HDRTAB') break;
+      off = nextHdu(h); h = null;
+    }
+    if (!h) { step(`${s}: saturated cores: no list of exposures (HDRTAB)`); return; }
+    const tab = await getRange(url, h.dataStart, h.dataStart + h.dataSize - 1);
+    const mp = cl.uncal_members(h.text, tab); const members = mp.toJs(); mp.destroy();
+    step(`${s}: saturated cores: ${nHole} empty pixels, reading the positions of ${members.length} exposures`);
+    const cals = await pool(members, 6, async ([base]) => { const u = uncalUrl(base, 'cal'); return (await readHeader(u, nextHdu(await readHeader(u, 0)))).text; });
+    let y0 = Infinity, y1 = -Infinity, nx = 0;
+    members.forEach(([base, tframe], i) => {
+      const r = cl.uncal_rows(base, cals[i], tframe);
+      if (r) { const [a, b] = r.toJs(); r.destroy(); y0 = Math.min(y0, a); y1 = Math.max(y1, b); nx = parseInt(cals[i].match(/NAXIS1  =\s*(\d+)/)[1]); }
+    });
+    if (!nx) { step(`${s}: saturated cores: no exposure covers them`); return; }
+    cl.uncal_set_rows(y0, y1, nx);
+    const bases = members.map(m => m[0]).filter(b => cl.uncal_has(b));
+    const maxInts = cl.UNCAL_MAX_INTS;
+    let bytes = 0, done = 0;
+    await pool(bases, 4, async (base) => {
+      const u = uncalUrl(base, 'uncal');
+      const h1 = await readHeader(u, nextHdu(await readHeader(u, 0)));
+      const fx = parseInt(h1.cards.NAXIS1), fy = parseInt(h1.cards.NAXIS2), ng = parseInt(h1.cards.NAXIS3), ni = parseInt(h1.cards.NAXIS4);
+      for (let i = 0; i < Math.min(ni, maxInts); i++) {
+        const a = h1.dataStart + i * ng * fy * fx * 2;
+        const [f1, f2] = await Promise.all([getRange(u, a + y0 * fx * 2, a + y1 * fx * 2 - 1), getRange(u, a + (fy + y0) * fx * 2, a + (fy + y1) * fx * 2 - 1)]);
+        cl.uncal_add(base, f1, f2);
+        bytes += f1.length + f2.length;
+      }
+      post('progress', { fname, frac: ++done / bases.length });
+    });
+    const res = cl.uncal_fill(new Uint8Array(L.data.buffer), L.ny, L.nx);
+    const [buf, before, after, k] = res.toJs(); res.destroy();
+    L.data = new Float32Array(buf.slice().buffer);
+    step(`${s}: saturated cores from the first raw frame of ${bases.length} exposures (rows ${y0}-${y1}, ${(bytes / 1048576).toFixed(0)} MB): ` +
+      `empty pixels ${before} → ${after}, ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    if (L.moving) step(`${s}: moving target: the raw frames are placed by their sky coordinates and may be offset`);
+  } catch (e) {
+    log(`${s}: saturated cores failed (${e.message}), left as holes`);
+  } finally {
+    cl.uncal_clear(); cl.destroy();
+  }
+}
+
 async function init() {
   const t0 = performance.now();
   log('loading Python (Pyodide) + numpy, scipy, astropy…');
@@ -207,7 +274,7 @@ self.onmessage = async (ev) => {
   let cl = null;
   try {
     if (cmd === 'compose') {
-      const { red, green, blue, maxMP, fill, cosmic, bg, opts } = ev.data;
+      const { red, green, blue, maxMP, fill, cosmic, bg, uncal, opts } = ev.data;
       let names = [...new Set([...red, ...green, ...blue])];
       const ref = names.includes(opts.ref) ? opts.ref : names[0];  // reference grid (same rule as compose())
       names = [ref, ...names.filter(n => n !== ref)];
@@ -215,9 +282,9 @@ self.onmessage = async (ev) => {
       FILTERS = { ...FILTERS, ...(opts.filters || {}) };
       const pf = py.toPy(opts.filters || {}); cl.set_filters(pf); pf.destroy();
       t0 = performance.now(); cl.reset_clock();
-      const key = JSON.stringify({ maxMP, fill, cosmic: !!cosmic, bg: !!bg });
+      const key = JSON.stringify({ maxMP, fill, cosmic: !!cosmic, bg: !!bg, uncal: !!uncal });
       if (cacheKey !== key) {
-        if (cacheKey !== null) log('size / fill holes / cosmic rays / MIRI background changed: processing from scratch');
+        if (cacheKey !== null) log('size / fill holes / cosmic rays / MIRI background / saturated cores changed: processing from scratch');
         cl.clear(); cacheKey = key;
       }
       cl.forget(py.toPy(names));
@@ -225,6 +292,7 @@ self.onmessage = async (ev) => {
       for (const n of names) {
         if (cl.has_layer(n)) { step(`${shortName(n)}: using cached layer`); continue; }
         const L = await readSci(n, maxMP, !!cosmic);
+        if (uncal && /_miri_/i.test(n.split('/').pop())) await uncalFill(n, L);
         cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null, !!bg);
         cl.set_moving(n, L.moving);
         if (L.moving) step(`${shortName(n)}: moving target`);
