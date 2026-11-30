@@ -272,3 +272,5 @@ CLUTCH-TARGET-KX,2026-11-29 22:42:18.000,ifq8kx040_drc.fits;ifq8kx030_drz.fits,f
 GD-153,2026-11-29 21:57:35.000,ifvo020a0_drc.fits;ifvo02010_drc.fits;ifvo02050_drc.fits;ifvo02070_drc.fits;ifvo020b0_drc.fits;ifvo02090_drc.fits;ifvo02060_drc.fits;ifvo020c0_drc.fits;ifvo02080_drc.fits;ifvo02020_drc.fits;ifvo02040_drc.fits;ifvo02030_drc.fits;ifvo02ypq_drz.fits,f814w;f555w;f218w,,skip: no named objects
 CLUTCH-TARGET-MA,2026-11-30 11:41:20.000,ifq8ma040_drc.fits;ifq8ma030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-MA,2026-11-30 07:37:06.000,jfq8ma010_drc.fits,f606w,,skip: no named objects
+J1802+4523,2026-11-30 15:07:51.000,ifpta7leq_drz.fits,f105w,,skip: no named objects
+CLUTCH-TARGET-MA,2026-11-30 10:09:08.000,jfq8ma020_drc.fits;jfq8ma010_drc.fits,f606w;f435w,,skip: no named objects
