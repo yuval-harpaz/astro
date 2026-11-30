@@ -21,6 +21,7 @@ import matplotlib
 import numpy as np
 from pathlib import Path
 from scipy.ndimage import median_filter
+from scipy import ndimage
 from scipy.signal import medfilt
 from bot_grabber import level_adjust, nanmask, get_JWST_products_from
 import pickle
@@ -2216,6 +2217,46 @@ def smooth_background(img, block, prct=20):
 def subtract_smooth(img, block, prct=20):
     """img minus its low-frequency background (smooth_background); NaN stays NaN."""
     return img - smooth_background(img, block, prct)
+
+
+MOSAIC_ARCSEC = 250  # footprint larger than this (MIRI imager field ~74" x 113"): a mosaic of many tiles
+
+
+def wide_background(img, frac=0.1, prct=20):
+    """Large mosaics: the many tiles average the detector wash into a broad rise (e.g. NGC-300 F2100W, bottom right).
+    Sky floor (prct percentile) in cells of 2% of the mosaic, then a NaN-aware Gaussian of sigma = frac x the mosaic
+    size, so only the broad rise is removed and faint diffuse emission is left alone."""
+    ny, nx = img.shape
+    fin = np.isfinite(img)
+    ys, xs = np.nonzero(fin.any(1))[0], np.nonzero(fin.any(0))[0]
+    if not len(ys):
+        return np.zeros(img.shape, np.float32)
+    size = max(ys[-1] - ys[0], xs[-1] - xs[0]) + 1
+    cell = max(4, int(size * 0.02))
+    by, bx = -(-ny // cell), -(-nx // cell)
+    pad = np.full((by * cell, bx * cell), np.nan, np.float32)
+    pad[:ny, :nx] = img
+    blocks = pad.reshape(by, cell, bx, cell).transpose(0, 2, 1, 3).reshape(by, bx, -1)
+    good = np.isfinite(blocks).mean(-1) > 0.3
+    grid = np.zeros((by, bx), np.float32)
+    grid[good] = np.nanpercentile(blocks[good], prct, axis=-1)
+    del pad, blocks
+    s = frac * size / cell
+    with np.errstate(all='ignore'):
+        sm = ndimage.gaussian_filter(grid, s, mode='constant') / np.maximum(ndimage.gaussian_filter(good.astype(np.float32), s, mode='constant'), 1e-6)
+    bg = ndimage.zoom(sm, cell, order=1, mode='nearest')[:ny, :nx]
+    return ndimage.gaussian_filter(bg, cell / 2, mode='nearest').astype(np.float32)
+
+
+def miri_background(img, block, pixscale_arcsec):
+    """Background to subtract from a MIRI image (zeros outside the footprint as NaN): wide_background for large
+    mosaics, smooth_background(block) otherwise. Returns (background, description)."""
+    fin = np.isfinite(img)
+    ys, xs = np.nonzero(fin.any(1))[0], np.nonzero(fin.any(0))[0]
+    extent = (max(ys[-1] - ys[0], xs[-1] - xs[0]) + 1) * pixscale_arcsec if len(ys) else 0
+    if extent > MOSAIC_ARCSEC:
+        return wide_background(img), f'mosaic {extent / 60:.1f}\', broad Gaussian of 10%'
+    return smooth_background(img, block), f'{block} px blocks'
 
 
 def miri_bg_block(fname, pixscale_arcsec):

@@ -249,7 +249,7 @@ else:
                         block = miri_bg_block(fn, pixscale)
                         if block:
                             sky = np.where(img == 0, np.nan, img)  # zeros outside the footprint are not sky
-                            img = img - smooth_background(sky, block)
+                            img = img - miri_background(sky, block, pixscale)[0]
                         img = level_adjust(img, factor=2)
                         layers[:, :, jj] = img
                     if len(group_files) == 2:
