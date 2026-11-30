@@ -207,7 +207,7 @@ self.onmessage = async (ev) => {
   let cl = null;
   try {
     if (cmd === 'compose') {
-      const { red, green, blue, maxMP, fill, cosmic, opts } = ev.data;
+      const { red, green, blue, maxMP, fill, cosmic, bg, opts } = ev.data;
       let names = [...new Set([...red, ...green, ...blue])];
       const ref = names.includes(opts.ref) ? opts.ref : names[0];  // reference grid (same rule as compose())
       names = [ref, ...names.filter(n => n !== ref)];
@@ -215,9 +215,9 @@ self.onmessage = async (ev) => {
       FILTERS = { ...FILTERS, ...(opts.filters || {}) };
       const pf = py.toPy(opts.filters || {}); cl.set_filters(pf); pf.destroy();
       t0 = performance.now(); cl.reset_clock();
-      const key = JSON.stringify({ maxMP, fill, cosmic: !!cosmic });
+      const key = JSON.stringify({ maxMP, fill, cosmic: !!cosmic, bg: !!bg });
       if (cacheKey !== key) {
-        if (cacheKey !== null) log('size / fill holes / cosmic rays changed: processing from scratch');
+        if (cacheKey !== null) log('size / fill holes / cosmic rays / MIRI background changed: processing from scratch');
         cl.clear(); cacheKey = key;
       }
       cl.forget(py.toPy(names));
@@ -225,7 +225,7 @@ self.onmessage = async (ev) => {
       for (const n of names) {
         if (cl.has_layer(n)) { step(`${shortName(n)}: using cached layer`); continue; }
         const L = await readSci(n, maxMP, !!cosmic);
-        cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null);
+        cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null, !!bg);
         cl.set_moving(n, L.moving);
         if (L.moving) step(`${shortName(n)}: moving target`);
         post('mem', memInfo());

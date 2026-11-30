@@ -164,6 +164,7 @@ chosen_targets = new_targets[include]
 # sec_latest = max(t_obs_release[include])
 deband = False
 bsky = True
+NEWS_URL = 'https://yuval-harpaz.github.io/astro/jwst_latest_release.html'
 if len(chosen_targets) == 0:
     print('no new targets for color processing')
 else:
@@ -243,6 +244,12 @@ else:
                             img = transform.resize(img, [layers.shape[0], layers.shape[1]])
                             # hdu.close()
                         # os.remove('data/tmp/' + fn)
+                        # MIRI: subtract the low spatial frequency background (smooth washes), block size per filter
+                        pixscale = np.sqrt(np.abs(np.linalg.det(WCS(hdr0).pixel_scale_matrix))) * 3600 * hdr0['NAXIS1'] / layers.shape[1]
+                        block = miri_bg_block(fn, pixscale)
+                        if block:
+                            sky = np.where(img == 0, np.nan, img)  # zeros outside the footprint are not sky
+                            img = img - smooth_background(sky, block)
                         img = level_adjust(img, factor=2)
                         layers[:, :, jj] = img
                     if len(group_files) == 2:
@@ -262,18 +269,18 @@ else:
                         filt_str = ', '.join(filt[irgb].astype(int).astype(str))
                         toot = f"\U0001F916 image processing for #JWST \U0001F52D data ({target}). RGB Filters: {filt_str}"
                         toot = toot + f"\nPI: {info['PI_NAME']}, program {info['PROGRAM']}. CRVAL: {np.round(hdr0['CRVAL1'], 6)}, {np.round(hdr0['CRVAL2'], 6)}"
-                        toot = toot+'\nCredits: NASA, ESA, CSA, STScI.'
+                        news = '\nTake a look at the news page.'  # "news page" links to NEWS_URL, like the HST bot
                         blim = 250  # should be 300 limit but failed once
-                        txt = toot
-                        if len(txt) > blim:
-                            txt = txt[:blim]
+                        txt = toot + '\nCredits: NASA, ESA, CSA, STScI.' + news
+                        if len(txt) > blim:  # drop credits first, then shorten the body; the news line stays
+                            txt = toot[:blim - len(news)] + news
                         masto, loc = connect_bot()
                     except:
                         print(f'failed preparing toot for {target}')
                         goon = False
                 if goon:
                     # success = ''
-                    post = post_image(txt, 'data/tmp/tmprs.jpg', mastodon=True, bluesky=bsky)
+                    post = post_image(txt, 'data/tmp/tmprs.jpg', mastodon=True, bluesky=bsky, links={'news page': NEWS_URL})
                     if 'masto' in post.keys():
                         url = post['masto']['url']+';'
                     else:

@@ -561,7 +561,7 @@ def binned_wcs(header_text, factor):
     return wcs
 
 
-def add_layer(name, buf, ny, nx, header_text, factor, fill=True, mask=None):
+def add_layer(name, buf, ny, nx, header_text, factor, fill=True, mask=None, bg=True):
     """buf: bytes-like (or Pyodide JsProxy of a Uint8Array) of native float32, row-major (ny, nx).
     mask: same layout, fraction of cosmic-ray pixels per block (None = not cleaned)."""
     if hasattr(buf, 'to_py'):
@@ -571,7 +571,7 @@ def add_layer(name, buf, ny, nx, header_text, factor, fill=True, mask=None):
         if hasattr(mask, 'to_py'):
             mask = mask.to_py()
         mask = np.frombuffer(mask, dtype=np.float32).reshape(int(ny), int(nx)).copy()
-    _add(name, data, header_text, int(factor), fill, mask)
+    _add(name, data, header_text, int(factor), fill, mask, bool(bg))
     return data.nbytes
 
 
@@ -601,8 +601,51 @@ def skip_cosmic(name, hdr, detector=''):
     return None
 
 
-def _add(name, data, header_text, factor, fill, mask=None):
-    """mask: fraction of cosmic-ray pixels per pixel of data (read_sci), kept as layer 'cosmic' (see reproject_to)."""
+# ---------- low spatial frequency background (MIRI), same as astro_utils.smooth_background ----------
+# block size in arcsec per MIRI filter; None = leave the filter as is. Long wavelengths carry smooth washes
+# (tile offsets, thermal background) that tint whole regions, e.g. NGC-300 F2100W, SN-2008S F1500W.
+MIRI_BG_ARCSEC = {'f560w': None, 'f770w': None, 'f1000w': 60, 'f1130w': 60, 'f1280w': 60,
+                  'f1500w': 30, 'f1800w': 30, 'f2100w': 30, 'f2550w': 30}
+
+
+def smooth_background(img, block, prct=20):
+    """Per block of block x block pixels the prct percentile of its finite pixels (the sky floor between structures,
+    so bright nebulae are not taken as background), empty blocks filled from neighbours, 3x3 median, then
+    interpolated and smoothed back to the image size."""
+    block = max(int(block), 2)
+    ny, nx = img.shape
+    by, bx = -(-ny // block), -(-nx // block)
+    pad = np.full((by * block, bx * block), np.nan, np.float32)
+    pad[:ny, :nx] = img
+    blocks = pad.reshape(by, block, bx, block).transpose(0, 2, 1, 3).reshape(by, bx, -1)
+    good = np.isfinite(blocks).mean(-1) > 0.3
+    if not good.any():
+        return np.zeros(img.shape, np.float32)
+    grid = np.full((by, bx), np.nan, np.float32)
+    grid[good] = np.nanpercentile(blocks[good], prct, axis=-1)
+    del pad, blocks
+    for _ in range(by + bx):
+        miss = np.isnan(grid)
+        if not miss.any():
+            break
+        p = np.pad(grid, 1, constant_values=np.nan)
+        nb = np.stack([p[:-2, 1:-1], p[2:, 1:-1], p[1:-1, :-2], p[1:-1, 2:]])
+        with np.errstate(all='ignore'):
+            grid[miss] = np.nanmean(nb, 0)[miss]
+    grid = ndimage.median_filter(grid, 3, mode='nearest')
+    bg = ndimage.zoom(grid, block, order=1, mode='nearest')[:ny, :nx]
+    return ndimage.gaussian_filter(bg, block / 2, mode='nearest').astype(np.float32)
+
+
+def miri_bg_arcsec(name):
+    """Block size (arcsec) for a MIRI image name (…_miri_f2100w_…), None when the filter needs no subtraction."""
+    m = re.search(r'_miri_(?:[a-z0-9]+-)?(f\d+[wcm])', os.path.basename(name).lower())
+    return MIRI_BG_ARCSEC.get(m.group(1)) if m else None
+
+
+def _add(name, data, header_text, factor, fill, mask=None, bg=True):
+    """mask: fraction of cosmic-ray pixels per pixel of data (read_sci), kept as layer 'cosmic' (see reproject_to).
+    bg: subtract the low spatial frequency background of MIRI images (MIRI_BG_ARCSEC)."""
     hdr = fits.Header.fromstring(header_text)
     WCSNAME[name] = str(hdr.get('WCSNAME', '') or '').strip()
     if mask is not None:
@@ -613,7 +656,16 @@ def _add(name, data, header_text, factor, fill, mask=None):
         t = time.time()
         data, n, it = fill_holes(data) if os.path.basename(name).lower().startswith('jw') else fill_gaps(data)
         step(f'{short(name)}: fill holes, {n} hole pixels, {it} iterations, {time.time() - t:.1f}s')
-    RAW[name] = (data, binned_wcs(header_text, factor), factor, (int(hdr['NAXIS1']), int(hdr['NAXIS2'])))
+    wcs = binned_wcs(header_text, factor)
+    arcsec = miri_bg_arcsec(name) if bg else None
+    if arcsec:
+        t = time.time()
+        block = int(round(arcsec / (float(np.mean(proj_plane_pixel_scales(wcs))) * 3600)))
+        sky = np.where(data == 0, np.nan, data)  # zeros outside the footprint are not sky
+        data = data - smooth_background(sky, block)
+        del sky
+        step(f'{short(name)}: subtracted the smooth background ({arcsec}" blocks, {block} px), {time.time() - t:.1f}s')
+    RAW[name] = (data, wcs, factor, (int(hdr['NAXIS1']), int(hdr['NAXIS2'])))
 
 
 def has_layer(name):
@@ -1144,13 +1196,13 @@ def brightness_contrast(rgb, brightness=0, contrast=0):
     return lut[rgb]
 
 
-def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='', cosmic=True, **opts):
+def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='', cosmic=True, bg=True, **opts):
     """Stand-alone: download, process and save a jpg. max_mp=0 means full resolution. opts: see compose_rgb."""
     reset_clock()
     set_filters(opts.get('filters'))
     for name in dict.fromkeys(list(red) + list(green) + list(blue)):
         data, text, f, mask = read_sci(name, max_mp, cosmic)
-        _add(name, data, text, f, fill, mask)
+        _add(name, data, text, f, fill, mask, bg)
     names = list(dict.fromkeys(list(red) + list(green) + list(blue)))
     size_report(names, opts.get('ref') if opts.get('ref') in names else names[0], max_mp)
     brightness, contrast = float(opts.pop('brightness', 0) or 0), float(opts.pop('contrast', 0) or 0)

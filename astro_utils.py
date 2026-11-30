@@ -1,4 +1,5 @@
 from astro_deband import deband_layer
+import re
 import pandas as pd
 from astropy import wcs
 from astropy.coordinates import SkyCoord
@@ -2172,3 +2173,53 @@ if __name__ == '__main__':
     
 
 
+
+
+# ---------- low spatial frequency background (MIRI) ----------
+# block size in arcsec per MIRI filter; None = leave the filter as is. Long wavelengths carry smooth washes
+# (tile offsets, thermal background) that tint whole regions, e.g. NGC-300 F2100W, SN-2008S F1500W.
+MIRI_BG_ARCSEC = {'f560w': None, 'f770w': None, 'f1000w': 60, 'f1130w': 60, 'f1280w': 60,
+                  'f1500w': 30, 'f1800w': 30, 'f2100w': 30, 'f2550w': 30}
+
+
+def smooth_background(img, block, prct=20):
+    """Low-frequency background of an image (NaN = no data): per block of block x block pixels, the prct percentile of
+    its finite pixels (the sky floor between structures, so bright nebulae are not taken as background), empty blocks
+    filled from their neighbours, a 3x3 median, then interpolated and smoothed back to the image size.
+    Same as docs/color_lab.py smooth_background."""
+    from scipy.ndimage import zoom, gaussian_filter
+    block = max(int(block), 2)
+    ny, nx = img.shape
+    by, bx = -(-ny // block), -(-nx // block)
+    pad = np.full((by * block, bx * block), np.nan, np.float32)
+    pad[:ny, :nx] = img
+    blocks = pad.reshape(by, block, bx, block).transpose(0, 2, 1, 3).reshape(by, bx, -1)
+    good = np.isfinite(blocks).mean(-1) > 0.3
+    grid = np.full((by, bx), np.nan, np.float32)
+    if good.any():
+        grid[good] = np.nanpercentile(blocks[good], prct, axis=-1)
+    else:
+        return np.zeros_like(img, np.float32)
+    for _ in range(by + bx):
+        miss = np.isnan(grid)
+        if not miss.any():
+            break
+        p = np.pad(grid, 1, constant_values=np.nan)
+        nb = np.stack([p[:-2, 1:-1], p[2:, 1:-1], p[1:-1, :-2], p[1:-1, 2:]])
+        with np.errstate(all='ignore'):
+            grid[miss] = np.nanmean(nb, 0)[miss]
+    grid = median_filter(grid, 3, mode='nearest')
+    bg = zoom(grid, block, order=1, mode='nearest')[:ny, :nx]
+    return gaussian_filter(bg, block / 2, mode='nearest')
+
+
+def subtract_smooth(img, block, prct=20):
+    """img minus its low-frequency background (smooth_background); NaN stays NaN."""
+    return img - smooth_background(img, block, prct)
+
+
+def miri_bg_block(fname, pixscale_arcsec):
+    """Block size in pixels for a MIRI file name (…_miri_f2100w_…), or None when the filter needs no subtraction."""
+    m = re.search(r'_miri_(?:[a-z0-9]+-)?(f\d+[wcm])', os.path.basename(str(fname)).lower())
+    arcsec = MIRI_BG_ARCSEC.get(m.group(1)) if m else None
+    return int(round(arcsec / pixscale_arcsec)) if arcsec else None

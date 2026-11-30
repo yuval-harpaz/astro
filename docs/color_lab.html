@@ -493,6 +493,7 @@ linear = only normalize between the limits.">Factor</label>
             <div class="sect-body">
               <label title="JWST: fill holes (e.g. saturated star cores) with the max of their neighbours. HST: fill pixels without data inside the image (dead rows, bad columns) with the mean of their neighbours. Reprocesses from scratch."><input type="checkbox" id="fill" checked> fill holes</label>
               <label title="Specks are pixels much sharper than any star or nebula detail: cosmic-ray hits (dots and short streaks that show up as red, green or blue specks) and hot pixels. They are found at full resolution, before the image is reduced to the chosen size, and filled from their neighbours. HST optical and UV images; not infrared images, where star cores are as sharp as specks, not photon-counting UV images (ACS/SBC), which have no hits, and not JWST, which is already clean. Reprocesses from scratch."><input type="checkbox" id="cosmic" checked> remove specks <span class="hint">(cosmic rays, hot pixels)</span></label>
+              <label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background) that tint whole regions. This estimates that background from the darkest parts between structures, in blocks of 60″ (F1000W–F1280W) or 30″ (F1500W and longer), and subtracts it. F560W and F770W are left as they are. Reprocesses from scratch."><input type="checkbox" id="mirbg" checked> MIRI background <span class="hint">(subtract smooth washes)</span></label>
               <label title="Pixels outside one channel's footprint get the max of the other two, so areas covered by only some filters look grey instead of tinted (noise that is 0 after log is left alone)"><input type="checkbox" id="grey" checked> grey missing</label>
               <label title="Line up the stars of all layers automatically, by matching their point sources, whenever the images, the reference grid or the size change. Layers whose position comes from a Gaia-based alignment stay put and the others move to them (otherwise the reference grid stays put). Sets the nudges, which you can still adjust; a layer without a clear match is left as is (see the log). Unchecking removes the automatic nudges."><input type="checkbox" id="autoalign"> auto-align</label>
               <label title="Several images of the same filter (e.g. neighbouring tiles of a mosaic) become one layer: where they overlap each pixel is their median, and where one has no data (empty or zero) the others fill it in. The stretch then sees the whole mosaic at once, so a bright object in one tile does not darken that tile alone. Unchecked: each image is stretched on its own and they are averaged."><input type="checkbox" id="mosaic" checked> mosaic same filter</label>
@@ -854,12 +855,12 @@ linear = only normalize between the limits.">Factor</label>
       const o = options();
       if (fillNext) { o.fill_edges = true; fillNext = false; filledKey = shiftsKey(); }
       setBusy(true, 'Working…');
-      worker.postMessage({ cmd: 'compose', ...sel, maxMP: parseFloat($('maxmp').value), fill: $('fill').checked, cosmic: $('cosmic').checked, opts: o });
+      worker.postMessage({ cmd: 'compose', ...sel, maxMP: parseFloat($('maxmp').value), fill: $('fill').checked, cosmic: $('cosmic').checked, bg: $('mirbg').checked, opts: o });
     }
     $('compose-btn').onclick = compose;
 
     // Processing section: collapsed shows what is on; open / closed is remembered per browser
-    const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic']];
+    const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['mirbg', 'MIRI background'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic']];
     function showProcSum() {
       const on = PROC.filter(([id]) => $(id).checked).map(([, t]) => t);
       $('proc-sum').textContent = on.length ? on.join(', ') : 'off';
@@ -872,7 +873,7 @@ linear = only normalize between the limits.">Factor</label>
     // processing controls re-compose right away when an image is shown (layers are cached, so it is fast)
     const showBlue = () => { $('blue-row').style.display = $('method').value === 'filt05' ? '' : 'none'; };
     $('method').addEventListener('change', showBlue);
-    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'grey', 'mosaic', 'maxmp']) {
+    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'grey', 'mosaic', 'maxmp']) {
       $(id).addEventListener('change', () => { updateChosen(); if (hasImage) compose(); });
     }
 
@@ -1209,7 +1210,7 @@ linear = only normalize between the limits.">Factor</label>
         if (sel.value !== def.value) { sel.value = def.value; changed = true; }
       }
       for (const id of ['lim-lo', 'lim-hi', 'blue-shift']) if ($(id).value !== $(id).defaultValue) { $(id).value = $(id).defaultValue; changed = true; }
-      for (const id of ['fill', 'cosmic', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
+      for (const id of ['fill', 'cosmic', 'mirbg', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
       for (const k of Object.keys(autoShifts)) delete autoShifts[k];
       alignedKey = '';
       showProcSum();
@@ -1258,7 +1259,7 @@ linear = only normalize between the limits.">Factor</label>
     // Fill edges: the next compose builds the nudges into the reprojection; highlighted while nudges changed since
     function shiftsKey() {
       const nz = Object.entries(shifts).filter(([, v]) => v[0] || v[1]).sort();
-      return nz.length ? JSON.stringify([nz, effectiveRef(), $('align').value, $('maxmp').value, $('fill').checked, $('cosmic').checked]) : '';
+      return nz.length ? JSON.stringify([nz, effectiveRef(), $('align').value, $('maxmp').value, $('fill').checked, $('cosmic').checked, $('mirbg').checked]) : '';
     }
     $('fill-edges').onclick = () => {
       if (!hasImage) { logLine('Compose first, then nudge and fill the edges.'); return; }
@@ -1488,6 +1489,7 @@ BLUE = ${pyList(sel.blue)}
 MAX_MP = 0
 FILL_HOLES = ${$('fill').checked ? 'True' : 'False'}
 REMOVE_COSMIC_RAYS = ${$('cosmic').checked ? 'True' : 'False'}  # HST optical / UV specks: cosmic rays, hot pixels
+MIRI_BACKGROUND = ${$('mirbg').checked ? 'True' : 'False'}  # subtract the smooth background of long-wavelength MIRI images
 OPTIONS = dict(
     method=${pyStr(o.method)},  # 'rgb', 'rrgggbb' or 'mnn' (as RED / GREEN / BLUE above), 'filt05' or 'natural'
     brightness=${bcVals()[0]}, contrast=${bcVals()[1]},  # -100..100, on the final image
@@ -1507,7 +1509,7 @@ OPTIONS = dict(
 CREDIT = ${pyStr(credit)}
 
 if __name__ == '__main__':
-    run_local(RED, GREEN, BLUE, max_mp=MAX_MP, fill=FILL_HOLES, cosmic=REMOVE_COSMIC_RAYS, out=${pyStr(name + '.jpg')}, credit=CREDIT, **OPTIONS)
+    run_local(RED, GREEN, BLUE, max_mp=MAX_MP, fill=FILL_HOLES, cosmic=REMOVE_COSMIC_RAYS, bg=MIRI_BACKGROUND, out=${pyStr(name + '.jpg')}, credit=CREDIT, **OPTIONS)
 `;
       download(new Blob([head + code + main], { type: 'text/x-python' }), name + '.py');
     };
