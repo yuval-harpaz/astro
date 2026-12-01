@@ -327,12 +327,25 @@ def is_euclid(name):
     return os.path.basename(name).lower().startswith('euclid-')
 
 
+# releases CDS does not list yet: ESA's own HiPS maps (hips2fits reads them by URL), same as EUCLID_ESA in color_lab.html
+ESA_HIPS = 'https://esdchips.esac.esa.int/Euclid/DR1/'
+EUCLID_ESA = {
+    'DR1W': {'VIS': 'VIS_DR1_WIDE/ESAC_P_EUC_VIS_DR1_WIDE/', 'NISP.Y': 'NIR-Y_DR1_WIDE/ESAC_P_EUC_NIR-Y_DR1_WIDE/',
+             'NISP.J': 'NIR-J_DR1_WIDE/ESAC_P_EUC_NIR-J_DR1_WIDE/', 'NISP.H': 'NIR-H_DR1_WIDE/ESAC_P_EUC_NIR-H_DR1_WIDE/'},
+    'DR1D': {'VIS': 'VIS_DR1_DEEP_1/ESAC_P_EUC_VIS_DR1_DEEP/', 'NISP.Y': 'NIR-Y_DR1_DEEP/ESAC_P_EUC_NIR-Y_DR1_DEEP/',
+             'NISP.J': 'NIR-J_DR1_DEEP/ESAC_P_EUC_NIR-J_DR1_DEEP/', 'NISP.H': 'NIR-H_DR1_DEEP/ESAC_P_EUC_NIR-H_DR1_DEEP/'},
+}
+
+
 def euclid_hips(name):
-    """Euclid-Q1_NISP-H.fits -> CDS/P/Euclid/Q1/NISP.H"""
+    """Euclid-Q1_NISP-H.fits -> CDS/P/Euclid/Q1/NISP.H; Euclid-DR1W_VIS.fits -> URL of ESA's DR1 wide VIS map"""
     m = re.match(r'euclid-([a-z0-9]+)_(vis|nisp-[yjh])\b', os.path.basename(name), re.I)
     if not m:
         raise ValueError('not a Euclid layer name: ' + name)
-    return f'CDS/P/Euclid/{m[1].upper()}/{m[2].upper().replace("-", ".")}'
+    rel, band = m[1].upper(), m[2].upper().replace('-', '.')
+    if rel in EUCLID_ESA:
+        return ESA_HIPS + EUCLID_ESA[rel][band]
+    return f'CDS/P/Euclid/{rel}/{band}'
 
 
 def euclid_url(name, region, max_mp=0):
@@ -374,7 +387,7 @@ def read_euclid(fname, max_mp, cosmic=False):
     if not (cosmic and is_nisp(fname)):
         data, text = _fetch_euclid(fname, region, max_mp)
         return data, text, 1, None
-    key = (euclid_hips(fname).rsplit('/', 2)[1], tuple(float(v) for v in region))
+    key = (os.path.basename(fname).split('_')[0].lower(), tuple(float(v) for v in region))  # release, area
     if key not in EUCLID_CLEAN:
         names, bands = [], []
         for b in 'YJH':

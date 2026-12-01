@@ -325,7 +325,7 @@
         <div id="sources" title="Which telescopes / instruments to list. A telescope box selects all of its instruments.">
           <div class="tel-row" data-tel="JWST"><label class="tel"><input type="checkbox" data-tel="JWST">JWST</label></div>
           <div class="tel-row" data-tel="HST"><label class="tel"><input type="checkbox" data-tel="HST">HST</label></div>
-          <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1) around the area of the other chosen images."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
+          <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1, and Data Release 1: wide survey and deep fields, about 2,400 square degrees) around the area of the other chosen images."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
         </div>
         <div class="row">
           <input type="text" id="search-input" placeholder="Target, title, filter, or RA, Dec..." title="A name or words in the title, a filter, or a position: RA, Dec in degrees (13.6477, -37.6539) or RA in hours (00:54:35.4 -37:39:14). Names not in the list are looked up in SIMBAD.">
@@ -390,7 +390,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <div id="intro">
             <h2>How to make a color image</h2>
             <ol>
-              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (VIS and NISP Y, J, H): each is a cutout of the Euclid map around the other chosen images.
+              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (Early Release Observations, Q1, Data Release 1; VIS and NISP Y, J, H): each is a cutout of the Euclid map around the other chosen images.
                 Each object's images are sorted by release date, newest first (<b>by freq</b>: from long to short wavelength). <b>Selected</b> (next to <b>All</b>) shows only the checked images.</li>
               <li>Check <b class="r">R</b> for the long wavelength image(s), <b class="g">G</b> for the middle and <b class="b">B</b> for the short ones.
                 One or more per color; without G, green is the average of R and B. <b>Auto RGB</b> next to an object name chooses for you: the reddest image as R, the bluest as B and the middle one as G, from images of the same pointing. In a list of images near a position, <b>Select all</b> checks every image, split into thirds by wavelength.</li>
@@ -425,7 +425,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <a href="jwst_latest_release.html" target="_blank">JWST latest releases</a> · <a href="hst_latest_release.html" target="_blank">HST latest releases</a> ·
           <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank">Bluesky bot</a>.
           Data from <a href="https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html" target="_blank" title="Space Telescope Science Institute, Mikulski Archive for Space Telescopes: the archive of the HST and JWST data">STScI | MAST</a> | <a href="https://registry.opendata.aws/mast-jwst/" target="_blank" title="The files are read from STScI&apos;s public copy of the archive on Amazon Web Services (S3 bucket stpubdata), part of the Registry of Open Data on AWS (JWST and HST entries)">AWS</a>.
-          Euclid: <a href="https://www.cosmos.esa.int/web/euclid" target="_blank" title="ESA/Euclid/Euclid Consortium/NASA. Credits per release: cosmos.esa.int/web/euclid/ero-credits, /q1-data-credits">ESA</a> | <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" title="Cutouts of the Euclid HiPS maps by CDS (Strasbourg astronomical data center), hips2fits service">CDS hips2fits</a>.
+          Euclid: <a href="https://www.cosmos.esa.int/web/euclid" target="_blank" title="ESA/Euclid/Euclid Consortium/NASA. Credits per release: cosmos.esa.int/web/euclid/ero-credits, /q1-data-credits">ESA</a> | <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" title="Cutouts of the Euclid HiPS maps (CDS for ERO and Q1, ESA for DR1) by CDS (Strasbourg astronomical data center), hips2fits service">CDS hips2fits</a>.
           The level_adjust stretch is borrowed, with permission, from
           <a href="https://github.com/Rachmanin0xFF/jwst-twitter-bot" target="_blank">Rachmanin0xFF's jwst-twitter-bot</a>.
         </div>
@@ -1719,7 +1719,7 @@ if __name__ == '__main__':
       const instrument = (item.tel === 'JWST' ? '' : item.tel + ' ') + (item.instrument_name || '').replace('/IMAGE', '');
       const info = item.tel === 'Euclid' ? `
           <p>ESA Euclid, ${esc(item.obs_title)}</p>
-          <p>Released ${esc(item.t_obs_release.slice(0, 10))}. A cutout of the Euclid map (CDS HiPS), around the other chosen images, or ${+(item.s_rad * 120).toFixed(1)}′ wide here on its own</p>`
+          <p>Released ${esc(item.shown || item.t_obs_release.slice(0, 10))}. A cutout of the Euclid map, around the other chosen images, or ${+(item.s_rad * 120).toFixed(1)}′ wide here on its own</p>`
         : `
           <p>Proposal ${esc(item.proposal_id)}, PI ${esc(item.proposal_pi)}</p>
           <p>Observed ${parseUTC(item.t_max).toISOString().slice(0, 10)}, released ${parseUTC(item.t_obs_release).toISOString().slice(0, 10)}</p>
@@ -2174,7 +2174,67 @@ if __name__ == '__main__':
     // The cutout covers the other chosen images (euclidRegions), or the card's own circle when only Euclid is chosen.
     const HIPS2FITS = 'https://alasky.cds.unistra.fr/hips-image-services/hips2fits';
     const EUCLID_BANDS = { VIS: ['VIS', 715, 'VIS'], 'NISP.Y': ['Y', 1081, 'NISP'], 'NISP.J': ['J', 1367, 'NISP'], 'NISP.H': ['H', 1771, 'NISP'] };  // label, center nm, instrument
-    const EUCLID_RELEASES = { ERO: ['Early Release Observations', '2024-05-23'], Q1: ['Quick release Q1', '2025-03-19'] };  // data release dates
+    const EUCLID_RELEASES = { ERO: ['Early Release Observations', '2024-05-23'], Q1: ['Quick release Q1', '2025-03-19'],
+      DR1W: ['Data Release 1, wide survey', '2026-10-05', '2026'], DR1D: ['Data Release 1, deep fields', '2026-10-05', '2026'] };  // title, date (sort), date shown
+    // Releases CDS does not list yet: ESA's own HiPS maps (esdchips, CORS *), same as color_lab.EUCLID_ESA. Coverage from
+    // the VIS map's MOC; hips2fits makes the cutouts from these URLs as from its own maps.
+    const ESA_HIPS = 'https://esdchips.esac.esa.int/Euclid/DR1/';
+    const EUCLID_ESA = {
+      DR1W: { VIS: 'VIS_DR1_WIDE/ESAC_P_EUC_VIS_DR1_WIDE/', 'NISP.Y': 'NIR-Y_DR1_WIDE/ESAC_P_EUC_NIR-Y_DR1_WIDE/', 'NISP.J': 'NIR-J_DR1_WIDE/ESAC_P_EUC_NIR-J_DR1_WIDE/', 'NISP.H': 'NIR-H_DR1_WIDE/ESAC_P_EUC_NIR-H_DR1_WIDE/' },
+      DR1D: { VIS: 'VIS_DR1_DEEP_1/ESAC_P_EUC_VIS_DR1_DEEP/', 'NISP.Y': 'NIR-Y_DR1_DEEP/ESAC_P_EUC_NIR-Y_DR1_DEEP/', 'NISP.J': 'NIR-J_DR1_DEEP/ESAC_P_EUC_NIR-J_DR1_DEEP/', 'NISP.H': 'NIR-H_DR1_DEEP/ESAC_P_EUC_NIR-H_DR1_DEEP/' },
+    };
+    // HEALPix nested pixel of (RA, Dec) in degrees at order o (Gorski et al. 2005, as healpix_base ang2pix_nest)
+    function healpixNest(o, ra, dec) {
+      const nside = 2 ** o, z = Math.sin(dec * Math.PI / 180), za = Math.abs(z);
+      const tt = ((((ra % 360) + 360) % 360) / 90);  // [0, 4)
+      let face, ix, iy;
+      if (za <= 2 / 3) {
+        const t1 = nside * (0.5 + tt), t2 = nside * z * 0.75;
+        const jp = Math.floor(t1 - t2), jm = Math.floor(t1 + t2);
+        const ifp = Math.floor(jp / nside), ifm = Math.floor(jm / nside);
+        face = ifp === ifm ? (ifp % 4) + 4 : ifp < ifm ? ifp % 4 : (ifm % 4) + 8;
+        ix = ((jm % nside) + nside) % nside; iy = nside - (((jp % nside) + nside) % nside) - 1;
+      } else {
+        const ntt = Math.min(3, Math.floor(tt)), tp = tt - ntt, tmp = nside * Math.sqrt(3 * (1 - za));
+        const jp = Math.min(nside - 1, Math.floor(tp * tmp)), jm = Math.min(nside - 1, Math.floor((1 - tp) * tmp));
+        if (z >= 0) { face = ntt; ix = nside - jm - 1; iy = nside - jp - 1; } else { face = ntt + 8; ix = jp; iy = jm; }
+      }
+      let p = 0;
+      for (let b = 0, m = 1; b < o; b++, m *= 4) p += (((ix >> b) & 1) + 2 * ((iy >> b) & 1)) * m;
+      return face * nside * nside + p;
+    }
+    // MOC (multi-order coverage map) of a HiPS: Moc.fits, a FITS table of NUNIQ cells -> {order: Set of cells}
+    const mocCache = {};
+    function loadMoc(url) {
+      return mocCache[url] ||= (async () => {
+        const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const b = new Uint8Array(await r.arrayBuffer()), dv = new DataView(b.buffer);
+        let off = 0, cards = {};
+        for (let hdu = 0; hdu < 2; hdu++) {  // primary, then the table
+          cards = {};
+          for (; ; off += 80) {
+            const c = String.fromCharCode(...b.subarray(off, off + 80));
+            if (c.slice(8, 10) === '= ') cards[c.slice(0, 8).trim()] = c.slice(10).split('/')[0].replace(/'/g, '').trim();
+            if (c.slice(0, 8).trim() === 'END') { off = Math.ceil((off + 80) / 2880) * 2880; break; }
+          }
+          if (hdu === 0) off += Math.ceil(((+cards.NAXIS || 0) && Math.abs(+cards.BITPIX) / 8 * [...Array(+cards.NAXIS)].reduce((a, _, i) => a * +cards['NAXIS' + (i + 1)], 1)) / 2880) * 2880;
+        }
+        const n = +cards.NAXIS2, w = +cards.NAXIS1, k = cards.TFORM1.includes('K'), moc = {};
+        for (let i = 0; i < n; i++) {
+          const u = k ? Number(dv.getBigInt64(off + i * w, false)) : dv.getInt32(off + i * w, false);
+          const o = Math.floor(Math.log2(u / 4) / 2), p = u - 4 * 4 ** o;
+          (moc[o] ||= new Set()).add(p);
+        }
+        return moc;
+      })();
+    }
+    const mocHas = (moc, ra, dec) => Object.keys(moc).some(o => moc[o].has(healpixNest(+o, ra, dec)));
+    // the circle (center and 8 points on its edge) reaches the map
+    const mocCircle = (moc, ra, dec, rad) => mocHas(moc, ra, dec) || [...Array(8)].some((_, i) => {
+      const a = i * Math.PI / 4, d = dec + rad * Math.cos(a);
+      return mocHas(moc, ra + rad * Math.sin(a) / Math.max(1e-6, Math.cos(dec * Math.PI / 180)), Math.max(-90, Math.min(90, d)));
+    });
     const EUCLID_MAX_R = 10 / 60;  // own circle of a Euclid card at most 20' wide (the browser cutout is capped by Size anyway)
     const euclidCache = {}, nameCache = {};
     // SIMBAD position of a name; when SIMBAD does not know it as typed, a common name that starts with it
@@ -2194,17 +2254,24 @@ if __name__ == '__main__':
         const r = await fetch(u, { signal: AbortSignal.timeout(20000) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         recs = await r.json();
-      } catch (e) { logLine(`Euclid: coverage query failed (${e.message})`); return []; }
+      } catch (e) { logLine(`Euclid: coverage query failed (${e.message})`); recs = []; }
+      for (const [rel, maps] of Object.entries(EUCLID_ESA)) {
+        try {
+          if (mocCircle(await loadMoc(ESA_HIPS + maps.VIS + 'Moc.fits'), pos.ra, pos.dec, rad))
+            for (const band of Object.keys(maps)) recs.push({ ID: `CDS/P/Euclid/${rel}/${band}`, url: ESA_HIPS + maps[band] });
+        } catch (e) { logLine(`Euclid ${rel}: coverage map not read (${e.message})`); }
+      }
       const rows = [];
       for (const rec of recs) {
         const m = (rec.ID || '').match(/^CDS\/P\/Euclid\/([^/]+)\/(VIS|NISP\.[YJH])$/);
         if (!m) continue;  // color maps (jpg / png only), single objects
         const [rel, band] = [m[1], m[2]], [filt, wave, inst] = EUCLID_BANDS[band];
         const fname = `Euclid-${rel}_${band.replace('.', '-')}.fits`;
-        const fov = 2 * rad, thumb = HIPS2FITS + '?' + new URLSearchParams({ hips: rec.ID, ra: pos.ra.toFixed(6), dec: pos.dec.toFixed(6), fov: fov.toFixed(6),
+        const hips = rec.url || rec.ID;
+        const fov = 2 * rad, thumb = HIPS2FITS + '?' + new URLSearchParams({ hips, ra: pos.ra.toFixed(6), dec: pos.dec.toFixed(6), fov: fov.toFixed(6),
           width: 300, height: 300, projection: 'TAN', format: 'jpg', stretch: 'asinh', min_cut: '0.5%', max_cut: '99.5%' });
-        const [title, date] = EUCLID_RELEASES[rel] || [`release ${rel}`, (rec.hips_release_date || '').slice(0, 10)];
-        rows.push({ tel: 'Euclid', inst, instrument_name: inst, filt, wave, release: rel, hips: rec.ID, target_name: `Euclid ${rel}`, obs_title: title,
+        const [title, date, shown] = EUCLID_RELEASES[rel] || [`release ${rel}`, (rec.hips_release_date || '').slice(0, 10)];
+        rows.push({ tel: 'Euclid', inst, instrument_name: inst, filt, wave, release: rel, hips, shown: shown || date, target_name: `Euclid ${rel}`, obs_title: title,
           proposal_id: '', proposal_pi: '', t_obs_release: date + ' 00:00:00', t_max: date + ' 00:00:00', jpegURL: thumb, dataURL: fname,
           s_ra: pos.ra, s_dec: pos.dec, s_rad: rad, _sep: 0 });
       }
@@ -2234,7 +2301,7 @@ if __name__ == '__main__':
     function euclidUrl(f, reg) {  // full resolution (same as color_lab.euclid_url with max_mp = 0)
       const native = /_vis/i.test(f) ? 0.1 : 0.3, n = Math.max(16, Math.min(6000, Math.ceil(2 * reg[2] * 3600 / native)));
       const it = itemOf[f] || {};
-      return [HIPS2FITS + '?' + new URLSearchParams({ hips: it.hips || f.replace(/^Euclid-(\w+)_(\w+)-?(\w)?\.fits$/i, (_, r, b, c) => `CDS/P/Euclid/${r}/${b}${c ? '.' + c : ''}`),
+      return [HIPS2FITS + '?' + new URLSearchParams({ hips: it.hips || f.replace(/^Euclid-(\w+)_(\w+)-?(\w)?\.fits$/i, (_, r, b, c) => (EUCLID_ESA[r] ? ESA_HIPS + EUCLID_ESA[r][b + (c ? '.' + c : '')] : `CDS/P/Euclid/${r}/${b}${c ? '.' + c : ''}`)),
         ra: reg[0].toFixed(6), dec: reg[1].toFixed(6), fov: (2 * reg[2]).toFixed(6), width: n, height: n, projection: 'TAN', format: 'fits' }), n];
     }
 
