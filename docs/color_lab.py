@@ -351,20 +351,141 @@ def euclid_url(name, region, max_mp=0):
     return [f'{HIPS2FITS}?{q}', n]
 
 
-def read_euclid(fname, max_mp):
-    """Local script: the cutout of EUCLID[fname] as (data, header text, factor 1, no cosmic mask). NaN outside Euclid's
-    coverage."""
-    if fname not in EUCLID:
-        raise ValueError(f'no area for {fname} (option euclid)')
-    url, n = euclid_url(fname, EUCLID[fname], max_mp)
-    step(f'{short(fname)}: Euclid cutout {n}x{n} from CDS hips2fits ({EUCLID[fname][2] * 120:.1f}\' wide)')
+def _fetch_euclid(fname, region, max_mp):
+    url, n = euclid_url(fname, region, max_mp)
+    step(f'{short(fname)}: Euclid cutout {n}x{n} from CDS hips2fits ({float(region[2]) * 120:.1f}\' wide)')
     with urllib.request.urlopen(url) as r:
         raw = r.read()
     with fits.open(io.BytesIO(raw)) as h:
-        data = h[0].data.astype(np.float32)
-        text = h[0].header.tostring()
+        return h[0].data.astype(np.float32), h[0].header.tostring()
+
+
+EUCLID_CLEAN = {}  # (release, region) -> {name: (cleaned native data, header text)}, local script
+
+
+def read_euclid(fname, max_mp, cosmic=False):
+    """Local script: the cutout of EUCLID[fname] as (data, header text, block factor, no cosmic mask). NaN outside
+    Euclid's coverage. cosmic, NISP: the bands of the release are read at native resolution and cleaned together
+    (euclid_specks), then block-averaged to max_mp."""
+    if fname not in EUCLID:
+        raise ValueError(f'no area for {fname} (option euclid)')
+    region = EUCLID[fname]
     MOVING[fname] = False
-    return data, text, 1, None
+    if not (cosmic and is_nisp(fname)):
+        data, text = _fetch_euclid(fname, region, max_mp)
+        return data, text, 1, None
+    key = (euclid_hips(fname).rsplit('/', 2)[1], tuple(float(v) for v in region))
+    if key not in EUCLID_CLEAN:
+        names, bands = [], []
+        for b in 'YJH':
+            n = re.sub(r'_nisp-[yjh]', f'_NISP-{b}', fname, flags=re.I)
+            try:
+                bands.append(_fetch_euclid(n, region, 0))
+                names.append(n)
+            except Exception as e:
+                step(f'{short(n)}: not read ({e})')
+        datas = [d for d, _ in bands]
+        if len(datas) >= 2:
+            t = time.time()
+            masks = euclid_specks(datas)
+            datas = [fill_masked(d, m) for d, m in zip(datas, masks)]
+            step(f'Euclid NISP specks (seen in one band only): ' + ', '.join(f'{short(n)} {int(m.sum())} px' for n, m in zip(names, masks)) + f', {time.time() - t:.1f}s')
+        EUCLID_CLEAN.clear()
+        EUCLID_CLEAN[key] = {n: (d, t_) for n, d, (_, t_) in zip(names, datas, bands)}
+    if fname not in EUCLID_CLEAN[key]:
+        raise IOError(f'{short(fname)}: no Euclid cutout')
+    data, text = EUCLID_CLEAN[key][fname]
+    ny, nx = data.shape
+    f = block_factor(nx, ny, max_mp) if max_mp else 1
+    return _bin_rows(data, f, -(-nx // f)), text, f, None
+
+
+def is_nisp(name):
+    return is_euclid(name) and '_nisp-' in os.path.basename(name).lower()
+
+
+# ---------- Euclid NISP specks: hits and hot pixels left in the stacked maps, seen in one band only ----------
+EUCLID_SPECK_SIG = 12.0   # a speck is this many x the local noise above its 3x3 median (faint ones are left alone)
+EUCLID_OTHER_SIG = 3.0    # ... while each other band stays below max(EUCLID_OTHER_SIG, EUCLID_OTHER_FRAC x its strength)
+EUCLID_OTHER_FRAC = 0.05  # in the 5x5 around it: a star shows in all bands
+EUCLID_BRIGHT_PCT = 99.9  # and it is not inside a bright star of another band (flat, saturated cores)
+
+
+def _speck_snr(x, b=64):
+    """(x - 3x3 median) / local noise (MAD of that residual in b x b blocks, at least half the median block noise)."""
+    good = np.isfinite(x)
+    if not good.any():
+        return np.zeros(x.shape, np.float32)
+    x = np.where(good, x, np.float32(np.median(x[good])))
+    r = x - ndimage.median_filter(x, 3)
+    ny, nx = r.shape
+    py_, px_ = (-ny) % b, (-nx) % b
+    a = np.pad(np.where(good, np.abs(r), np.nan), ((0, py_), (0, px_)), constant_values=np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        blk = 1.4826 * np.nanmedian(a.reshape((ny + py_) // b, b, (nx + px_) // b, b).transpose(0, 2, 1, 3).reshape((ny + py_) // b, (nx + px_) // b, -1), -1)
+    blk = np.where(np.isfinite(blk), blk, np.nanmedian(blk))
+    blk = np.maximum(blk, 0.5 * np.median(blk)) + 1e-12
+    noise = np.repeat(np.repeat(blk, b, 0), b, 1)[:ny, :nx]
+    return np.where(good, r / noise, 0).astype(np.float32)
+
+
+def euclid_bright(d):
+    """Level of the bright stars of a band (EUCLID_BRIGHT_PCT percentile)."""
+    v = d[::4, ::4]
+    v = v[np.isfinite(v)]
+    return float(np.percentile(v, EUCLID_BRIGHT_PCT)) if v.size else np.inf
+
+
+def euclid_specks(bands, bright=None):
+    """Masks of the specks of each band, given all NISP bands of one cutout on the same grid (Y, J, H)."""
+    S = [_speck_snr(d) for d in bands]
+    bright = bright if bright is not None else [euclid_bright(d) for d in bands]
+    near = [ndimage.maximum_filter(s, 5) for s in S]
+    star = [ndimage.maximum_filter(np.where(np.isfinite(d), d, -np.inf), 9) >= p for d, p in zip(bands, bright)]
+    masks = []
+    for i, s in enumerate(S):
+        cand = s > EUCLID_SPECK_SIG
+        lim = np.maximum(EUCLID_OTHER_SIG, EUCLID_OTHER_FRAC * s)
+        for j in range(len(bands)):
+            if j != i:
+                cand &= (near[j] < lim) & ~star[j]
+        for _ in range(3):  # 2-pixel specks, streaks: neighbours that are clearly high
+            g = ndimage.binary_dilation(cand, np.ones((3, 3), bool)) & (s > 2) & ~cand
+            if not g.any():
+                break
+            cand |= g
+        masks.append(cand)
+    return masks
+
+
+def fill_masked(d, m):
+    """Masked pixels get the median of the other pixels in their 5x5 neighbourhood."""
+    d = np.array(d, np.float32)
+    if m.any():
+        x = np.where(m, np.nan, d)
+        ys, xs = np.nonzero(m)
+        w = _windows(np.pad(x, 2, mode='constant', constant_values=np.nan), ys, xs, 5).reshape(len(ys), -1)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            d[ys, xs] = np.nanmedian(w, -1)
+    return d
+
+
+def euclid_clean_strip_buf(ny, nx, top, bottom, bright, *bufs):
+    """For the browser: rows (ny, nx) of each NISP band as native float32 bytes, with `top` / `bottom` margin rows
+    borrowed from the neighbouring strips; bright: euclid_bright of each band (whole cutout). Returns the cleaned
+    bytes of each band without the margins, then the number of speck pixels of each."""
+    if hasattr(bright, 'to_py'):
+        bright = bright.to_py()
+    ny, nx, top, bottom = int(ny), int(nx), int(top), int(bottom)
+    bands = [np.frombuffer(b.to_py() if hasattr(b, 'to_py') else b, np.float32).reshape(ny, nx) for b in bufs]
+    masks = euclid_specks(bands, [float(v) for v in bright])
+    out, counts = [], []
+    for d, m in zip(bands, masks):
+        out.append(fill_masked(d, m)[top:ny - bottom].tobytes())
+        counts.append(int(m[top:ny - bottom].sum()))
+    return out + counts
 
 
 def _get(url, a, b):
@@ -553,7 +674,7 @@ def read_sci(fname, max_mp, cosmic=False):
     Returns data, header text, factor, hit mask (fraction of hit pixels in each block, on the same grid as data;
     None when not cleaned)."""
     if is_euclid(fname):
-        return read_euclid(fname, max_mp)
+        return read_euclid(fname, max_mp, cosmic)
     url = s3url(fname)
     off = 0
     for ext in range(6):

@@ -190,7 +190,16 @@ async function readSci(fname, maxMP, cosmic) {
 // Euclid's coverage; no block-average needed (factor 1).
 const isEuclid = (f) => /^euclid-/i.test(f.split('/').pop());
 const euclidArea = {};  // name -> region of the cached layer, to fetch again when the area of the other layers changes
-async function readEuclid(fname, maxMP, region) {
+async function readEuclid(fname, maxMP, region, cosmic) {
+  if (cosmic && /_nisp-/i.test(fname.split('/').pop())) {
+    const L = await euclidClean(fname, maxMP, region);
+    if (L) return L;
+  }
+  const c = await fetchEuclid(fname, region, maxMP);
+  return { ...c, factor: 1, moving: false, crmask: null };
+}
+
+async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   const cl = py.pyimport('color_lab');
   const pr = py.toPy(region), res = cl.euclid_url(fname, pr, maxMP);
   const [url, n] = res.toJs(); res.destroy(); pr.destroy(); cl.destroy();
@@ -223,7 +232,58 @@ async function readEuclid(fname, maxMP, region) {
   const data = new Float32Array(nx * ny);
   for (let i = 0; i < data.length; i++) data[i] = dv.getFloat32(i * 4, false);
   step(`${shortName(fname)}: downloaded in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
-  return { data, ny, nx, header: text, factor: 1, moving: false, crmask: null };
+  return { data, ny, nx, header: text };
+}
+
+// Specks of the Euclid NISP maps (hits, hot pixels, short streaks left in the stacks) are seen in one band only, while
+// stars show in all: the Y, J and H cutouts of the release are read at native resolution and cleaned together, strip
+// by strip (color_lab.euclid_clean_strip_buf), then block-averaged to maxMP. The set is kept for the other bands.
+let euclidSet = { key: null, layers: {} };
+const EUCLID_STRIP = 256, EUCLID_MARGIN = 8;
+async function euclidClean(fname, maxMP, region) {
+  const key = JSON.stringify([fname.split('/').pop().split('_')[0], region, maxMP]);
+  if (euclidSet.key === key) return euclidSet.layers[fname] || null;
+  euclidSet = { key: null, layers: {} };
+  const names = [], bands = [];
+  for (const b of 'YJH') {
+    const n = fname.replace(/_nisp-[yjh]/i, `_NISP-${b}`);
+    try { bands.push(await fetchEuclid(n, region, 0)); names.push(n); }
+    catch (e) { step(`${shortName(n)}: not read (${e.message})`); }
+  }
+  if (bands.length < 2 || bands.some(c => c.nx !== bands[0].nx || c.ny !== bands[0].ny)) return null;
+  const t = performance.now(), { nx, ny } = bands[0];
+  // bright-star level of each band (color_lab.euclid_bright) from every 16th pixel
+  const bright = bands.map(c => {
+    const v = []; for (let i = 0; i < c.data.length; i += 16) if (c.data[i] === c.data[i]) v.push(c.data[i]);
+    v.sort((a, b) => a - b); return v.length ? v[Math.min(v.length - 1, Math.floor(0.999 * v.length))] : Infinity;
+  });
+  const f = maxMP ? Math.max(1, Math.ceil(Math.sqrt(nx * ny / (maxMP * 1e6)))) : 1, ox = Math.ceil(nx / f), oy = Math.ceil(ny / f);
+  const sums = bands.map(() => new Float64Array(ox * oy)), cnts = bands.map(() => new Uint32Array(ox * oy)), hits = bands.map(() => 0);
+  const cl = py.pyimport('color_lab'), pb = py.toPy(bright);
+  try {
+    for (let y0 = 0; y0 < ny; y0 += EUCLID_STRIP) {
+      const y1 = Math.min(ny, y0 + EUCLID_STRIP), a = Math.max(0, y0 - EUCLID_MARGIN), b = Math.min(ny, y1 + EUCLID_MARGIN);
+      const bufs = bands.map(c => new Uint8Array(c.data.slice(a * nx, b * nx).buffer));
+      const res = cl.euclid_clean_strip_buf(b - a, nx, y0 - a, b - y1, pb, ...bufs);
+      const out = res.toJs(); res.destroy();
+      bands.forEach((c, k) => {
+        const d = new Float32Array(out[k].slice().buffer); hits[k] += out[bands.length + k];
+        for (let y = y0; y < y1; y++) {
+          const orow = Math.floor(y / f) * ox, r = (y - y0) * nx;
+          for (let x = 0; x < nx; x++) { const v = d[r + x]; if (v === v) { sums[k][orow + Math.floor(x / f)] += v; cnts[k][orow + Math.floor(x / f)]++; } }
+        }
+      });
+      post('progress', { fname, frac: y1 / ny });
+    }
+  } finally { pb.destroy(); cl.destroy(); }
+  step(`Euclid NISP specks (seen in one band only), at full resolution: ${names.map((n, k) => `${n.match(/_nisp-(\w)/i)[1].toUpperCase()} ${hits[k]} px`).join(', ')}, ${((performance.now() - t) / 1000).toFixed(1)}s`);
+  names.forEach((n, k) => {
+    const data = new Float32Array(ox * oy);
+    for (let i = 0; i < data.length; i++) data[i] = cnts[k][i] ? sums[k][i] / cnts[k][i] : NaN;
+    euclidSet.layers[n] = { data, ny: oy, nx: ox, header: bands[k].header, factor: f, moving: false, crmask: null };
+  });
+  euclidSet.key = key;
+  return euclidSet.layers[fname] || null;
 }
 
 // Saturated MIRI cores from the raw ramps (color_lab.uncal_*): frames 1-2 of each integration, only the detector rows
@@ -373,7 +433,7 @@ self.onmessage = async (ev) => {
         if (area && euclidArea[n] !== area) { cl.drop_layer(n); euclidArea[n] = area; }  // the other layers cover another area
         if (cl.has_layer(n)) { step(`${shortName(n)}: using cached layer`); continue; }
         if (isEuclid(n) && !(opts.euclid || {})[n]) throw new Error(`${shortName(n)}: no area for the Euclid cutout`);
-        const L = isEuclid(n) ? await readEuclid(n, maxMP, opts.euclid[n]) : await readSci(n, maxMP, !!cosmic);
+        const L = isEuclid(n) ? await readEuclid(n, maxMP, opts.euclid[n], !!cosmic) : await readSci(n, maxMP, !!cosmic);
         if (uncal && /_miri_/i.test(n.split('/').pop())) await uncalFill(n, L);
         if (bg === 'expo' && /_miri_/i.test(n.split('/').pop())) await expoBackground(n, L);
         cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null, bg === true ? 'auto' : (bg || 'off'));
