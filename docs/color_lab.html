@@ -340,6 +340,7 @@
       <div id="top">
         <button id="compose-btn" disabled>Compose</button>
         <button id="clear-btn" class="ghost" title="Uncheck all images and reset nudges">Clear</button>
+        <button id="restart-btn" class="ghost" title="Start over: reload the page without a search, images or settings in the address (color_lab.html)">↺</button>
         <label title="Each layer is block-averaged to about this size before processing. Larger sizes show more detail but take longer and use more memory; the Local script can process full resolution.">Size
           <select id="maxmp">
             <option value="1" selected>1 MP</option>
@@ -1341,6 +1342,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       });
     }
 
+    $('restart-btn').onclick = () => { location.href = location.pathname; };
     $('clear-btn').onclick = () => {
       clearArea();
       for (const c of ['r', 'g', 'b']) chosen[c].clear();
