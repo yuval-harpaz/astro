@@ -508,15 +508,17 @@ A filter acts on its stretched layer before the colors are mixed; R, G or B on t
             <div class="sect-body">
               <label title="JWST: fill holes (e.g. saturated star cores) with the max of their neighbours. HST: fill pixels without data inside the image (dead rows, bad columns) with the mean of their neighbours. Reprocesses from scratch."><input type="checkbox" id="fill" checked> fill holes</label>
               <label title="Specks are pixels much sharper than any star or nebula detail: cosmic-ray hits (dots and short streaks that show up as red, green or blue specks) and hot pixels. They are found at full resolution, before the image is reduced to the chosen size, and filled from their neighbours. HST optical and UV images; not infrared images, where star cores are as sharp as specks, not photon-counting UV images (ACS/SBC), which have no hits, and not JWST, which is already clean. Reprocesses from scratch."><input type="checkbox" id="cosmic" checked> remove specks <span class="hint">(cosmic rays, hot pixels)</span></label>
-              <div class="row"><label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background, a glow fixed to the detector) that tint whole regions. F560W and F770W are left as they are, except with rows × columns. Reprocesses from scratch.
+              <div class="row"><label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background, a glow fixed to the detector) that tint whole regions. F560W and F770W are left as they are, except with rows × columns and per exposure. Reprocesses from scratch.
 auto: smooth gradient (below).
 smooth gradient: the sky floor between structures, in blocks of 60″ (F1000W–F1280W) or 30″ (F1500W and longer), smoothed and subtracted. Large mosaics (wider than about 4′) instead take the sky floor in big blocks of about 52″, so a nebula never fills a whole block: only the broad rise is removed, never small-scale detail.
 rows × columns: for single pointings whose wash is a glow rising toward one edge of the detector, stronger on one side (e.g. Pa30). The sky floor in cells of about 2″ is fitted with profiles along the rows times profiles along the columns, smoothed, separately for each part of the image, so the glow is removed but no small-scale detail. Cells brighter than their neighbours along both the row and the column (star halos, knots of nebula) are left out of the fit. Applies to all MIRI filters, F560W and F770W included.
+per exposure: downloads the calibrated file of every exposure (about 4 MB each, so 12 exposures are about 50 MB) and models the glow on the detector itself, where it has the same shape every time, while the sky moves between dithers. With 4 or more exposures, the median of the exposures with stars and nebulae masked gives the detector glow, plus a level for each exposure (fixes exposures or the coronagraph corner sitting higher than the rest, e.g. WR140 F2100W); with fewer, or dithers smaller than about 7″ (the sky barely moves, e.g. Pa30), rows × columns on each exposure's own detector. The models are placed on the image by its sky coordinates and subtracted, so halos and nebulae larger than the cells stay. Applies to all MIRI filters.
 off: the images as they are." class="lbl">MIRI bkg</label>
               <select id="mirbg">
                 <option value="auto" selected>auto</option>
                 <option value="smooth">smooth gradient</option>
                 <option value="rowcol">rows × columns</option>
+                <option value="expo">per exposure (downloads)</option>
                 <option value="off">off</option>
               </select></div>
               <label title="MIRI images whose bright cores are empty (saturated): read the first raw frame of each exposure, taken about 3 seconds into the exposure, before the core saturates, and paste it into the empty core, scaled to match the image around it. Only the detector rows that see the core are downloaded (tens of MB per filter), so memory use stays small, but it takes a minute or two per filter. Cores that are saturated even in the first frame stay empty and are filled as holes. Reprocesses from scratch."><input type="checkbox" id="uncal"> saturated MIRI cores <span class="hint">(from raw frames, slow)</span></label>
@@ -1582,7 +1584,7 @@ BLUE = ${pyList(sel.blue)}
 MAX_MP = 0
 FILL_HOLES = ${$('fill').checked ? 'True' : 'False'}
 REMOVE_COSMIC_RAYS = ${$('cosmic').checked ? 'True' : 'False'}  # HST optical / UV specks: cosmic rays, hot pixels
-MIRI_BACKGROUND = ${pyStr($('mirbg').value)}  # long-wavelength MIRI washes: 'auto', 'smooth' (gradient), 'rowcol' (rows x columns, single pointings) or 'off'
+MIRI_BACKGROUND = ${pyStr($('mirbg').value)}  # long-wavelength MIRI washes: 'auto', 'smooth' (gradient), 'rowcol' (rows x columns, single pointings), 'expo' (per exposure, downloads the cal files) or 'off'
 SATURATED_CORES = ${$('uncal').checked ? 'True' : 'False'}  # MIRI: fill saturated cores from the first raw frame (slow)
 OPTIONS = dict(
     method=${pyStr(o.method)},  # 'rgb', 'rrgggbb' or 'mnn' (as RED / GREEN / BLUE above), 'filt05' or 'natural'

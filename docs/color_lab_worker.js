@@ -252,6 +252,44 @@ async function uncalFill(fname, L) {
   }
 }
 
+// MIRI background per exposure (color_lab.expo_*): the SCI of each exposure's cal file (~4 MB each), listed in the
+// i2d HDRTAB; the glow is modelled on the detector and carried to the layer grid.
+async function expoBackground(fname, L) {
+  const s = shortName(fname), t = performance.now();
+  const cl = py.pyimport('color_lab');
+  try {
+    const frac = cl.expo_start(fname, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor);
+    const url = s3url(fname);
+    let h = null, off = 0;
+    for (let ext = 0; ext < 12; ext++) {
+      h = await readHeader(url, off);
+      if (ext > 0 && h.cards.EXTNAME === 'HDRTAB') break;
+      off = nextHdu(h); h = null;
+    }
+    if (!h) { step(`${s}: background per exposure: no list of exposures (HDRTAB), left as is`); return; }
+    const tab = await getRange(url, h.dataStart, h.dataStart + h.dataSize - 1);
+    const mp = cl.uncal_members(h.text, tab); const members = mp.toJs(); mp.destroy();
+    step(`${s}: background per exposure: sources cover ${(frac * 100).toFixed(0)}% of the image, reading ${members.length} exposures`);
+    let bytes = 0, done = 0;
+    await pool(members, 4, async ([base]) => {
+      const u = uncalUrl(base, 'cal');
+      const hs = await readHeader(u, nextHdu(await readHeader(u, 0)));
+      const sci = await getRange(u, hs.dataStart, hs.dataStart + hs.dataSize - 1);
+      cl.expo_add(base, hs.text, sci);
+      bytes += sci.length;
+      post('progress', { fname, frac: ++done / members.length });
+    });
+    const res = cl.expo_finish(new Uint8Array(L.data.buffer), L.ny, L.nx);
+    const [buf, how] = res.toJs(); res.destroy();
+    L.data = new Float32Array(buf.slice().buffer);
+    step(`${s}: subtracted the MIRI background per exposure (${how}; ${(bytes / 1048576).toFixed(0)} MB), ${((performance.now() - t) / 1000).toFixed(1)}s`);
+  } catch (e) {
+    log(`${s}: background per exposure failed (${e.message}), left as is`);
+  } finally {
+    cl.expo_clear(); cl.destroy();
+  }
+}
+
 async function init() {
   const t0 = performance.now();
   log('loading Python (Pyodide) + numpy, scipy, astropy…');
@@ -293,6 +331,7 @@ self.onmessage = async (ev) => {
         if (cl.has_layer(n)) { step(`${shortName(n)}: using cached layer`); continue; }
         const L = await readSci(n, maxMP, !!cosmic);
         if (uncal && /_miri_/i.test(n.split('/').pop())) await uncalFill(n, L);
+        if (bg === 'expo' && /_miri_/i.test(n.split('/').pop())) await expoBackground(n, L);
         cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null, bg === true ? 'auto' : (bg || 'off'));
         cl.set_moving(n, L.moving);
         if (L.moving) step(`${shortName(n)}: moving target`);

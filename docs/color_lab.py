@@ -767,12 +767,13 @@ def rowcol_background(img, factor=1):
     return bg, f'rows × columns, {cell} px cells'
 
 
-BG_MODES = ('auto', 'smooth', 'rowcol', 'off')
+BG_MODES = ('auto', 'smooth', 'rowcol', 'expo', 'off')
 
 
 def bg_mode(bg):
     """MIRI background choice: True/'auto' (smooth gradient; sky floor in big blocks for large mosaics),
-    'smooth' (the same), 'rowcol' (rows x columns wash), False/'off'/None."""
+    'smooth' (the same), 'rowcol' (rows x columns wash), 'expo' (per exposure, from the cal files: done before _add,
+    see expo_local / the worker's expoBackground), False/'off'/None."""
     if bg is True:
         return 'auto'
     if not bg:
@@ -785,6 +786,231 @@ def miri_bg_arcsec(name):
     """Block size (arcsec) for a MIRI image name (…_miri_f2100w_…), None when the filter needs no subtraction."""
     m = re.search(r'_miri_(?:[a-z0-9]+-)?(f\d+[wcm])', os.path.basename(name).lower())
     return MIRI_BG_ARCSEC.get(m.group(1)) if m else None
+
+
+# ---------- MIRI background per exposure (cal files of the exposures listed in the i2d HDRTAB) ----------
+# The glow is fixed to the detector and each exposure has its own sky level (e.g. WR140 F2100W: the coronagraph
+# corner of the detector 1 unit above the rest, exposures 1 unit apart), while the sky moves between dithers. So:
+#   sources masked on the layer (smoothed excess over a broad floor, grown), mask carried to each exposure's detector;
+#   >= EXPO_MIN_TEMPLATE exposures: detector template = median over exposures of (sky - its level), trusted where at
+#   least a third of them see sky, gaps filled smoothly; each exposure's model = template + its own level.
+#   fewer exposures (one dither pair), or dithers too small for the sky to move off the glow: rows x columns of each
+#   exposure on its own detector.
+# The models are carried to the layer grid by WCS and averaged where exposures overlap (as in the mosaic), then
+# subtracted, keeping the overall level. Nothing is fitted to the sky itself, so halos and nebulae stay.
+EXPO_MIN_TEMPLATE = 4
+EXPO_MIN_DITHER_PX = 64  # template only when the exposures spread over this many detector pixels (Pa30-4: 10 px)
+EXPO = {}
+# full-frame MIRI imager (1032 columns): the imager and the coronagraph (Lyot) corner, detector rows/columns
+EXPO_PIECES = ((8, 1016, 361, 1024), (752, 1016, 11, 276))
+
+
+def _noise(x):
+    return 1.4826 * np.nanmedian(np.abs(np.diff(x, axis=1))) / np.sqrt(2)
+
+
+def expo_start(name, buf, ny, nx, header_text, factor):
+    """Layer (binned data, holes NaN) whose background is fitted per exposure: keeps its grid and source mask."""
+    EXPO.clear()
+    if hasattr(buf, 'to_py'):
+        buf = buf.to_py()
+    d = np.frombuffer(buf, dtype=np.float32).reshape(int(ny), int(nx)) if not isinstance(buf, np.ndarray) else buf
+    d = np.where(d == 0, np.nan, d).astype(np.float32)
+    f = max(int(factor), 1)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        fl = smooth_background(d, max(8, int(round(120 / f))))
+        r = ndimage.gaussian_filter(np.nan_to_num(d - fl), max(1.0, 3.0 / f))
+        src = r > 1.5 * _noise(d)
+    src = ndimage.binary_dilation(src, iterations=max(2, int(round(6 / f))))
+    EXPO.update(name=name, wcs=binned_wcs(header_text, f), shape=d.shape, mask=src | ~np.isfinite(d), exp=[])
+    return float(src[np.isfinite(d)].mean()) if np.isfinite(d).any() else 0.0
+
+
+def _layer_to_det(wcs_det, shape, step=8):
+    """Detector coordinates (2x2-binned detector pixels) of every layer pixel, from a coarse grid."""
+    ny, nx = shape
+    gy = np.arange(0, ny + step, step, dtype=np.float64); gx = np.arange(0, nx + step, step, dtype=np.float64)
+    GX, GY = np.meshgrid(gx, gy)
+    ra, dec = EXPO['wcs'].wcs_pix2world(GX, GY, 0)
+    try:
+        x, y = wcs_det.all_world2pix(ra, dec, 0, quiet=True)
+    except Exception:
+        x, y = wcs_det.wcs_world2pix(ra, dec, 0)
+    x, y = (x - 0.5) / 2, (y - 0.5) / 2
+    out = []
+    for c in (y, x):
+        full = np.empty(shape, np.float32)
+        for y0 in range(0, ny, 512):
+            yy, xx = np.mgrid[y0:min(ny, y0 + 512), 0:nx].astype(np.float32)
+            full[y0:y0 + 512] = ndimage.map_coordinates(c, [yy / step, xx / step], order=1, mode='nearest')
+        out.append(full)
+    return out
+
+
+def expo_add(base, cal_sci_header_text, sci_buf):
+    """One exposure: its cal SCI (big-endian float32), binned 2x2 on the detector, sources masked from the layer."""
+    if hasattr(sci_buf, 'to_py'):
+        sci_buf = sci_buf.to_py()
+    hdr = fits.Header.fromstring(cal_sci_header_text)
+    nx, ny = int(hdr['NAXIS1']), int(hdr['NAXIS2'])
+    s = np.frombuffer(bytes(sci_buf), '>f4').reshape(ny, nx).astype(np.float32)
+    s = np.where(s == 0, np.nan, s)
+    if nx == 1032:
+        keep = np.zeros(s.shape, bool)
+        for a, b, c, e in EXPO_PIECES:
+            keep[a:b, c:e] = True
+        s[~keep] = np.nan
+    s = s[:ny // 2 * 2, :nx // 2 * 2]
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        s = np.nanmean(s.reshape(ny // 2, 2, nx // 2, 2), axis=(1, 3)).astype(np.float32)
+    wd = WCS(hdr, naxis=2)
+    # source mask of the layer, seen from the detector: detector -> layer coordinates on a coarse grid
+    step_, (by, bx) = 8, s.shape
+    gy = np.arange(0, by + step_, step_, dtype=np.float64); gx = np.arange(0, bx + step_, step_, dtype=np.float64)
+    GX, GY = np.meshgrid(gx, gy)
+    ra, dec = wd.all_pix2world(GX * 2 + 0.5, GY * 2 + 0.5, 0)
+    lx, ly = EXPO['wcs'].wcs_world2pix(ra, dec, 0)
+    yy, xx = np.mgrid[0:by, 0:bx].astype(np.float32)
+    fy = ndimage.map_coordinates(ly, [yy / step_, xx / step_], order=1, mode='nearest')
+    fx = ndimage.map_coordinates(lx, [yy / step_, xx / step_], order=1, mode='nearest')
+    m = ndimage.map_coordinates(EXPO['mask'].astype(np.float32), [fy, fx], order=0, cval=1) > 0
+    centre = wd.all_pix2world([[nx / 2, ny / 2]], 0)[0]
+    EXPO['exp'].append(dict(base=base, wcs=wd, s=s, sky=np.where(m, np.nan, s), centre=centre))
+    return len(EXPO['exp'])
+
+
+def _fill_smooth(T, inside):
+    """NaN cells of T inside `inside` filled from their surroundings (NaN-aware Gaussians, widening)."""
+    ok = np.isfinite(T)
+    Tf = np.where(ok, T, 0).astype(np.float32)
+    w = ok.astype(np.float32)
+    for sg in (2, 6, 20, 60):
+        miss = inside & (w == 0)
+        if not miss.any():
+            break
+        num = ndimage.gaussian_filter(Tf * w, sg); den = ndimage.gaussian_filter(w, sg)
+        good = miss & (den > 0.05)
+        Tf[good] = num[good] / den[good]; w[good] = 1
+    return np.where(inside & (w > 0), Tf, np.nan)
+
+
+def _det_pieces(s):
+    """Footprint pieces of a binned exposure (bad pixels inside included)."""
+    fin = np.isfinite(s)
+    return ndimage.binary_fill_holes(ndimage.binary_closing(fin, iterations=2)) & ndimage.binary_dilation(fin, iterations=2)
+
+
+def expo_models():
+    """Per-exposure background models on the binned detector. Returns (models, description)."""
+    ex = EXPO['exp']
+    n = len(ex)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        spread = 0.0
+        if n > 1:  # largest distance between the exposures' centres, in detector pixels of the first
+            x, y = ex[0]['wcs'].all_world2pix(np.array([e['centre'] for e in ex]), 0).T
+            spread = float(np.hypot(x[:, None] - x[None], y[:, None] - y[None]).max())
+        if n >= EXPO_MIN_TEMPLATE and spread >= EXPO_MIN_DITHER_PX:
+            lev = np.array([np.nanmedian(e['sky']) for e in ex])
+            for _ in range(3):
+                stk = np.stack([e['sky'] - l for e, l in zip(ex, lev)])
+                T = np.nanmedian(stk, 0)
+                lev = np.array([np.nanmedian(e['sky'] - T) for e in ex])
+            T[np.isfinite(stk).sum(0) < max(EXPO_MIN_TEMPLATE, n // 3)] = np.nan
+            del stk
+            inside = np.zeros(T.shape, bool)
+            for e in ex:
+                inside |= _det_pieces(e['s'])
+            known = np.isfinite(T) & inside
+            cover = known.sum() / max(inside.sum(), 1)
+            T = ndimage.median_filter(np.where(known, T, np.nanmedian(T)), 3)
+            # where every exposure saw a source (few or small dithers, a nebula filling the field): rows x columns
+            # of the template, which carries the glow's shape across the gap, shifted onto the template around it
+            fit = np.full(T.shape, np.nan, np.float32)
+            lab, k = ndimage.label(inside)
+            for i, sl in enumerate(ndimage.find_objects(lab), 1):
+                m = lab[sl] == i
+                if m.sum() < 64 * 64:
+                    continue
+                x = np.where(m & known[sl], T[sl], np.nan)
+                if np.isfinite(x).sum() < 16 * 64:
+                    continue
+                f_ = rowcol_piece(x, 8)
+                f_ += np.nanmedian(x - f_)
+                fit[sl][m] = f_[m]
+            T = np.where(known, T, fit)
+            T = _fill_smooth(T, inside)
+            return [(T + l, e['wcs']) for e, l in zip(ex, lev)], f'detector template from {n} exposures ({100 * cover:.0f}% seen as sky) + a level each (spread {np.ptp(lev):.3g})'
+        models = []
+        for e in ex:
+            piece = _det_pieces(e['s'])
+            bg, _ = rowcol_background(e['s'], 2)
+            bg = np.where(np.isfinite(e['s']), bg, np.nan)
+            models.append((_fill_smooth(bg, piece), e['wcs']))
+        return models, f'rows × columns on the detector of each of {n} exposures, {spread:.0f} px apart'
+
+
+def expo_finish(buf, ny, nx):
+    """Subtract the per-exposure background from the layer (binned data). Returns (data bytes, description)."""
+    if hasattr(buf, 'to_py'):
+        buf = buf.to_py()
+    data = np.frombuffer(buf, dtype=np.float32).reshape(int(ny), int(nx)).copy() if not isinstance(buf, np.ndarray) else buf.copy()
+    if not EXPO.get('exp'):
+        return data.tobytes(), 'no exposures'
+    models, how = expo_models()
+    shape = EXPO['shape']
+    acc = np.zeros(shape, np.float32); cnt = np.zeros(shape, np.uint16)
+    for mod, wd in models:
+        fy, fx = _layer_to_det(wd, shape)
+        inside = np.isfinite(mod)
+        v = ndimage.map_coordinates(np.nan_to_num(mod), [fy, fx], order=1, cval=0, prefilter=False)
+        c = ndimage.map_coordinates(inside.astype(np.float32), [fy, fx], order=1, cval=0, prefilter=False) > 0.99
+        acc[c] += v[c]; cnt[c] += 1
+        del fy, fx, v, c
+    EXPO['exp'] = []
+    fin = np.isfinite(data) & (data != 0)
+    if not (cnt > 0).any():
+        return data.tobytes(), 'no exposure covers the image'
+    bg = np.where(cnt > 0, acc / np.maximum(cnt, 1), np.nan)
+    if np.isnan(bg[fin]).any():  # pixels no model covers: nearest model value
+        idx = ndimage.distance_transform_edt(np.isnan(bg), return_distances=False, return_indices=True)
+        bg = bg[idx[0], idx[1]]
+    bg -= np.nanpercentile(bg[fin], 5)  # shapes and offsets come out, the overall level stays
+    data[fin] -= bg[fin]
+    return data.tobytes(), how
+
+
+def expo_clear():
+    EXPO.clear()
+    gc.collect()
+
+
+def expo_local(name, data, header_text, factor):
+    """Same as the browser (color_lab_worker.js expoBackground), with urllib: returns data minus the background."""
+    t = time.time()
+    expo_start(name, data, data.shape[0], data.shape[1], header_text, factor)
+    url = s3url(name)
+    off = 0
+    for ext in range(12):
+        text, hdr, start, size = _read_header(url, off)
+        if hdr.get('EXTNAME', '').strip() == 'HDRTAB':
+            break
+        off = start + int(np.ceil(size / 2880)) * 2880
+    else:
+        step(f'{short(name)}: background per exposure: no list of exposures (HDRTAB)')
+        return data
+    members = uncal_members(text, _get(url, start, start + size - 1))
+    for base, _ in members:
+        cu = uncal_url(base, 'cal')
+        _, _, s0, z0 = _read_header(cu, 0)
+        ctext, _, cs, cz = _read_header(cu, s0 + int(np.ceil(z0 / 2880)) * 2880)
+        expo_add(base, ctext, _get(cu, cs, cs + cz - 1))
+    buf, how = expo_finish(data, data.shape[0], data.shape[1])
+    expo_clear()
+    step(f'{short(name)}: subtracted the MIRI background per exposure ({how}), {time.time() - t:.1f}s')
+    return np.frombuffer(buf, np.float32).reshape(data.shape).copy()
 
 
 # ---------- saturated MIRI cores from the raw ramps (uncal) ----------
@@ -1025,7 +1251,7 @@ def _add(name, data, header_text, factor, fill, mask=None, bg=True):
         step(f'{short(name)}: fill holes, {n} hole pixels, {it} iterations, {time.time() - t:.1f}s')
     wcs = binned_wcs(header_text, factor)
     mode = bg_mode(bg)
-    arcsec = miri_bg_arcsec(name) if mode != 'off' else None
+    arcsec = miri_bg_arcsec(name) if mode not in ('off', 'expo') else None
     if mode == 'rowcol' and not arcsec and re.search(r'_miri_(?:[a-z0-9]+-)?f\d+[wcm]', os.path.basename(name).lower()):
         arcsec = 30  # rows x columns also for F560W / F770W, whose single pointings show the same edge glow
     if arcsec:
@@ -1647,6 +1873,8 @@ def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='',
         data, text, f, mask = read_sci(name, max_mp, cosmic)
         if uncal and is_miri(name):
             data = uncal_local(name, data, text, f)
+        if bg_mode(bg) == 'expo' and is_miri(name):
+            data = expo_local(name, data, text, f)
         _add(name, data, text, f, fill, mask, bg)
     names = list(dict.fromkeys(list(red) + list(green) + list(blue)))
     size_report(names, opts.get('ref') if opts.get('ref') in names else names[0], max_mp)
