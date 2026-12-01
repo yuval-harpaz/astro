@@ -205,7 +205,9 @@
     #canvas-wrap.has-image #spectrum.on ~ #spec-scale { display: block; }
     /* hover help: any element with a title shows it at once, styled; "?" marks controls that have one */
     #tip { position: fixed; z-index: 100; display: none; max-width: 340px; background: #1f2833; color: #e8e8e8; border: 1px solid var(--accent2);
-      border-radius: 5px; padding: 7px 9px; font-size: 12px; line-height: 1.4; box-shadow: 0 4px 14px #000c; pointer-events: none; white-space: pre-line; }
+      border-radius: 5px; padding: 7px 9px; font-size: 12px; line-height: 1.4; box-shadow: 0 4px 14px #000c; pointer-events: none; }
+    #tip p { margin: 0 0 5px; } #tip p:last-child { margin-bottom: 0; }
+    #tip p.def { margin-left: 10px; } #tip p.def b { color: #fff; }
     .q { display: inline-block; width: 13px; height: 13px; line-height: 13px; border-radius: 50%; border: 1px solid #777; color: #aaa;
       font-size: 9px; text-align: center; margin-left: 3px; cursor: help; vertical-align: 1px; font-weight: normal; }
     #simbad-filter { width: 150px; padding: 3px 6px; font-size: 12px; }
@@ -508,18 +510,16 @@ A filter acts on its stretched layer before the colors are mixed; R, G or B on t
             <div class="sect-body">
               <label title="JWST: fill holes (e.g. saturated star cores) with the max of their neighbours. HST: fill pixels without data inside the image (dead rows, bad columns) with the mean of their neighbours. Reprocesses from scratch."><input type="checkbox" id="fill" checked> fill holes</label>
               <label title="Specks are pixels much sharper than any star or nebula detail: cosmic-ray hits (dots and short streaks that show up as red, green or blue specks) and hot pixels. They are found at full resolution, before the image is reduced to the chosen size, and filled from their neighbours. HST optical and UV images; not infrared images, where star cores are as sharp as specks, not photon-counting UV images (ACS/SBC), which have no hits, and not JWST, which is already clean. Reprocesses from scratch."><input type="checkbox" id="cosmic" checked> remove specks <span class="hint">(cosmic rays, hot pixels)</span></label>
-              <div class="row"><label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background, a glow fixed to the detector) that tint whole regions. F560W and F770W are left as they are, except with rows × columns and per exposure. Reprocesses from scratch.
-auto: smooth gradient (below).
+              <div class="row"><label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background, a glow fixed to the detector) that tint whole regions. F560W and F770W are left as they are, except with rows × columns and per exposure. Experimental; off by default. Reprocesses from scratch.
 smooth gradient: the sky floor between structures, in blocks of 60″ (F1000W–F1280W) or 30″ (F1500W and longer), smoothed and subtracted. Large mosaics (wider than about 4′) instead take the sky floor in big blocks of about 52″, so a nebula never fills a whole block: only the broad rise is removed, never small-scale detail.
 rows × columns: for single pointings whose wash is a glow rising toward one edge of the detector, stronger on one side (e.g. Pa30). The sky floor in cells of about 2″ is fitted with profiles along the rows times profiles along the columns, smoothed, separately for each part of the image, so the glow is removed but no small-scale detail. Cells brighter than their neighbours along both the row and the column (star halos, knots of nebula) are left out of the fit. Applies to all MIRI filters, F560W and F770W included.
-per exposure: downloads the calibrated file of every exposure (about 4 MB each, so 12 exposures are about 50 MB) and models the glow on the detector itself, where it has the same shape every time, while the sky moves between dithers. With 4 or more exposures, the median of the exposures with stars and nebulae masked gives the detector glow, plus a level for each exposure (fixes exposures or the coronagraph corner sitting higher than the rest, e.g. WR140 F2100W); with fewer, or dithers smaller than about 7″ (the sky barely moves, e.g. Pa30), rows × columns on each exposure's own detector. The models are placed on the image by its sky coordinates and subtracted, so halos and nebulae larger than the cells stay. Applies to all MIRI filters.
+per exposure: downloads the calibrated file (_cal) of every exposure (about 4 MB each, so 12 exposures are about 50 MB) and models the glow on the detector itself, where it has the same shape every time, while the sky moves between dithers. With 4 or more exposures, the median of the exposures with stars and nebulae masked gives the detector glow, plus a level for each exposure (fixes exposures or the coronagraph corner sitting higher than the rest, e.g. WR140 F2100W); with fewer, or dithers smaller than about 7″ (the sky barely moves, e.g. Pa30), rows × columns on each exposure's own detector. The models are placed on the image by its sky coordinates and subtracted, so halos and nebulae larger than the cells stay. Applies to all MIRI filters.
 off: the images as they are." class="lbl">MIRI bkg</label>
               <select id="mirbg">
-                <option value="auto" selected>auto</option>
+                <option value="off" selected>off</option>
                 <option value="smooth">smooth gradient</option>
                 <option value="rowcol">rows × columns</option>
-                <option value="expo">per exposure (downloads)</option>
-                <option value="off">off</option>
+                <option value="expo">per exposure (cal files)</option>
               </select></div>
               <label title="MIRI images whose bright cores are empty (saturated): read the first raw frame of each exposure, taken about 3 seconds into the exposure, before the core saturates, and paste it into the empty core, scaled to match the image around it. Only the detector rows that see the core are downloaded (tens of MB per filter), so memory use stays small, but it takes a minute or two per filter. Cores that are saturated even in the first frame stay empty and are filled as holes. Reprocesses from scratch."><input type="checkbox" id="uncal"> saturated MIRI cores <span class="hint">(from raw frames, slow)</span></label>
               <label title="Pixels outside one channel's footprint get the max of the other two, so areas covered by only some filters look grey instead of tinted (noise that is 0 after log is left alone)"><input type="checkbox" id="grey" checked> grey missing</label>
@@ -950,7 +950,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     // Processing section: collapsed shows what is on; open / closed is remembered per browser
     const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['mirbg', 'MIRI bkg'], ['uncal', 'raw frames'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic']];
     function showProcSum() {
-      const on = PROC.filter(([id]) => id === 'mirbg' ? $(id).value !== 'off' : $(id).checked).map(([id, t]) => id === 'mirbg' && $(id).value !== 'auto' ? `${t} (${$(id).selectedOptions[0].text})` : t);
+      const on = PROC.filter(([id]) => id === 'mirbg' ? $(id).value !== 'off' : $(id).checked).map(([id, t]) => id === 'mirbg' ? `${t} (${$(id).selectedOptions[0].text})` : t);
       $('proc-sum').textContent = on.length ? on.join(', ') : 'off';
     }
     for (const [id] of PROC) $(id).addEventListener('change', showProcSum);
@@ -1266,6 +1266,15 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     const tip = Object.assign(document.createElement('div'), { id: 'tip' });
     document.body.appendChild(tip);
     let tipEl = null, tipTimer = null;
+    // one paragraph per line; a line "name: text" (after the first) is a choice: name in bold, indented
+    const renderTip = (text) => {
+      tip.replaceChildren(...text.split('\n').filter(l => l.trim()).map((line, i) => {
+        const p = document.createElement('p'), m = i > 0 && line.match(/^([^:]{1,40}):\s+(.*)$/);
+        if (m) { p.className = 'def'; p.append(Object.assign(document.createElement('b'), { textContent: m[1] + ':' }), ' ' + m[2]); }
+        else p.textContent = line;
+        return p;
+      }));
+    };
     document.addEventListener('mouseover', (e) => {
       const t = e.target.closest('[title], [data-tip]');
       if (t === tipEl) return;
@@ -1273,7 +1282,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       if (!t) return;
       if (t.title) { t.dataset.tip = t.title; t.removeAttribute('title'); }  // no second, native tooltip
       tipTimer = setTimeout(() => {
-        tip.textContent = t.dataset.tip; tip.style.display = 'block';
+        renderTip(t.dataset.tip); tip.style.display = 'block';
         const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
         tip.style.left = Math.max(4, Math.min(innerWidth - w - 4, r.left)) + 'px';
         tip.style.top = (r.bottom + 6 + h < innerHeight ? r.bottom + 6 : Math.max(4, r.top - h - 6)) + 'px';
@@ -1584,7 +1593,7 @@ BLUE = ${pyList(sel.blue)}
 MAX_MP = 0
 FILL_HOLES = ${$('fill').checked ? 'True' : 'False'}
 REMOVE_COSMIC_RAYS = ${$('cosmic').checked ? 'True' : 'False'}  # HST optical / UV specks: cosmic rays, hot pixels
-MIRI_BACKGROUND = ${pyStr($('mirbg').value)}  # long-wavelength MIRI washes: 'auto', 'smooth' (gradient), 'rowcol' (rows x columns, single pointings), 'expo' (per exposure, downloads the cal files) or 'off'
+MIRI_BACKGROUND = ${pyStr($('mirbg').value)}  # long-wavelength MIRI washes: 'off', 'smooth' (gradient), 'rowcol' (rows x columns, single pointings), 'expo' (per exposure, downloads the cal files) or 'off'
 SATURATED_CORES = ${$('uncal').checked ? 'True' : 'False'}  # MIRI: fill saturated cores from the first raw frame (slow)
 OPTIONS = dict(
     method=${pyStr(o.method)},  # 'rgb', 'rrgggbb' or 'mnn' (as RED / GREEN / BLUE above), 'filt05' or 'natural'
