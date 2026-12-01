@@ -691,7 +691,7 @@ ROWCOL_CELL_PX = 16
 ROWCOL_PRCT = 30
 
 
-def rowcol_piece(x, cell, rank=2, sm=2.0, iters=30):
+def rowcol_piece(x, cell, rank=2, sm=2.0, iters=30, clip=3.0, clip_rounds=3):
     """Background of one footprint piece (NaN outside): low-rank fit to its sky floor, minus the floor of the
     cleanest rows (lowest 15% of row medians), so the clean part is left as it is."""
     ny, nx = x.shape
@@ -709,12 +709,38 @@ def rowcol_piece(x, cell, rank=2, sm=2.0, iters=30):
     G -= np.median(v[v <= np.percentile(v, 15)])
     rows, cols = np.isfinite(G).any(1), np.isfinite(G).any(0)
     Z = G[rows][:, cols]
-    miss = np.isnan(Z)
-    F = np.where(miss, np.nanmedian(Z, 1, keepdims=True), Z)
-    k = min(rank, *F.shape)
-    for _ in range(iters):  # fill the empty cells from the fit itself
-        U, S, Vt = np.linalg.svd(F, full_matrices=False)
-        F = np.where(miss, (U[:, :k] * S[:k]) @ Vt[:k], Z)
+    empty = np.isnan(Z)
+    # cells of sources (a bright star's halo, a knot of nebula) stand above their neighbours both along the row and
+    # along the column; the wash rises smoothly along one of them at a time. They are left out of the fit.
+    w = 9
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        Zf = np.where(empty, np.nanmedian(Z), Z)
+        dx = Z - ndimage.median_filter(Zf, size=(1, w), mode='nearest')
+        dy = Z - ndimage.median_filter(Zf, size=(w, 1), mode='nearest')
+        sx = 1.4826 * np.nanmedian(np.abs(dx - np.nanmedian(dx)))
+        sy = 1.4826 * np.nanmedian(np.abs(dy - np.nanmedian(dy)))
+    src = (dx > clip * sx) & (dy > clip * sy)
+    src = ndimage.binary_dilation(src, iterations=1) & ~empty
+    if (~(empty | src)).sum() >= 4 * rank:
+        empty = empty | src
+    miss = empty.copy()
+    k = min(rank, *Z.shape)
+    for _ in range(clip_rounds + 1):
+        F = np.where(miss, np.nanmedian(np.where(miss, np.nan, Z), 1, keepdims=True), Z)
+        F = np.where(np.isnan(F), np.nanmedian(Z), F)
+        for _ in range(iters):  # fill the empty (and clipped) cells from the fit itself
+            U, S, Vt = np.linalg.svd(F, full_matrices=False)
+            F = np.where(miss, (U[:, :k] * S[:k]) @ Vt[:k], Z)
+        fit = (U[:, :k] * S[:k]) @ Vt[:k]
+        r = np.where(empty, np.nan, Z - fit)
+        sig = 1.4826 * np.nanmedian(np.abs(r[~miss] - np.nanmedian(r[~miss])))
+        # cells well above the fit hold sources (a bright star's halo, a knot of nebula): left out, so two crossing
+        # peaks of the row and column profiles cannot model them
+        new = empty | (r > clip * sig)
+        if (new == miss).all():
+            break
+        miss = new
     U, S, Vt = np.linalg.svd(F, full_matrices=False)
     a = ndimage.gaussian_filter1d(U[:, :k] * S[:k], sm, axis=0, mode='nearest')
     c = ndimage.gaussian_filter1d(Vt[:k], sm, axis=1, mode='nearest')
@@ -1000,6 +1026,8 @@ def _add(name, data, header_text, factor, fill, mask=None, bg=True):
     wcs = binned_wcs(header_text, factor)
     mode = bg_mode(bg)
     arcsec = miri_bg_arcsec(name) if mode != 'off' else None
+    if mode == 'rowcol' and not arcsec and re.search(r'_miri_(?:[a-z0-9]+-)?f\d+[wcm]', os.path.basename(name).lower()):
+        arcsec = 30  # rows x columns also for F560W / F770W, whose single pointings show the same edge glow
     if arcsec:
         t = time.time()
         block = int(round(arcsec / (float(np.mean(proj_plane_pixel_scales(wcs))) * 3600)))

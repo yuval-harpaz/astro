@@ -65,6 +65,8 @@
 
     input[type=text] { flex: 1; }
     input[type=number] { width: 64px; }
+    input[type=number].lim { width: 46px; padding-left: 3px; padding-right: 1px; }
+    select option { color: white; }  /* options keep their own color when the closed select is tinted */
 
     button {
       background: var(--accent);
@@ -486,9 +488,9 @@ linear = only normalize between the limits.">Factor</label>
 ▭ Limits from area (above the image) takes them from a selected area only.
 Choose a filter on the left to give it its own limits (e.g. raise the low limit of a noisy layer); filters marked * have their own.">Limits %</label>
             <select id="lim-for" title="Which layer the limits apply to: all layers, or one filter (its own limits)"></select>
-            <input type="number" id="lim-lo" value="3" min="0" max="50" step="0.5" title="lower percentile">
+            <input type="number" id="lim-lo" class="lim" value="3" min="0" max="50" step="0.5" title="lower percentile">
             <span>–</span>
-            <input type="number" id="lim-hi" value="98" min="50" max="100" step="0.1" title="upper percentile">
+            <input type="number" id="lim-hi" class="lim" value="98" min="50" max="100" step="0.1" title="upper percentile">
           </div>
           <div class="row"><label class="lbl" title="Tone down one color where it dominates, e.g. a noisy long-wavelength layer that tints faint areas red, or blue patches where MIRI and NIRCam meet.
 reduce: where the chosen layer (or channel) is brighter than every other one, it is lowered to the brightest of the others, so it can no longer stand out on its own; where others are brighter nothing changes.
@@ -506,11 +508,11 @@ A filter acts on its stretched layer before the colors are mixed; R, G or B on t
             <div class="sect-body">
               <label title="JWST: fill holes (e.g. saturated star cores) with the max of their neighbours. HST: fill pixels without data inside the image (dead rows, bad columns) with the mean of their neighbours. Reprocesses from scratch."><input type="checkbox" id="fill" checked> fill holes</label>
               <label title="Specks are pixels much sharper than any star or nebula detail: cosmic-ray hits (dots and short streaks that show up as red, green or blue specks) and hot pixels. They are found at full resolution, before the image is reduced to the chosen size, and filled from their neighbours. HST optical and UV images; not infrared images, where star cores are as sharp as specks, not photon-counting UV images (ACS/SBC), which have no hits, and not JWST, which is already clean. Reprocesses from scratch."><input type="checkbox" id="cosmic" checked> remove specks <span class="hint">(cosmic rays, hot pixels)</span></label>
-              <div class="row"><label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background, a glow fixed to the detector) that tint whole regions. F560W and F770W are left as they are. Reprocesses from scratch.
+              <div class="row"><label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background, a glow fixed to the detector) that tint whole regions. F560W and F770W are left as they are, except with rows × columns. Reprocesses from scratch.
 auto: smooth gradient (below).
 smooth gradient: the sky floor between structures, in blocks of 60″ (F1000W–F1280W) or 30″ (F1500W and longer), smoothed and subtracted. Large mosaics (wider than about 4′) instead take the sky floor in big blocks of about 52″, so a nebula never fills a whole block: only the broad rise is removed, never small-scale detail.
-rows × columns: for single pointings whose wash is a glow rising toward one edge of the detector, stronger on one side (e.g. Pa30). The sky floor in cells of about 2″ is fitted with profiles along the rows times profiles along the columns, smoothed, separately for each part of the image, so the glow is removed but no small-scale detail.
-off: the images as they are." class="lbl">MIRI background</label>
+rows × columns: for single pointings whose wash is a glow rising toward one edge of the detector, stronger on one side (e.g. Pa30). The sky floor in cells of about 2″ is fitted with profiles along the rows times profiles along the columns, smoothed, separately for each part of the image, so the glow is removed but no small-scale detail. Cells brighter than their neighbours along both the row and the column (star halos, knots of nebula) are left out of the fit. Applies to all MIRI filters, F560W and F770W included.
+off: the images as they are." class="lbl">MIRI bkg</label>
               <select id="mirbg">
                 <option value="auto" selected>auto</option>
                 <option value="smooth">smooth gradient</option>
@@ -786,8 +788,11 @@ off: the images as they are." class="lbl">MIRI background</label>
         sel.add(op);
       }
       sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+      tintSelect(sel);
       showLims();
     }
+    // a select shows the color of its chosen option (filters in their assigned color)
+    function tintSelect(sel) { const o = sel.selectedOptions[0]; sel.style.color = (o && o.style.color) || ''; }
     function showLims() {
       const f = $('lim-for').value, v = (f && layerLims[f]) || globalLims;
       $('lim-lo').value = v[0]; $('lim-hi').value = v[1];
@@ -798,7 +803,7 @@ off: the images as they are." class="lbl">MIRI background</label>
       if (!f) globalLims = v;
       else if (v[0] === globalLims[0] && v[1] === globalLims[1]) delete layerLims[f];
       else layerLims[f] = v;
-      if (f) { const keep = f; fillLimFor(allChosen()); $('lim-for').value = keep; }
+      if (f) { const keep = f; fillLimFor(allChosen()); $('lim-for').value = keep; tintSelect($('lim-for')); }
     }
 
     // Excess: targets are the channels of the result and each chosen filter, marked by its color
@@ -810,6 +815,7 @@ off: the images as they are." class="lbl">MIRI background</label>
       add('R', 'R channel', '#ff6b6b'); add('G', 'G channel', '#6bdc6b'); add('B', 'B channel', '#7aa7ff');
       if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
       sel.disabled = $('tame-mode').value === 'off';
+      tintSelect(sel);
     }
 
     function updateChosen() {
@@ -940,7 +946,7 @@ off: the images as they are." class="lbl">MIRI background</label>
     $('compose-btn').onclick = compose;
 
     // Processing section: collapsed shows what is on; open / closed is remembered per browser
-    const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['mirbg', 'MIRI background'], ['uncal', 'raw frames'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic']];
+    const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['mirbg', 'MIRI bkg'], ['uncal', 'raw frames'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic']];
     function showProcSum() {
       const on = PROC.filter(([id]) => id === 'mirbg' ? $(id).value !== 'off' : $(id).checked).map(([id, t]) => id === 'mirbg' && $(id).value !== 'auto' ? `${t} (${$(id).selectedOptions[0].text})` : t);
       $('proc-sum').textContent = on.length ? on.join(', ') : 'off';
@@ -953,7 +959,8 @@ off: the images as they are." class="lbl">MIRI background</label>
     // processing controls re-compose right away when an image is shown (layers are cached, so it is fast)
     const showBlue = () => { $('blue-row').style.display = $('method').value === 'filt05' ? '' : 'none'; };
     $('method').addEventListener('change', showBlue);
-    $('lim-for').addEventListener('change', showLims);
+    $('lim-for').addEventListener('change', () => { tintSelect($('lim-for')); showLims(); });
+    $('tame-target').addEventListener('change', () => tintSelect($('tame-target')));
     for (const id of ['lim-lo', 'lim-hi']) $(id).addEventListener('change', storeLims);  // before the re-compose below
     $('tame-mode').addEventListener('change', () => { $('tame-target').disabled = $('tame-mode').value === 'off'; });
     for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'maxmp', 'tame-mode', 'tame-target']) {
@@ -1295,7 +1302,7 @@ off: the images as they are." class="lbl">MIRI background</label>
       for (const id of ['lim-lo', 'lim-hi', 'blue-shift']) if ($(id).value !== $(id).defaultValue) { $(id).value = $(id).defaultValue; changed = true; }
       if (Object.keys(layerLims).length || globalLims[0] !== 3 || globalLims[1] !== 98) changed = true;
       for (const k of Object.keys(layerLims)) delete layerLims[k];
-      globalLims = [3, 98]; $('lim-for').value = '';
+      globalLims = [3, 98]; $('lim-for').value = ''; tintSelect($('lim-for'));
       for (const id of ['fill', 'cosmic', 'uncal', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
       for (const k of Object.keys(autoShifts)) delete autoShifts[k];
       alignedKey = '';
