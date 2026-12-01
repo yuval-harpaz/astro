@@ -185,6 +185,47 @@ async function readSci(fname, maxMP, cosmic) {
   return { data: out, ny: oy, nx: ox, header: hdr.text, factor: f, moving, crmask };
 }
 
+// Euclid (ESA): a cutout of the CDS HiPS map (hips2fits, CORS enabled) over region [RA, Dec, radius] in degrees, at the
+// band's native pixel size or coarser to stay within maxMP (color_lab.euclid_url). One FITS HDU, float32, NaN outside
+// Euclid's coverage; no block-average needed (factor 1).
+const isEuclid = (f) => /^euclid-/i.test(f.split('/').pop());
+const euclidArea = {};  // name -> region of the cached layer, to fetch again when the area of the other layers changes
+async function readEuclid(fname, maxMP, region) {
+  const cl = py.pyimport('color_lab');
+  const pr = py.toPy(region), res = cl.euclid_url(fname, pr, maxMP);
+  const [url, n] = res.toJs(); res.destroy(); pr.destroy(); cl.destroy();
+  step(`${shortName(fname)}: Euclid cutout ${n}x${n} (${(region[2] * 120).toFixed(1)}′ wide) from CDS hips2fits, ${(n * n * 4 / 1048576).toFixed(0)} MB`);
+  const tDl = performance.now();
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`Euclid cutout: HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`);
+  const total = parseInt(r.headers.get('content-length') || '0'), parts = [], reader = r.body.getReader();
+  let got = 0;
+  for (; ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    if (total) post('progress', { fname, frac: got / total });
+  }
+  const bytes = new Uint8Array(got);
+  let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
+  let text = '', end = -1;
+  for (let i = 0; i + 80 <= bytes.length; i += 80) {
+    const card = String.fromCharCode(...bytes.subarray(i, i + 80));
+    text += card;
+    if (card.slice(0, 8).trim() === 'END') { end = i + 80; break; }
+  }
+  if (end < 0 || !text.startsWith('SIMPLE')) throw new Error('Euclid cutout: not a FITS file');
+  const cards = {};
+  for (let i = 0; i < text.length; i += 80) if (text.slice(i + 8, i + 10) === '= ') cards[text.slice(i, i + 8).trim()] = text.slice(i + 10, i + 80).split('/')[0].trim();
+  const nx = parseInt(cards.NAXIS1), ny = parseInt(cards.NAXIS2);
+  if (cards.BITPIX !== '-32') throw new Error('Euclid cutout: expected BITPIX=-32, got ' + cards.BITPIX);
+  const start = Math.ceil(end / BLOCK) * BLOCK, dv = new DataView(bytes.buffer, start, nx * ny * 4);
+  const data = new Float32Array(nx * ny);
+  for (let i = 0; i < data.length; i++) data[i] = dv.getFloat32(i * 4, false);
+  step(`${shortName(fname)}: downloaded in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
+  return { data, ny, nx, header: text, factor: 1, moving: false, crmask: null };
+}
+
 // Saturated MIRI cores from the raw ramps (color_lab.uncal_*): frames 1-2 of each integration, only the detector rows
 // that see the holes, read with range requests from the uncal files of the exposures listed in the i2d HDRTAB.
 const uncalUrl = (base, kind) => `${S3}${base.slice(0, 7)}/${base.slice(0, 13)}/${base}_${kind}.fits`;
@@ -328,8 +369,11 @@ self.onmessage = async (ev) => {
       cl.forget(py.toPy(names));
       log(`---- compose: R=${red.map(shortName)} G=${green.map(shortName)} B=${blue.map(shortName)}, reference grid ${shortName(names[0])}`);
       for (const n of names) {
+        const area = isEuclid(n) ? JSON.stringify((opts.euclid || {})[n] || null) : null;
+        if (area && euclidArea[n] !== area) { cl.drop_layer(n); euclidArea[n] = area; }  // the other layers cover another area
         if (cl.has_layer(n)) { step(`${shortName(n)}: using cached layer`); continue; }
-        const L = await readSci(n, maxMP, !!cosmic);
+        if (isEuclid(n) && !(opts.euclid || {})[n]) throw new Error(`${shortName(n)}: no area for the Euclid cutout`);
+        const L = isEuclid(n) ? await readEuclid(n, maxMP, opts.euclid[n]) : await readSci(n, maxMP, !!cosmic);
         if (uncal && /_miri_/i.test(n.split('/').pop())) await uncalFill(n, L);
         if (bg === 'expo' && /_miri_/i.test(n.split('/').pop())) await expoBackground(n, L);
         cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null, bg === true ? 'auto' : (bg || 'off'));

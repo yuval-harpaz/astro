@@ -325,6 +325,7 @@
         <div id="sources" title="Which telescopes / instruments to list. A telescope box selects all of its instruments.">
           <div class="tel-row" data-tel="JWST"><label class="tel"><input type="checkbox" data-tel="JWST">JWST</label></div>
           <div class="tel-row" data-tel="HST"><label class="tel"><input type="checkbox" data-tel="HST">HST</label></div>
+          <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1) around the area of the other chosen images."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
         </div>
         <div class="row">
           <input type="text" id="search-input" placeholder="Target, title, filter, or RA, Dec..." title="A name or words in the title, a filter, or a position: RA, Dec in degrees (13.6477, -37.6539) or RA in hours (00:54:35.4 -37:39:14). Names not in the list are looked up in SIMBAD.">
@@ -389,7 +390,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <div id="intro">
             <h2>How to make a color image</h2>
             <ol>
-              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius).
+              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (VIS and NISP Y, J, H): each is a cutout of the Euclid map around the other chosen images.
                 Each object's images are sorted by release date, newest first (<b>by freq</b>: from long to short wavelength). <b>Selected</b> (next to <b>All</b>) shows only the checked images.</li>
               <li>Check <b class="r">R</b> for the long wavelength image(s), <b class="g">G</b> for the middle and <b class="b">B</b> for the short ones.
                 One or more per color; without G, green is the average of R and B. <b>Auto RGB</b> next to an object name chooses for you: the reddest image as R, the bluest as B and the middle one as G, from images of the same pointing. In a list of images near a position, <b>Select all</b> checks every image, split into thirds by wavelength.</li>
@@ -424,6 +425,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <a href="jwst_latest_release.html" target="_blank">JWST latest releases</a> · <a href="hst_latest_release.html" target="_blank">HST latest releases</a> ·
           <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank">Bluesky bot</a>.
           Data from <a href="https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html" target="_blank" title="Space Telescope Science Institute, Mikulski Archive for Space Telescopes: the archive of the HST and JWST data">STScI | MAST</a> | <a href="https://registry.opendata.aws/mast-jwst/" target="_blank" title="The files are read from STScI&apos;s public copy of the archive on Amazon Web Services (S3 bucket stpubdata), part of the Registry of Open Data on AWS (JWST and HST entries)">AWS</a>.
+          Euclid: <a href="https://www.cosmos.esa.int/web/euclid" target="_blank" title="ESA/Euclid/Euclid Consortium/NASA. Credits per release: cosmos.esa.int/web/euclid/ero-credits, /q1-data-credits">ESA</a> | <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" title="Cutouts of the Euclid HiPS maps by CDS (Strasbourg astronomical data center), hips2fits service">CDS hips2fits</a>.
           The level_adjust stretch is borrowed, with permission, from
           <a href="https://github.com/Rachmanin0xFF/jwst-twitter-bot" target="_blank">Rachmanin0xFF's jwst-twitter-bot</a>.
         </div>
@@ -570,6 +572,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
   <script>
     const $ = (id) => document.getElementById(id);
     const MAST = 'https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html';
+    const CDS_HIPS2FITS_PAGE = 'https://alasky.cds.unistra.fr/hips-image-services/hips2fits';
 
     // ---------- worker ----------
     // ?v= so a cached old worker (GitHub Pages: 10 min browser cache) never runs with a newer page
@@ -713,8 +716,9 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     // filter name and wavelength (nm) come from the row (tagRow); JWST file names also carry the filter (astro_utils.filt_num)
     const filterOf = (f) => (itemOf[f] && itemOf[f].filt) || (lastMatch(f, /[-_](f\d{3,4}[a-z]*\d?)/gi) || '?').toLowerCase();
     const waveOf = (f) => (itemOf[f] && itemOf[f].wave) || parseInt(lastMatch(f, /[-_]f(\d{3,4})/gi) || '0') * 10;
-    const filtNum = (f) => (filterOf(f).match(/\d+/) || ['?'])[0];  // number as in the bot's credit line
-    const telOf = (f) => (itemOf[f] && itemOf[f].tel) || (f.startsWith('jw') ? 'JWST' : 'HST');
+    const isEuclid = (f) => /^euclid-/i.test(f);  // Euclid-ERO_VIS.fits, Euclid-Q1_NISP-H.fits (see euclidRows)
+    const filtNum = (f) => isEuclid(f) ? filterOf(f) : (filterOf(f).match(/\d+/) || ['?'])[0];  // number as in the bot's credit line
+    const telOf = (f) => (itemOf[f] && itemOf[f].tel) || (f.startsWith('jw') ? 'JWST' : isEuclid(f) ? 'Euclid' : 'HST');
     const itemOf = {};  // fname -> CSV row
 
     // rrgggbb / mnn: the checks only mean "use this image"; the colors are split by wavelength (as auto_plot)
@@ -927,6 +931,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         align: $('align').value,
         layer_lims: Object.keys(layerLims).length ? Object.fromEntries(Object.entries(layerLims).map(([k, v]) => [k, [v[0] / 100, v[1] / 100]])) : null,
         tame: $('tame-mode').value !== 'off' && $('tame-target').value ? [$('tame-mode').value, $('tame-target').value] : null,
+        euclid: euclidRegions(allChosen()),
       };
     }
 
@@ -1424,7 +1429,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const items = names.map(n => itemOf[n] || {});
       const target = [...new Set(items.map(i => i.target_name).filter(Boolean))].join(', ') || names[0].split('_')[0];
       const num = filtNum;
-      const tels = [...new Set(names.map(telOf))].sort().reverse();  // JWST, HST
+      const tels = ['JWST', 'HST', 'Euclid'].filter(t => names.some(n => telOf(n) === t));
       let filt;
       if ($('method').value === 'natural') filt = 'Filters (natural colors): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
       else if ($('method').value === 'filt05') filt = 'Filters (colored by wavelength): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
@@ -1433,10 +1438,16 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const progs = [...new Set(items.map(i => i.proposal_id).filter(Boolean))].join(', ');
       const crv = crval ? ` CRVAL: ${crval[0].toFixed(6)}, ${crval[1].toFixed(6)}` : '';
       const stsci = html ? `<a href="${MAST}" target="_blank">STScI</a>` : 'STScI';
+      const cds = html ? `<a href="${CDS_HIPS2FITS_PAGE}" target="_blank">CDS</a>` : 'CDS';
       const e = html ? esc : (s) => s;
+      const eu = [...new Set(items.filter(i => i.tel === 'Euclid').map(i => i.release))];
+      const credits = [];
+      if (tels.some(t => t !== 'Euclid')) credits.push(`NASA, ESA, ${tels.includes('JWST') ? 'CSA, ' : ''}${stsci}`);
+      if (eu.length) credits.push(`ESA/Euclid/Euclid Consortium/NASA (${eu.join(', ')}), cutouts by ${cds} hips2fits`);
+      const prog = pis || progs ? `PI: ${e(pis)}, program ${e(progs)}.` : '';
       return `\u{1F916} image processing for ${tels.map(t => '#' + t).join(' and ')} \u{1F52D} data (${e(target)}). ${e(filt)}\n` +
-        `PI: ${e(pis)}, program ${e(progs)}.${crv}\n` +
-        `Credits: NASA, ESA, ${tels.includes('JWST') ? 'CSA, ' : ''}${stsci}.`;
+        (prog || crv ? `${prog}${crv}\n` : '') +
+        `Credits: ${credits.join('; ')}.`;
     }
     const creditHTML = (sel, crval) => creditText(sel, crval, true);
 
@@ -1508,8 +1519,14 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const status = (t) => { if (!busy) $('status').textContent = t; };
       try {
         status('Reading FITS headers…');
-        const info = [];
+        const info = [], regs = euclidRegions(names) || {};
         for (const f of names) {
+          if (isEuclid(f)) {  // a cutout from CDS at full resolution: one request, no headers to read first
+            if (!regs[f]) { logLine(`Download FITS: ${f}: no area`); continue; }
+            const [url, n] = euclidUrl(f, regs[f]);
+            info.push({ f, url, primary: new Uint8Array(0), end: n * n * 4, extname: 'SCI' });
+            continue;
+          }
           try { info.push({ f, ...(await fitsLayout(s3urlOf(f))) }); }
           catch (e) { logLine(`Download FITS: ${f}: ${e.message}`); }
         }
@@ -1525,10 +1542,10 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         }
         let done = 0;
         for (const [k, x] of info.entries()) {
-          const name = x.f.replace(/\.fits$/, '') + '_sci.fits', tag = `${filterOf(x.f)} (${k + 1}/${info.length})`;
+          const name = x.f.replace(/\.fits$/, '') + (x.url ? `_${Sky.fmt(...regs[x.f].slice(0, 2)).replace(/[^\w.+-]+/g, '_')}` : '') + '_sci.fits', tag = `${filterOf(x.f)} (${k + 1}/${info.length})`;
           try {
-            const r = await fetch(s3urlOf(x.f), { headers: { Range: `bytes=${x.primary.length}-${x.end - 1}` } });
-            if (r.status !== 206) throw new Error(`HTTP ${r.status}`);
+            const r = x.url ? await fetch(x.url) : await fetch(s3urlOf(x.f), { headers: { Range: `bytes=${x.primary.length}-${x.end - 1}` } });
+            if (r.status !== (x.url ? 200 : 206)) throw new Error(`HTTP ${r.status}`);
             let got = x.primary.length;
             const progress = new TransformStream({ transform(chunk, ctl) {
               got += chunk.length; status(`Downloading ${tag} ${Math.round(100 * got / x.end)}%`); ctl.enqueue(chunk);
@@ -1614,6 +1631,7 @@ OPTIONS = dict(
     layer_lims=${o.layer_lims ? '{' + Object.entries(o.layer_lims).map(([k, v]) => `${pyStr(k)}: [${v[0]}, ${v[1]}]`).join(', ') + '}' : 'None'},  # own limits of single filters, others use lims
     tame=${o.tame ? `[${pyStr(o.tame[0])}, ${pyStr(o.tame[1])}]` : 'None'},  # Excess: ['reduce' or 'whiten', filter or 'R' / 'G' / 'B'], None = off
     filters={${Object.entries(o.filters).map(([k, v]) => `${pyStr(k)}: [${pyStr(v[0])}, ${v[1]}]`).join(', ')}},  # file: [filter, wavelength nm]
+    euclid=${o.euclid ? '{' + Object.entries(o.euclid).map(([k, v]) => `${pyStr(k)}: [${v.join(', ')}]`).join(', ') + '}' : 'None'},  # Euclid cutouts (CDS hips2fits): file: [RA, Dec, radius] in degrees
 )
 CREDIT = ${pyStr(credit)}
 
@@ -1638,6 +1656,7 @@ if __name__ == '__main__':
     const movingCache = {};
     async function isMovingTarget(fname) {  // HST MTFLAG = T or JWST TARGTYPE = MOVING in the primary header
       if (fname in movingCache) return movingCache[fname];
+      if (isEuclid(fname)) return false;
       try {
         const r = await fetch(s3urlOf(fname), { headers: { Range: 'bytes=0-46079' } });
         const t = new TextDecoder('ascii').decode(await r.arrayBuffer());
@@ -1697,7 +1716,14 @@ if __name__ == '__main__':
       card.className = 'card';
       card.dataset.fname = fname;
       itemOf[fname] = item;
-      const instrument = (item.tel === 'HST' ? 'HST ' : '') + (item.instrument_name || '').replace('/IMAGE', '');
+      const instrument = (item.tel === 'JWST' ? '' : item.tel + ' ') + (item.instrument_name || '').replace('/IMAGE', '');
+      const info = item.tel === 'Euclid' ? `
+          <p>ESA Euclid, ${esc(item.obs_title)}</p>
+          <p>Released ${esc(item.t_obs_release.slice(0, 10))}. A cutout of the Euclid map (CDS HiPS), around the other chosen images, or ${+(item.s_rad * 120).toFixed(1)}′ wide here on its own</p>`
+        : `
+          <p>Proposal ${esc(item.proposal_id)}, PI ${esc(item.proposal_pi)}</p>
+          <p>Observed ${parseUTC(item.t_max).toISOString().slice(0, 10)}, released ${parseUTC(item.t_obs_release).toISOString().slice(0, 10)}</p>
+          <p title="${esc(fname)}">${esc(item.obs_title)}</p>`;
       card.innerHTML = `
         <img loading="lazy" src="${esc(item.tel === 'HST' ? item.jpegURL.replace(/\.jpg$/, '_thumb.jpg') : item.jpegURL)}" alt="${esc(item.target_name)}" title="${esc(fname)}">
         <div class="rgb">
@@ -1707,10 +1733,7 @@ if __name__ == '__main__':
           <span class="filt">${esc(instrument)} ${filterOf(fname)}${item.wave ? ` (${+(item.wave / 1000).toFixed(3)} µm)` : ''}</span>
         </div>
         <div class="info">
-          <h3>${esc(item.target_name)}</h3>
-          <p>Proposal ${esc(item.proposal_id)}, PI ${esc(item.proposal_pi)}</p>
-          <p>Observed ${parseUTC(item.t_max).toISOString().slice(0, 10)}, released ${parseUTC(item.t_obs_release).toISOString().slice(0, 10)}</p>
-          <p title="${esc(fname)}">${esc(item.obs_title)}</p>
+          <h3>${esc(item.target_name)}</h3>${info}
           <p class="coords">${item.s_ra ? `RA, Dec <a href="#" title="Show images near this position">${Sky.fmt(item.s_ra, item.s_dec)}</a>`
             + (isSearchMode && searchPos && item._sep != null ? ` · ${(item._sep * 60).toFixed(1)}′ away` : '') : ''}<button class="ghost nearby" title="List images near this one (radius r) from all telescopes and instruments, regardless of the search and the dates">Show nearby</button></p>
         </div>`;
@@ -1950,6 +1973,11 @@ if __name__ == '__main__':
       if (isSearchMode && searchPos) {
         const r = radiusDeg();
         rows = Sky.cone(rows, searchPos, r);
+        if (telOn('Euclid')) {
+          const eu = await euclidRows(searchPos, r);
+          if (seq !== viewSeq) return;
+          rows = rows.concat(eu.filter(sourceOn));
+        }
         $('near-label').textContent = `Near ${searchPos.label}, r = ${+(r * 60).toFixed(2)}′`;
         $('near-label').title = $('near-label').textContent;
         $('range').textContent = `${rows.length} images near`;
@@ -1979,13 +2007,13 @@ if __name__ == '__main__':
       const rel = (it) => parseUTC(it.t_obs_release).getTime();
       rows.sort((a, b) => (newest[gkey(b)] - newest[gkey(a)]) || gkey(a).localeCompare(gkey(b))
         || (nearSort === 'date' && rel(b) - rel(a)) || (b.wave - a.wave) || fileOf(a).localeCompare(fileOf(b)));
-      if (!rows.length) { container.textContent = telOn('JWST') || telOn('HST') ? 'No images found.' : 'Check JWST and/or HST above.'; return; }
+      if (!rows.length) { container.textContent = telOn('JWST') || telOn('HST') || (near && telOn('Euclid')) ? 'No images found.' : 'Check JWST and/or HST above.'; return; }
       if (near) {  // one sky area: a single list across telescopes and target names (the 300 nearest), newest release first or long -> short wavelength
         const total = rows.length;
         rows = [...rows].sort((a, b) => a._sep - b._sep).slice(0, 300).sort(nearSort === 'date'
           ? (a, b) => (rel(b) - rel(a)) || (b.wave - a.wave) || (a._sep - b._sep)
           : (a, b) => (b.wave - a.wave) || (a._sep - b._sep));
-        const tels = ['JWST', 'HST'].filter(t => rows.some(it => it.tel === t)).join('+');
+        const tels = ['JWST', 'HST', 'Euclid'].filter(t => rows.some(it => it.tel === t)).join('+');
         container.appendChild(makeGroupHead(tels, `Near ${searchPos.label}`, total));
         rows.forEach(it => container.appendChild(makeCard(it)));
         if (total > 300) container.appendChild(Object.assign(document.createElement('p'), { textContent: `…showing the 300 nearest of ${total}, lower r.` }));
@@ -2041,7 +2069,7 @@ if __name__ == '__main__':
     };
 
     // ---------- data sources: JWST (NIRCam, MIRI, NIRISS) and HST (ACS, WFC3/UVIS, WFC3/IR, WFPC2; NICMOS is not on the S3 mirror) ----------
-    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'] };
+    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'], Euclid: ['VIS', 'NISP'] };
     const HST_LATEST_DAYS = 30;  // hst/latest.csv covers this many days (hst_news_csv.py)
     const instOf = (tel, name) => {
       const n = (name || '').toUpperCase();
@@ -2061,17 +2089,17 @@ if __name__ == '__main__':
       itemOf[f] = it;
       return it;
     }
-    const enabled = new Set(INSTRUMENTS.JWST);  // default: JWST only, as before
+    const enabled = new Set([...INSTRUMENTS.JWST, ...INSTRUMENTS.Euclid]);  // default: JWST, and Euclid in lists by position
     const sourceOn = (it) => enabled.has(it.inst);
     const telOn = (tel) => INSTRUMENTS[tel].some(i => enabled.has(i));
-    function sourcesParam() {  // '' for the default (all of JWST), else e.g. 'hst', 'jwst,hst', 'nircam,acs'
+    function sourcesParam() {  // '' for the default (all of JWST and Euclid), else e.g. 'hst', 'jwst,hst', 'nircam,acs'
       const parts = [];
       for (const [tel, list] of Object.entries(INSTRUMENTS)) {
         if (list.every(i => enabled.has(i))) parts.push(tel.toLowerCase());
         else list.filter(i => enabled.has(i)).forEach(i => parts.push(i.toLowerCase().replace('/', '')));
       }
       const v = parts.join(',');
-      return v === 'jwst' ? '' : v || 'none';
+      return v === 'jwst,euclid' ? '' : v || 'none';
     }
     function setSources(param) {
       enabled.clear();
@@ -2109,6 +2137,68 @@ if __name__ == '__main__':
         e.target.checked ? enabled.add(i) : enabled.delete(i);
         syncSourceBoxes(); updateView();
       }; });
+    }
+
+    // ---------- Euclid (ESA): no weekly list; in lists by position, the Euclid maps that cover it ----------
+    // The CDS MocServer tells which Euclid HiPS maps (VIS, NISP Y / J / H of each release: ERO, Q1, later DR1) reach the
+    // position; a layer is a FITS cutout from CDS hips2fits (both send CORS headers; IRSA and the ESA archive do not).
+    // The cutout covers the other chosen images (euclidRegions), or the card's own circle when only Euclid is chosen.
+    const HIPS2FITS = 'https://alasky.cds.unistra.fr/hips-image-services/hips2fits';
+    const EUCLID_BANDS = { VIS: ['VIS', 715, 'VIS'], 'NISP.Y': ['Y', 1081, 'NISP'], 'NISP.J': ['J', 1367, 'NISP'], 'NISP.H': ['H', 1771, 'NISP'] };  // label, center nm, instrument
+    const EUCLID_RELEASES = { ERO: ['Early Release Observations', '2024-05-23'], Q1: ['Quick release Q1', '2025-03-19'] };  // data release dates
+    const euclidCache = {};
+    async function euclidRows(pos, rad) {
+      const key = [pos.ra.toFixed(5), pos.dec.toFixed(5), rad.toFixed(5)].join(',');
+      if (key in euclidCache) return euclidCache[key];
+      let recs = [];
+      try {
+        const u = 'https://alasky.cds.unistra.fr/MocServer/query?' + new URLSearchParams({ RA: pos.ra, DEC: pos.dec, SR: rad, intersect: 'overlaps',
+          expr: 'ID=CDS/P/Euclid/*', get: 'record', fmt: 'json', fields: 'ID,obs_title,hips_release_date' });
+        const r = await fetch(u, { signal: AbortSignal.timeout(20000) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        recs = await r.json();
+      } catch (e) { logLine(`Euclid: coverage query failed (${e.message})`); return []; }
+      const rows = [];
+      for (const rec of recs) {
+        const m = (rec.ID || '').match(/^CDS\/P\/Euclid\/([^/]+)\/(VIS|NISP\.[YJH])$/);
+        if (!m) continue;  // color maps (jpg / png only), single objects
+        const [rel, band] = [m[1], m[2]], [filt, wave, inst] = EUCLID_BANDS[band];
+        const fname = `Euclid-${rel}_${band.replace('.', '-')}.fits`;
+        const fov = 2 * rad, thumb = HIPS2FITS + '?' + new URLSearchParams({ hips: rec.ID, ra: pos.ra.toFixed(6), dec: pos.dec.toFixed(6), fov: fov.toFixed(6),
+          width: 300, height: 300, projection: 'TAN', format: 'jpg', stretch: 'asinh', min_cut: '0.5%', max_cut: '99.5%' });
+        const [title, date] = EUCLID_RELEASES[rel] || [`release ${rel}`, (rec.hips_release_date || '').slice(0, 10)];
+        rows.push({ tel: 'Euclid', inst, instrument_name: inst, filt, wave, release: rel, hips: rec.ID, target_name: `Euclid ${rel}`, obs_title: title,
+          proposal_id: '', proposal_pi: '', t_obs_release: date + ' 00:00:00', t_max: date + ' 00:00:00', jpegURL: thumb, dataURL: fname,
+          s_ra: pos.ra, s_dec: pos.dec, s_rad: rad, _sep: 0 });
+      }
+      return (euclidCache[key] = rows);
+    }
+    // cutout area of the chosen Euclid layers: a circle around the other chosen images (their centers and half diagonals),
+    // or the card's own circle; {name: [RA, Dec, radius]} in degrees, null without Euclid layers
+    function euclidRegions(names) {
+      const eu = names.filter(isEuclid);
+      if (!eu.length) return null;
+      const cs = names.filter(f => !isEuclid(f)).map(f => centerOf(itemOf[f] || {})).filter(Boolean);
+      let reg;
+      if (cs.length) {
+        const rad = Math.PI / 180;
+        let x = 0, y = 0, z = 0;
+        for (const [a, d] of cs) { x += Math.cos(d * rad) * Math.cos(a * rad); y += Math.cos(d * rad) * Math.sin(a * rad); z += Math.sin(d * rad); }
+        const ra = ((Math.atan2(y, x) / rad) + 360) % 360, dec = Math.atan2(z, Math.hypot(x, y)) / rad;
+        reg = [ra, dec, Math.min(1, 1.02 * Math.max(...cs.map(c => Sky.sep(ra, dec, c[0], c[1]) + c[2])))];
+      } else {
+        const it = itemOf[eu[0]] || {};
+        reg = [+it.s_ra, +it.s_dec, +it.s_rad];
+      }
+      if (!reg.every(isFinite)) return null;
+      reg = reg.map(v => +v.toFixed(6));
+      return Object.fromEntries(eu.map(f => [f, reg]));
+    }
+    function euclidUrl(f, reg) {  // full resolution (same as color_lab.euclid_url with max_mp = 0)
+      const native = /_vis/i.test(f) ? 0.1 : 0.3, n = Math.max(16, Math.min(6000, Math.ceil(2 * reg[2] * 3600 / native)));
+      const it = itemOf[f] || {};
+      return [HIPS2FITS + '?' + new URLSearchParams({ hips: it.hips || f.replace(/^Euclid-(\w+)_(\w+)-?(\w)?\.fits$/i, (_, r, b, c) => `CDS/P/Euclid/${r}/${b}${c ? '.' + c : ''}`),
+        ra: reg[0].toFixed(6), dec: reg[1].toFixed(6), fov: (2 * reg[2]).toFixed(6), width: n, height: n, projection: 'TAN', format: 'fits' }), n];
     }
 
     // CSVs are read from GitHub first (the Pages copy may lag), then the local copy

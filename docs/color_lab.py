@@ -12,9 +12,11 @@ Pipeline, following the color bot (astro_jwst_news_color.py) defaults:
 Reprojected layers are cached per reference, so stretch settings can be changed without reprojecting.
 """
 import gc
+import io
 import os
 import re
 import time
+import urllib.parse
 import urllib.request
 import warnings
 import numpy as np
@@ -312,6 +314,59 @@ def s3url(fname):
     return f'{S3}{prop}/L3/t/{obs}/{fname}'
 
 
+# ---------- Euclid (ESA): cutouts of the CDS HiPS maps (hips2fits), around the area of the other layers ----------
+# Euclid has no list of weekly releases here; the page offers its images once a position is known (MocServer says which
+# Euclid HiPS cover it). Names: Euclid-<release>_<band>.fits, e.g. Euclid-ERO_VIS.fits, Euclid-Q1_NISP-H.fits.
+HIPS2FITS = 'https://alasky.cds.unistra.fr/hips-image-services/hips2fits'
+EUCLID_NATIVE = {'VIS': 0.1, 'NISP': 0.3}  # arcsec per pixel of the Euclid mosaics; finer cutouts add no detail
+EUCLID_MAX_PX = 6000  # hips2fits refuses 10000 x 10000
+EUCLID = {}  # name -> [RA, Dec, radius] in degrees of the cutout, given by the page (option euclid)
+
+
+def is_euclid(name):
+    return os.path.basename(name).lower().startswith('euclid-')
+
+
+def euclid_hips(name):
+    """Euclid-Q1_NISP-H.fits -> CDS/P/Euclid/Q1/NISP.H"""
+    m = re.match(r'euclid-([a-z0-9]+)_(vis|nisp-[yjh])\b', os.path.basename(name), re.I)
+    if not m:
+        raise ValueError('not a Euclid layer name: ' + name)
+    return f'CDS/P/Euclid/{m[1].upper()}/{m[2].upper().replace("-", ".")}'
+
+
+def euclid_url(name, region, max_mp=0):
+    """(hips2fits URL of a square FITS cutout, its size in pixels): centered on region [RA, Dec, radius] (degrees), as wide
+    as 2 x radius, at the native pixel size of the band or coarser to stay within max_mp megapixels (0 = native)."""
+    if hasattr(region, 'to_py'):
+        region = region.to_py()
+    ra, dec, rad = (float(v) for v in region)
+    native = EUCLID_NATIVE['VIS' if '_vis' in name.lower() else 'NISP']
+    n = int(np.ceil(2 * rad * 3600 / native))
+    if max_mp:
+        n = min(n, int(np.sqrt(float(max_mp) * 1e6)))
+    n = max(16, min(n, EUCLID_MAX_PX))
+    q = urllib.parse.urlencode(dict(hips=euclid_hips(name), ra=f'{ra:.6f}', dec=f'{dec:.6f}', fov=f'{2 * rad:.6f}',
+                                    width=n, height=n, projection='TAN', format='fits'))
+    return [f'{HIPS2FITS}?{q}', n]
+
+
+def read_euclid(fname, max_mp):
+    """Local script: the cutout of EUCLID[fname] as (data, header text, factor 1, no cosmic mask). NaN outside Euclid's
+    coverage."""
+    if fname not in EUCLID:
+        raise ValueError(f'no area for {fname} (option euclid)')
+    url, n = euclid_url(fname, EUCLID[fname], max_mp)
+    step(f'{short(fname)}: Euclid cutout {n}x{n} from CDS hips2fits ({EUCLID[fname][2] * 120:.1f}\' wide)')
+    with urllib.request.urlopen(url) as r:
+        raw = r.read()
+    with fits.open(io.BytesIO(raw)) as h:
+        data = h[0].data.astype(np.float32)
+        text = h[0].header.tostring()
+    MOVING[fname] = False
+    return data, text, 1, None
+
+
 def _get(url, a, b):
     req = urllib.request.Request(url, headers={'Range': f'bytes={a}-{b}'})
     with urllib.request.urlopen(req) as r:
@@ -497,6 +552,8 @@ def read_sci(fname, max_mp, cosmic=False):
     in the drizzled product) are NaN before the block-average, so they leave no dark lines (no_data).
     Returns data, header text, factor, hit mask (fraction of hit pixels in each block, on the same grid as data;
     None when not cleaned)."""
+    if is_euclid(fname):
+        return read_euclid(fname, max_mp)
     url = s3url(fname)
     off = 0
     for ext in range(6):
@@ -589,6 +646,8 @@ def skip_cosmic(name, hdr, detector=''):
     base = os.path.basename(name).lower()
     if base.startswith('jw'):
         return 'JWST'
+    if is_euclid(name):
+        return 'Euclid'
     try:
         scale = 3600 * float(np.hypot(hdr.get('CD1_1', 0), hdr.get('CD2_1', 0)))
     except (TypeError, ValueError):
@@ -1388,8 +1447,8 @@ def reproject_to(name, ref, align='sky', shift=(0, 0), chunk=256, what='data', c
 
 
 def gaia_aligned(name):
-    """HST: WCSNAME says so (e.g. IDC_...-FIT_REL_GAIAeDR3); JWST pipeline products are tied to Gaia."""
-    return os.path.basename(name).startswith('jw') or 'GAIA' in WCSNAME.get(name, '').upper()
+    """HST: WCSNAME says so (e.g. IDC_...-FIT_REL_GAIAeDR3); JWST pipeline products and Euclid are tied to Gaia."""
+    return os.path.basename(name).startswith('jw') or is_euclid(name) or 'GAIA' in WCSNAME.get(name, '').upper()
 
 
 def _point_sources(img, edge=4):
@@ -1505,6 +1564,17 @@ def clear():
     gc.collect()
 
 
+def drop_layer(name):
+    """Forget one layer and everything derived from it (a Euclid cutout whose area changed)."""
+    RAW.pop(name, None)
+    CRMASK.pop(name, None)
+    for d in (REPROJ, BAKED):
+        for k in [k for k in d if name in k[:2]]:
+            del d[k]
+    for r in [r for r in GRID if r == name or name in GRID[r][3]]:
+        del GRID[r]
+
+
 def forget(keep, max_raw=8):
     """Free memory before a compose. `keep` = names about to be used (keep[0] is the reference).
     Raw layers are kept LRU up to max_raw so toggling a checkbox does not re-download;
@@ -1527,7 +1597,7 @@ def forget(keep, max_raw=8):
 
 DEFAULTS = dict(method='rgb', func='none', factor=2.0, lims=[0.03, 0.98], grey=True, shifts=None, ref=None, area=None,
                 subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None,
-                layer_lims=None)
+                layer_lims=None, euclid=None)
 
 
 def area_mask(area, shape):
@@ -1613,6 +1683,7 @@ def compose_rgb(red, green, blue, **opts):
     o = dict(DEFAULTS)
     o.update({k: v for k, v in opts.items() if v is not None or k == 'factor'})
     set_filters(o.get('filters'))
+    EUCLID.update(o.get('euclid') or {})
     red, green, blue = list(red), list(green), list(blue)
     allnames = list(dict.fromkeys(red + green + blue))
     if not allnames:
@@ -1832,8 +1903,15 @@ def sky_to_pix(name, ra, dec):
 
 
 def layer_info():
-    """{name: [full nx, full ny, block factor, full-resolution pixel scale arcsec]} for all loaded layers."""
-    return {k: [v[3][0], v[3][1], v[2], pixscale(k) / v[2]] for k, v in RAW.items()}
+    """{name: [full nx, full ny, block factor, full-resolution pixel scale arcsec]} for all loaded layers (Euclid: the
+    cutout at the band's native pixel size, as the local script reads it)."""
+    out = {}
+    for k, v in RAW.items():
+        out[k] = [v[3][0], v[3][1], v[2], pixscale(k) / v[2]]
+        if is_euclid(k) and k in EUCLID:
+            n = euclid_url(k, EUCLID[k])[1]
+            out[k] = [n, n, v[2], 2 * float(EUCLID[k][2]) * 3600 / n]
+    return out
 
 
 def size_report(names, ref, max_mp=0):
@@ -1869,6 +1947,7 @@ def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='',
     """Stand-alone: download, process and save a jpg. max_mp=0 means full resolution. opts: see compose_rgb."""
     reset_clock()
     set_filters(opts.get('filters'))
+    EUCLID.update(opts.get('euclid') or {})
     for name in dict.fromkeys(list(red) + list(green) + list(blue)):
         data, text, f, mask = read_sci(name, max_mp, cosmic)
         if uncal and is_miri(name):
