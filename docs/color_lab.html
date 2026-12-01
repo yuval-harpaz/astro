@@ -483,7 +483,9 @@ linear = only normalize between the limits.">Factor</label>
             </select>
           </div>
           <div class="row"><label class="lbl" title="Percentiles of each layer&apos;s non-zero pixels that become black (low) and white (high). Lower the high limit to brighten, raise the low limit to darken the background.
-▭ Limits from area (above the image) takes them from a selected area only.">Limits %</label>
+▭ Limits from area (above the image) takes them from a selected area only.
+Choose a filter on the left to give it its own limits (e.g. raise the low limit of a noisy layer); filters marked * have their own.">Limits %</label>
+            <select id="lim-for" title="Which layer the limits apply to: all layers, or one filter (its own limits)"></select>
             <input type="number" id="lim-lo" value="3" min="0" max="50" step="0.5" title="lower percentile">
             <span>–</span>
             <input type="number" id="lim-hi" value="98" min="50" max="100" step="0.1" title="upper percentile">
@@ -758,23 +760,53 @@ off: the images as they are." class="lbl">MIRI background</label>
     function syncChecks() { document.querySelectorAll('.card').forEach(card => card.querySelectorAll('input[data-c]').forEach(cb => cb.checked = chosen[cb.dataset.c].has(card.dataset.fname))); }
     const allChosen = (sel = selection()) => [...new Set([...sel.red, ...sel.green, ...sel.blue])];
 
+    // chosen filters, longest wavelength first, each with its color: {f, label, color}
+    function filterChoices(names) {
+      const filts = [...new Set(names.map(filterOf))].sort((a, b) => (parseInt(b.match(/\d+/)) || 0) - (parseInt(a.match(/\d+/)) || 0));
+      const cur = selection();
+      return filts.map(f => {
+        const files = names.filter(n => filterOf(n) === f);
+        if (wavColors()) return { f, label: f, color: `rgb(${specColor(waveOf(files[0])).map(v => Math.max(v, 90)).join(',')})` };
+        const chans = ['red', 'green', 'blue'].filter(k => cur[k].some(n => filterOf(n) === f));
+        return { f, label: `${f} (${chans.join(' + ')})`, color: { red: '#ff6b6b', green: '#6bdc6b', blue: '#7aa7ff' }[chans[0]] };
+      });
+    }
+
+    // Limits: one pair for all layers, plus own limits of single filters (layerLims, in %)
+    let globalLims = [3, 98];
+    const layerLims = {};
+    function fillLimFor(names) {
+      const sel = $('lim-for'), prev = sel.value;
+      sel.innerHTML = '';
+      sel.add(new Option('all layers', ''));
+      for (const c of filterChoices(names)) {
+        const own = layerLims[c.f];
+        const op = new Option(own ? `* ${c.label} ${own[0]}–${own[1]}` : c.label, c.f);
+        if (c.color) op.style.color = c.color;
+        sel.add(op);
+      }
+      sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+      showLims();
+    }
+    function showLims() {
+      const f = $('lim-for').value, v = (f && layerLims[f]) || globalLims;
+      $('lim-lo').value = v[0]; $('lim-hi').value = v[1];
+    }
+    function storeLims() {
+      const lo = parseFloat($('lim-lo').value), hi = parseFloat($('lim-hi').value);
+      const v = [isNaN(lo) ? 3 : lo, isNaN(hi) ? 98 : hi], f = $('lim-for').value;
+      if (!f) globalLims = v;
+      else if (v[0] === globalLims[0] && v[1] === globalLims[1]) delete layerLims[f];
+      else layerLims[f] = v;
+      if (f) { const keep = f; fillLimFor(allChosen()); $('lim-for').value = keep; }
+    }
+
     // Excess: targets are the channels of the result and each chosen filter, marked by its color
     function fillTame(names) {
       const sel = $('tame-target'), prev = sel.value;
       sel.innerHTML = '';
       const add = (v, t, col) => { const op = new Option(t, v); if (col) op.style.color = col; sel.add(op); };
-      const filts = [...new Set(names.map(filterOf))].sort((a, b) => (parseInt(b.match(/\d+/)) || 0) - (parseInt(a.match(/\d+/)) || 0));
-      const cur = selection();
-      for (const f of filts) {
-        const files = names.filter(n => filterOf(n) === f);
-        if (wavColors()) {
-          const c = specColor(waveOf(files[0]));
-          add(f, f, `rgb(${c.map(v => Math.max(v, 90)).join(',')})`);
-        } else {
-          const chans = ['red', 'green', 'blue'].filter(k => cur[k].some(n => filterOf(n) === f));
-          add(f, `${f} (${chans.join(' + ')})`, { red: '#ff6b6b', green: '#6bdc6b', blue: '#7aa7ff' }[chans[0]]);
-        }
-      }
+      for (const c of filterChoices(names)) add(c.f, c.label, c.color);
       add('R', 'R channel', '#ff6b6b'); add('G', 'G channel', '#6bdc6b'); add('B', 'B channel', '#7aa7ff');
       if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
       sel.disabled = $('tame-mode').value === 'off';
@@ -809,6 +841,7 @@ off: the images as they are." class="lbl">MIRI background</label>
       }
       const names = allChosen();
       fillTame(names);
+      fillLimFor(names);
       $('compose-btn').disabled = busy || names.length === 0;
       $('script-btn').disabled = names.length === 0;
       $('fits-btn').disabled = names.length === 0 || fitsBusy;
@@ -866,7 +899,7 @@ off: the images as they are." class="lbl">MIRI background</label>
     }
 
     function options() {
-      const lo = parseFloat($('lim-lo').value), hi = parseFloat($('lim-hi').value);
+      const [lo, hi] = globalLims;
       const shiftsOut = {};
       for (const [k, v] of Object.entries(shifts)) if (v[0] || v[1]) shiftsOut[k] = v;
       return {
@@ -883,6 +916,7 @@ off: the images as they are." class="lbl">MIRI background</label>
         filters: Object.fromEntries(allChosen().map(f => [f, [filterOf(f), waveOf(f)]])),
         colors: $('method').value === 'natural' ? naturalColors(allChosen()) : null,
         align: $('align').value,
+        layer_lims: Object.keys(layerLims).length ? Object.fromEntries(Object.entries(layerLims).map(([k, v]) => [k, [v[0] / 100, v[1] / 100]])) : null,
         tame: $('tame-mode').value !== 'off' && $('tame-target').value ? [$('tame-mode').value, $('tame-target').value] : null,
       };
     }
@@ -919,6 +953,8 @@ off: the images as they are." class="lbl">MIRI background</label>
     // processing controls re-compose right away when an image is shown (layers are cached, so it is fast)
     const showBlue = () => { $('blue-row').style.display = $('method').value === 'filt05' ? '' : 'none'; };
     $('method').addEventListener('change', showBlue);
+    $('lim-for').addEventListener('change', showLims);
+    for (const id of ['lim-lo', 'lim-hi']) $(id).addEventListener('change', storeLims);  // before the re-compose below
     $('tame-mode').addEventListener('change', () => { $('tame-target').disabled = $('tame-mode').value === 'off'; });
     for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'maxmp', 'tame-mode', 'tame-target']) {
       $(id).addEventListener('change', () => { updateChosen(); if (hasImage) compose(); });
@@ -1257,6 +1293,9 @@ off: the images as they are." class="lbl">MIRI background</label>
         if (sel.value !== def.value) { sel.value = def.value; changed = true; }
       }
       for (const id of ['lim-lo', 'lim-hi', 'blue-shift']) if ($(id).value !== $(id).defaultValue) { $(id).value = $(id).defaultValue; changed = true; }
+      if (Object.keys(layerLims).length || globalLims[0] !== 3 || globalLims[1] !== 98) changed = true;
+      for (const k of Object.keys(layerLims)) delete layerLims[k];
+      globalLims = [3, 98]; $('lim-for').value = '';
       for (const id of ['fill', 'cosmic', 'uncal', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
       for (const k of Object.keys(autoShifts)) delete autoShifts[k];
       alignedKey = '';
@@ -1552,6 +1591,7 @@ OPTIONS = dict(
     align=${pyStr(o.align || 'auto')},  # 'auto', 'sky' or 'pixels' (moving targets: match layers by pixels, not sky)
     area=${o.area ? '[' + o.area.map(v => +v.toFixed(5)).join(', ') + ']' : 'None'},  # [x0, x1, y0, y1] fractions of the reference image (y up) to take the limits from; None = whole image
     colors=${o.colors ? '{' + Object.entries(o.colors).map(([k, v]) => `${pyStr(k)}: (${v.join(', ')})`).join(', ') + '}' : 'None'},  # natural: file: (r, g, b) 0-1
+    layer_lims=${o.layer_lims ? '{' + Object.entries(o.layer_lims).map(([k, v]) => `${pyStr(k)}: [${v[0]}, ${v[1]}]`).join(', ') + '}' : 'None'},  # own limits of single filters, others use lims
     tame=${o.tame ? `[${pyStr(o.tame[0])}, ${pyStr(o.tame[1])}]` : 'None'},  # Excess: ['reduce' or 'whiten', filter or 'R' / 'G' / 'B'], None = off
     filters={${Object.entries(o.filters).map(([k, v]) => `${pyStr(k)}: [${pyStr(v[0])}, ${v[1]}]`).join(', ')}},  # file: [filter, wavelength nm]
 )

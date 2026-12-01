@@ -1272,7 +1272,8 @@ def forget(keep, max_raw=8):
 
 
 DEFAULTS = dict(method='rgb', func='none', factor=2.0, lims=[0.03, 0.98], grey=True, shifts=None, ref=None, area=None,
-                subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None)
+                subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None,
+                layer_lims=None)
 
 
 def area_mask(area, shape):
@@ -1352,6 +1353,7 @@ def compose_rgb(red, green, blue, **opts):
     shifts {name: [dx, dy]} in arcsec (right, up), so nudges keep their size on the sky at any resolution or reference,
     ref: name of the layer whose grid all others are reprojected to (like auto_plot's reproject_to); None = first listed,
     area: [x0, x1, y0, y1] fractions of the reference image (y up): limits and histogram are sampled there only,
+    layer_lims: {filter: [low, high]} limits of single filters (e.g. {'f2550w': [0.1, 0.98]}), others use lims,
     tame: [mode, target], mode 'reduce' | 'whiten', target 'R' | 'G' | 'B' (channels of the result) or a filter
     (e.g. 'f2550w', its stretched layer before coloring): see tame_layers / tame_channels."""
     o = dict(DEFAULTS)
@@ -1396,8 +1398,13 @@ def compose_rgb(red, green, blue, **opts):
             step(f'{short(name)}: nudged {rx:+d} px right, {ry:+d} px up')
         return lay
 
+    own = {str(k).lower(): v for k, v in (o['layer_lims'] or {}).items()}
+
+    def lims(name):
+        return own.get(short(name).lower(), o['lims'])
+
     def layer(name):
-        return stretch(placed(name), name, o['func'], o['factor'], o['lims'], sample)
+        return stretch(placed(name), name, o['func'], o['factor'], lims(name), sample)
 
     def units(names):
         """Layers to stretch: with mosaic, images of the same filter are one layer (list of names), else one each."""
@@ -1426,7 +1433,7 @@ def compose_rgb(red, green, blue, **opts):
         del stack
         step(f'{short(group[0])}: mosaic of {len(group)} images (median where they overlap; each covers '
              f'{", ".join(f"{c:.0f}%" for c in cover)}, together {np.isfinite(lay).mean() * 100:.0f}%), {time.time() - t:.1f}s')
-        return stretch(lay, group[0], o['func'], o['factor'], o['lims'], sample)
+        return stretch(lay, group[0], o['func'], o['factor'], lims(group[0]), sample)
 
     tmode, ttarget = (list(o['tame']) + [None, None])[:2] if o['tame'] else (None, None)
     tmode = tmode if tmode in ('reduce', 'whiten') else None
