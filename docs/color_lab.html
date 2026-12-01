@@ -488,6 +488,17 @@ linear = only normalize between the limits.">Factor</label>
             <span>–</span>
             <input type="number" id="lim-hi" value="98" min="50" max="100" step="0.1" title="upper percentile">
           </div>
+          <div class="row"><label class="lbl" title="Tone down one color where it dominates, e.g. a noisy long-wavelength layer that tints faint areas red, or blue patches where MIRI and NIRCam meet.
+reduce: where the chosen layer (or channel) is brighter than every other one, it is lowered to the brightest of the others, so it can no longer stand out on its own; where others are brighter nothing changes.
+whiten: there all layers (channels) get its value instead, so the pixel turns white or grey rather than its color.
+A filter acts on its stretched layer before the colors are mixed; R, G or B on the channels of the final image.">Excess</label>
+            <select id="tame-mode" style="flex: 0 0 auto; width: auto">
+              <option value="off" selected>off</option>
+              <option value="reduce">reduce</option>
+              <option value="whiten">whiten</option>
+            </select>
+            <select id="tame-target"></select>
+          </div>
           <details class="sect" id="proc-sect">
             <summary title="Repairs to the data and how the layers are combined">Processing <span class="hint" id="proc-sum"></span></summary>
             <div class="sect-body">
@@ -747,6 +758,28 @@ off: the images as they are." class="lbl">MIRI background</label>
     function syncChecks() { document.querySelectorAll('.card').forEach(card => card.querySelectorAll('input[data-c]').forEach(cb => cb.checked = chosen[cb.dataset.c].has(card.dataset.fname))); }
     const allChosen = (sel = selection()) => [...new Set([...sel.red, ...sel.green, ...sel.blue])];
 
+    // Excess: targets are the channels of the result and each chosen filter, marked by its color
+    function fillTame(names) {
+      const sel = $('tame-target'), prev = sel.value;
+      sel.innerHTML = '';
+      const add = (v, t, col) => { const op = new Option(t, v); if (col) op.style.color = col; sel.add(op); };
+      const filts = [...new Set(names.map(filterOf))].sort((a, b) => (parseInt(b.match(/\d+/)) || 0) - (parseInt(a.match(/\d+/)) || 0));
+      const cur = selection();
+      for (const f of filts) {
+        const files = names.filter(n => filterOf(n) === f);
+        if (wavColors()) {
+          const c = specColor(waveOf(files[0]));
+          add(f, f, `rgb(${c.map(v => Math.max(v, 90)).join(',')})`);
+        } else {
+          const chans = ['red', 'green', 'blue'].filter(k => cur[k].some(n => filterOf(n) === f));
+          add(f, `${f} (${chans.join(' + ')})`, { red: '#ff6b6b', green: '#6bdc6b', blue: '#7aa7ff' }[chans[0]]);
+        }
+      }
+      add('R', 'R channel', '#ff6b6b'); add('G', 'G channel', '#6bdc6b'); add('B', 'B channel', '#7aa7ff');
+      if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+      sel.disabled = $('tame-mode').value === 'off';
+    }
+
     function updateChosen() {
       if (area && areaRef !== effectiveRef()) clearArea();
       const el = $('chosen');
@@ -775,6 +808,7 @@ off: the images as they are." class="lbl">MIRI background</label>
         }
       }
       const names = allChosen();
+      fillTame(names);
       $('compose-btn').disabled = busy || names.length === 0;
       $('script-btn').disabled = names.length === 0;
       $('fits-btn').disabled = names.length === 0 || fitsBusy;
@@ -849,6 +883,7 @@ off: the images as they are." class="lbl">MIRI background</label>
         filters: Object.fromEntries(allChosen().map(f => [f, [filterOf(f), waveOf(f)]])),
         colors: $('method').value === 'natural' ? naturalColors(allChosen()) : null,
         align: $('align').value,
+        tame: $('tame-mode').value !== 'off' && $('tame-target').value ? [$('tame-mode').value, $('tame-target').value] : null,
       };
     }
 
@@ -884,7 +919,8 @@ off: the images as they are." class="lbl">MIRI background</label>
     // processing controls re-compose right away when an image is shown (layers are cached, so it is fast)
     const showBlue = () => { $('blue-row').style.display = $('method').value === 'filt05' ? '' : 'none'; };
     $('method').addEventListener('change', showBlue);
-    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'maxmp']) {
+    $('tame-mode').addEventListener('change', () => { $('tame-target').disabled = $('tame-mode').value === 'off'; });
+    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'maxmp', 'tame-mode', 'tame-target']) {
       $(id).addEventListener('change', () => { updateChosen(); if (hasImage) compose(); });
     }
 
@@ -1216,7 +1252,7 @@ off: the images as they are." class="lbl">MIRI background</label>
       let changed = Object.keys(shifts).length > 0 || !!area;
       clearArea();
       for (const k of Object.keys(shifts)) delete shifts[k];
-      for (const id of ['method', 'ref', 'align', 'func', 'factor', 'mirbg']) {
+      for (const id of ['method', 'ref', 'align', 'func', 'factor', 'mirbg', 'tame-mode']) {
         const sel = $(id), def = [...sel.options].find(o => o.defaultSelected) || sel.options[0];
         if (sel.value !== def.value) { sel.value = def.value; changed = true; }
       }
@@ -1516,6 +1552,7 @@ OPTIONS = dict(
     align=${pyStr(o.align || 'auto')},  # 'auto', 'sky' or 'pixels' (moving targets: match layers by pixels, not sky)
     area=${o.area ? '[' + o.area.map(v => +v.toFixed(5)).join(', ') + ']' : 'None'},  # [x0, x1, y0, y1] fractions of the reference image (y up) to take the limits from; None = whole image
     colors=${o.colors ? '{' + Object.entries(o.colors).map(([k, v]) => `${pyStr(k)}: (${v.join(', ')})`).join(', ') + '}' : 'None'},  # natural: file: (r, g, b) 0-1
+    tame=${o.tame ? `[${pyStr(o.tame[0])}, ${pyStr(o.tame[1])}]` : 'None'},  # Excess: ['reduce' or 'whiten', filter or 'R' / 'G' / 'B'], None = off
     filters={${Object.entries(o.filters).map(([k, v]) => `${pyStr(k)}: [${pyStr(v[0])}, ${v[1]}]`).join(', ')}},  # file: [filter, wavelength nm]
 )
 CREDIT = ${pyStr(credit)}

@@ -1272,7 +1272,7 @@ def forget(keep, max_raw=8):
 
 
 DEFAULTS = dict(method='rgb', func='none', factor=2.0, lims=[0.03, 0.98], grey=True, shifts=None, ref=None, area=None,
-                subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True)
+                subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None)
 
 
 def area_mask(area, shape):
@@ -1309,6 +1309,41 @@ def stretch(lay, name, func='none', factor=2.0, lims=(0.03, 0.98), sample=None):
     return out
 
 
+def tame_layers(layers, is_target, mode):
+    """Stretched layers (NaN = no data), is_target: flags of the layer(s) to tame. reduce: where a target layer is above
+    every other layer it is lowered to the highest of them. whiten: there all layers get the target's value, so the
+    pixel turns white (grey) instead of the target's color. Pixels with no other layer are left as they are."""
+    others = [l for l, t in zip(layers, is_target) if not t]
+    if not others:
+        return layers
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        mx = np.nanmax(np.stack(others), 0)
+    for i, t in enumerate(is_target):
+        if not t:
+            continue
+        over = layers[i] > mx  # False where either is NaN
+        if mode == 'reduce':
+            layers[i][over] = mx[over]
+        else:
+            v = layers[i][over].copy()
+            for l in layers:
+                l[over] = v
+    return layers
+
+
+def tame_channels(rgb, ich, mode):
+    """rgb (ny, nx, 3) 0-1: where channel ich is above both others, reduce: lower it to the higher of them;
+    whiten: give all channels its value. Returns the fraction of pixels changed."""
+    mx = np.max(rgb[..., [k for k in range(3) if k != ich]], -1)
+    over = rgb[..., ich] > mx
+    if mode == 'reduce':
+        rgb[..., ich][over] = mx[over]
+    else:
+        rgb[over] = rgb[..., ich][over][:, None]
+    return float(over.mean())
+
+
 def compose_rgb(red, green, blue, **opts):
     """Returns uint8 (ny, nx, 3) with FITS orientation (origin lower-left). Reference = first layer listed.
     opts: method 'rgb' (layers per channel, like the bot) | 'filt05' (all layers colored by wavelength, like auto_plot)
@@ -1316,7 +1351,9 @@ def compose_rgb(red, green, blue, **opts):
     func 'none' | 'log' | 'asinh', factor 1-4 | None (linear), lims [low, high] quantiles, grey (grey_zeros),
     shifts {name: [dx, dy]} in arcsec (right, up), so nudges keep their size on the sky at any resolution or reference,
     ref: name of the layer whose grid all others are reprojected to (like auto_plot's reproject_to); None = first listed,
-    area: [x0, x1, y0, y1] fractions of the reference image (y up): limits and histogram are sampled there only."""
+    area: [x0, x1, y0, y1] fractions of the reference image (y up): limits and histogram are sampled there only,
+    tame: [mode, target], mode 'reduce' | 'whiten', target 'R' | 'G' | 'B' (channels of the result) or a filter
+    (e.g. 'f2550w', its stretched layer before coloring): see tame_layers / tame_channels."""
     o = dict(DEFAULTS)
     o.update({k: v for k, v in opts.items() if v is not None or k == 'factor'})
     set_filters(o.get('filters'))
@@ -1391,13 +1428,34 @@ def compose_rgb(red, green, blue, **opts):
              f'{", ".join(f"{c:.0f}%" for c in cover)}, together {np.isfinite(lay).mean() * 100:.0f}%), {time.time() - t:.1f}s')
         return stretch(lay, group[0], o['func'], o['factor'], o['lims'], sample)
 
+    tmode, ttarget = (list(o['tame']) + [None, None])[:2] if o['tame'] else (None, None)
+    tmode = tmode if tmode in ('reduce', 'whiten') else None
+    ttarget = str(ttarget or '')
+    tamed = {}
+    if tmode and ttarget.upper() not in ('R', 'G', 'B'):  # a filter: stretch all layers first, then tame
+        if o['method'] in ('natural', 'filt05'):
+            needed = units(sorted(allnames, key=wavelength))
+        else:
+            needed = [g for names in (red, green, blue) for g in units(names)]
+        keys = list(dict.fromkeys(tuple(g) for g in needed))
+        if any(short(k[0]).lower() == ttarget.lower() for k in keys):
+            tamed = dict(zip(keys, tame_layers([unit_layer(list(k)) for k in keys], [short(k[0]).lower() == ttarget.lower() for k in keys], tmode)))
+            step(f'{tmode} {ttarget}: ' + ('where it is above every other layer it is lowered to the highest of them' if tmode == 'reduce'
+                                           else 'where it is above every other layer all layers get its value (white)'))
+        else:
+            step(f'{tmode} {ttarget}: no such layer, left as is')
+
+    def unit_layer_t(group):
+        k = tuple(group)
+        return tamed[k].copy() if k in tamed else unit_layer(group)
+
     if o['method'] == 'natural':  # each filter in its own color (the page's spectrum bar), added, hues kept
         cols = o.get('colors') or {}
         rgb = np.zeros((ny, nx, 3), np.float64)
         for group in units(sorted(allnames, key=wavelength)):
             name = group[0]
             col = cols.get(name, (1.0, 1.0, 1.0))
-            lay = unit_layer(group)
+            lay = unit_layer_t(group)
             lay[np.isnan(lay)] = 0
             for ich in range(3):
                 rgb[..., ich] += lay * col[ich]
@@ -1412,7 +1470,7 @@ def compose_rgb(red, green, blue, **opts):
         rgb = np.zeros((ny, nx, 3), np.float64)
         for group, col in zip(groups, cols):
             name = group[0]
-            lay = unit_layer(group)
+            lay = unit_layer_t(group)
             lay[np.isnan(lay)] = 0
             for ich in range(3):
                 rgb[..., ich] += lay * col[ich]
@@ -1429,7 +1487,7 @@ def compose_rgb(red, green, blue, **opts):
             cnt = np.zeros((ny, nx), np.uint16)
             groups = units(names)
             for group in groups:  # nanmean: a pixel covered by any of the layers keeps data (a plain mean needs all of them)
-                lay = unit_layer(group)
+                lay = unit_layer_t(group)
                 ok = ~np.isnan(lay)
                 acc[ok] += lay[ok]
                 cnt += ok
@@ -1455,6 +1513,10 @@ def compose_rgb(red, green, blue, **opts):
             rgb[..., ich][missing[..., ich]] = others[missing[..., ich]]
         step(f'grey missing: fill pixels outside a channel\'s footprint with max of the other two '
              f'({", ".join(f"{c} {missing[..., i].mean() * 100:.0f}%" for i, c in enumerate("RGB"))})')
+    if tmode and ttarget.upper() in ('R', 'G', 'B'):
+        n = tame_channels(rgb, 'RGB'.index(ttarget.upper()), tmode)
+        step(f'{tmode} {ttarget.upper()}: {n * 100:.1f}% of pixels, where it is above both other channels, ' +
+             ('lowered to the higher of them' if tmode == 'reduce' else 'made white (all channels get its value)'))
     out = np.clip(rgb * 255, 0, 255).astype(np.uint8)
     del rgb
     gc.collect()
