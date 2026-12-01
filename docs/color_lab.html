@@ -493,7 +493,17 @@ linear = only normalize between the limits.">Factor</label>
             <div class="sect-body">
               <label title="JWST: fill holes (e.g. saturated star cores) with the max of their neighbours. HST: fill pixels without data inside the image (dead rows, bad columns) with the mean of their neighbours. Reprocesses from scratch."><input type="checkbox" id="fill" checked> fill holes</label>
               <label title="Specks are pixels much sharper than any star or nebula detail: cosmic-ray hits (dots and short streaks that show up as red, green or blue specks) and hot pixels. They are found at full resolution, before the image is reduced to the chosen size, and filled from their neighbours. HST optical and UV images; not infrared images, where star cores are as sharp as specks, not photon-counting UV images (ACS/SBC), which have no hits, and not JWST, which is already clean. Reprocesses from scratch."><input type="checkbox" id="cosmic" checked> remove specks <span class="hint">(cosmic rays, hot pixels)</span></label>
-              <label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background) that tint whole regions. This estimates that background from the darkest parts between structures, in blocks of 60″ (F1000W–F1280W) or 30″ (F1500W and longer), and subtracts it. Large mosaics (wider than about 4′) instead take the sky floor in big blocks of about 52″, so a nebula never fills a whole block, and smooth it over a block: only the broad rise is removed, never small-scale detail, and faint diffuse light is kept. F560W and F770W are left as they are. Reprocesses from scratch."><input type="checkbox" id="mirbg" checked> MIRI background <span class="hint">(subtract smooth washes)</span></label>
+              <div class="row"><label title="Long-wavelength MIRI images often carry smooth washes of light (tile-to-tile offsets, thermal background, a glow fixed to the detector) that tint whole regions. F560W and F770W are left as they are. Reprocesses from scratch.
+auto: smooth gradient (below).
+smooth gradient: the sky floor between structures, in blocks of 60″ (F1000W–F1280W) or 30″ (F1500W and longer), smoothed and subtracted. Large mosaics (wider than about 4′) instead take the sky floor in big blocks of about 52″, so a nebula never fills a whole block: only the broad rise is removed, never small-scale detail.
+rows × columns: for single pointings whose wash is a glow rising toward one edge of the detector, stronger on one side (e.g. Pa30). The sky floor in cells of about 2″ is fitted with profiles along the rows times profiles along the columns, smoothed, separately for each part of the image, so the glow is removed but no small-scale detail.
+off: the images as they are." class="lbl">MIRI background</label>
+              <select id="mirbg">
+                <option value="auto" selected>auto</option>
+                <option value="smooth">smooth gradient</option>
+                <option value="rowcol">rows × columns</option>
+                <option value="off">off</option>
+              </select></div>
               <label title="MIRI images whose bright cores are empty (saturated): read the first raw frame of each exposure, taken about 3 seconds into the exposure, before the core saturates, and paste it into the empty core, scaled to match the image around it. Only the detector rows that see the core are downloaded (tens of MB per filter), so memory use stays small, but it takes a minute or two per filter. Cores that are saturated even in the first frame stay empty and are filled as holes. Reprocesses from scratch."><input type="checkbox" id="uncal"> saturated MIRI cores <span class="hint">(from raw frames, slow)</span></label>
               <label title="Pixels outside one channel's footprint get the max of the other two, so areas covered by only some filters look grey instead of tinted (noise that is 0 after log is left alone)"><input type="checkbox" id="grey" checked> grey missing</label>
               <label title="Line up the stars of all layers automatically, by matching their point sources, whenever the images, the reference grid or the size change. Layers whose position comes from a Gaia-based alignment stay put and the others move to them (otherwise the reference grid stays put). Sets the nudges, which you can still adjust; a layer without a clear match is left as is (see the log). Unchecking removes the automatic nudges."><input type="checkbox" id="autoalign"> auto-align</label>
@@ -856,14 +866,14 @@ linear = only normalize between the limits.">Factor</label>
       const o = options();
       if (fillNext) { o.fill_edges = true; fillNext = false; filledKey = shiftsKey(); }
       setBusy(true, 'Working…');
-      worker.postMessage({ cmd: 'compose', ...sel, maxMP: parseFloat($('maxmp').value), fill: $('fill').checked, cosmic: $('cosmic').checked, bg: $('mirbg').checked, uncal: $('uncal').checked, opts: o });
+      worker.postMessage({ cmd: 'compose', ...sel, maxMP: parseFloat($('maxmp').value), fill: $('fill').checked, cosmic: $('cosmic').checked, bg: $('mirbg').value, uncal: $('uncal').checked, opts: o });
     }
     $('compose-btn').onclick = compose;
 
     // Processing section: collapsed shows what is on; open / closed is remembered per browser
     const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['mirbg', 'MIRI background'], ['uncal', 'raw frames'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic']];
     function showProcSum() {
-      const on = PROC.filter(([id]) => $(id).checked).map(([, t]) => t);
+      const on = PROC.filter(([id]) => id === 'mirbg' ? $(id).value !== 'off' : $(id).checked).map(([id, t]) => id === 'mirbg' && $(id).value !== 'auto' ? `${t} (${$(id).selectedOptions[0].text})` : t);
       $('proc-sum').textContent = on.length ? on.join(', ') : 'off';
     }
     for (const [id] of PROC) $(id).addEventListener('change', showProcSum);
@@ -1206,12 +1216,12 @@ linear = only normalize between the limits.">Factor</label>
       let changed = Object.keys(shifts).length > 0 || !!area;
       clearArea();
       for (const k of Object.keys(shifts)) delete shifts[k];
-      for (const id of ['method', 'ref', 'align', 'func', 'factor']) {
+      for (const id of ['method', 'ref', 'align', 'func', 'factor', 'mirbg']) {
         const sel = $(id), def = [...sel.options].find(o => o.defaultSelected) || sel.options[0];
         if (sel.value !== def.value) { sel.value = def.value; changed = true; }
       }
       for (const id of ['lim-lo', 'lim-hi', 'blue-shift']) if ($(id).value !== $(id).defaultValue) { $(id).value = $(id).defaultValue; changed = true; }
-      for (const id of ['fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
+      for (const id of ['fill', 'cosmic', 'uncal', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
       for (const k of Object.keys(autoShifts)) delete autoShifts[k];
       alignedKey = '';
       showProcSum();
@@ -1260,7 +1270,7 @@ linear = only normalize between the limits.">Factor</label>
     // Fill edges: the next compose builds the nudges into the reprojection; highlighted while nudges changed since
     function shiftsKey() {
       const nz = Object.entries(shifts).filter(([, v]) => v[0] || v[1]).sort();
-      return nz.length ? JSON.stringify([nz, effectiveRef(), $('align').value, $('maxmp').value, $('fill').checked, $('cosmic').checked, $('mirbg').checked, $('uncal').checked]) : '';
+      return nz.length ? JSON.stringify([nz, effectiveRef(), $('align').value, $('maxmp').value, $('fill').checked, $('cosmic').checked, $('mirbg').value, $('uncal').checked]) : '';
     }
     $('fill-edges').onclick = () => {
       if (!hasImage) { logLine('Compose first, then nudge and fill the edges.'); return; }
@@ -1490,7 +1500,7 @@ BLUE = ${pyList(sel.blue)}
 MAX_MP = 0
 FILL_HOLES = ${$('fill').checked ? 'True' : 'False'}
 REMOVE_COSMIC_RAYS = ${$('cosmic').checked ? 'True' : 'False'}  # HST optical / UV specks: cosmic rays, hot pixels
-MIRI_BACKGROUND = ${$('mirbg').checked ? 'True' : 'False'}  # subtract the smooth background of long-wavelength MIRI images
+MIRI_BACKGROUND = ${pyStr($('mirbg').value)}  # long-wavelength MIRI washes: 'auto', 'smooth' (gradient), 'rowcol' (rows x columns, single pointings) or 'off'
 SATURATED_CORES = ${$('uncal').checked ? 'True' : 'False'}  # MIRI: fill saturated cores from the first raw frame (slow)
 OPTIONS = dict(
     method=${pyStr(o.method)},  # 'rgb', 'rrgggbb' or 'mnn' (as RED / GREEN / BLUE above), 'filt05' or 'natural'

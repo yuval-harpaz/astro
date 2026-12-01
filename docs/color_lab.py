@@ -571,7 +571,7 @@ def add_layer(name, buf, ny, nx, header_text, factor, fill=True, mask=None, bg=T
         if hasattr(mask, 'to_py'):
             mask = mask.to_py()
         mask = np.frombuffer(mask, dtype=np.float32).reshape(int(ny), int(nx)).copy()
-    _add(name, data, header_text, int(factor), fill, mask, bool(bg))
+    _add(name, data, header_text, int(factor), fill, mask, bg_mode(bg))
     return data.nbytes
 
 
@@ -680,6 +680,79 @@ def miri_background(img, block, pixscale_arcsec, factor=1):
         b = max(4, int(round(MOSAIC_BLOCK_PX / max(float(factor), 1e-6))))
         return wide_background(img, b), f'mosaic {extent / 60:.1f}\', {b} px blocks ({b * pixscale_arcsec:.0f}")'
     return smooth_background(img, block), f'{block} px blocks'
+
+
+# ---------- rows x columns wash (MIRI single pointings, e.g. Pa30) ----------
+# In single pointings the long-wavelength wash is fixed to the detector: a bulge rising toward the bottom edge,
+# stronger on one side. Along the image rows and columns (i2d of a single pointing keeps the detector orientation)
+# it is close to a product a(y) b(x). Fitted to the sky floor (ROWCOL_PRCT percentile in cells of ROWCOL_CELL_PX
+# original pixels), two such products, each profile smoothed over two cells, per piece of the footprint.
+ROWCOL_CELL_PX = 16
+ROWCOL_PRCT = 30
+
+
+def rowcol_piece(x, cell, rank=2, sm=2.0, iters=30):
+    """Background of one footprint piece (NaN outside): low-rank fit to its sky floor, minus the floor of the
+    cleanest rows (lowest 15% of row medians), so the clean part is left as it is."""
+    ny, nx = x.shape
+    by, bx = -(-ny // cell), -(-nx // cell)
+    pad = np.full((by * cell, bx * cell), np.nan, np.float32)
+    pad[:ny, :nx] = x
+    b = pad.reshape(by, cell, bx, cell).transpose(0, 2, 1, 3).reshape(by, bx, -1)
+    ok = np.isfinite(b).mean(-1) > 0.5
+    if ok.sum() < 4 * rank:
+        return np.zeros_like(x, np.float32)
+    G = np.full((by, bx), np.nan, np.float32)
+    G[ok] = np.nanpercentile(b[ok], ROWCOL_PRCT, axis=-1)
+    rowm = np.nanmedian(G, 1)
+    v = rowm[np.isfinite(rowm)]
+    G -= np.median(v[v <= np.percentile(v, 15)])
+    rows, cols = np.isfinite(G).any(1), np.isfinite(G).any(0)
+    Z = G[rows][:, cols]
+    miss = np.isnan(Z)
+    F = np.where(miss, np.nanmedian(Z, 1, keepdims=True), Z)
+    k = min(rank, *F.shape)
+    for _ in range(iters):  # fill the empty cells from the fit itself
+        U, S, Vt = np.linalg.svd(F, full_matrices=False)
+        F = np.where(miss, (U[:, :k] * S[:k]) @ Vt[:k], Z)
+    U, S, Vt = np.linalg.svd(F, full_matrices=False)
+    a = ndimage.gaussian_filter1d(U[:, :k] * S[:k], sm, axis=0, mode='nearest')
+    c = ndimage.gaussian_filter1d(Vt[:k], sm, axis=1, mode='nearest')
+    full = np.zeros((by, bx), np.float32)
+    full[np.ix_(rows, cols)] = a @ c
+    yy, xx = np.meshgrid((np.arange(ny, dtype=np.float32) + 0.5) / cell - 0.5,
+                         (np.arange(nx, dtype=np.float32) + 0.5) / cell - 0.5, indexing='ij')
+    return ndimage.map_coordinates(full, [yy, xx], order=1, mode='nearest').astype(np.float32)
+
+
+def rowcol_background(img, factor=1):
+    """Rows x columns wash of a MIRI image (NaN outside the footprint), each footprint piece on its own
+    (main imager, Lyot tile). Cells of ROWCOL_CELL_PX original pixels, divided by the resize factor.
+    Returns (background, description)."""
+    cell = max(4, int(round(ROWCOL_CELL_PX / max(float(factor), 1e-6))))
+    fin = np.isfinite(img)
+    lab, n = ndimage.label(fin)
+    bg = np.zeros(img.shape, np.float32)
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        m = lab[sl] == i
+        if m.sum() < 64 * cell * cell:
+            continue
+        bg[sl][m] = rowcol_piece(np.where(m, img[sl], np.nan), cell)[m]
+    return bg, f'rows × columns, {cell} px cells'
+
+
+BG_MODES = ('auto', 'smooth', 'rowcol', 'off')
+
+
+def bg_mode(bg):
+    """MIRI background choice: True/'auto' (smooth gradient; sky floor in big blocks for large mosaics),
+    'smooth' (the same), 'rowcol' (rows x columns wash), False/'off'/None."""
+    if bg is True:
+        return 'auto'
+    if not bg:
+        return 'off'
+    bg = str(bg).lower()
+    return bg if bg in BG_MODES else 'auto'
 
 
 def miri_bg_arcsec(name):
@@ -913,7 +986,7 @@ def uncal_local(name, data, header_text, factor):
 
 def _add(name, data, header_text, factor, fill, mask=None, bg=True):
     """mask: fraction of cosmic-ray pixels per pixel of data (read_sci), kept as layer 'cosmic' (see reproject_to).
-    bg: subtract the low spatial frequency background of MIRI images (MIRI_BG_ARCSEC)."""
+    bg: MIRI background of long-wavelength filters (MIRI_BG_ARCSEC), see bg_mode: auto, smooth, rowcol or off."""
     hdr = fits.Header.fromstring(header_text)
     WCSNAME[name] = str(hdr.get('WCSNAME', '') or '').strip()
     if mask is not None:
@@ -925,15 +998,19 @@ def _add(name, data, header_text, factor, fill, mask=None, bg=True):
         data, n, it = fill_holes(data) if os.path.basename(name).lower().startswith('jw') else fill_gaps(data)
         step(f'{short(name)}: fill holes, {n} hole pixels, {it} iterations, {time.time() - t:.1f}s')
     wcs = binned_wcs(header_text, factor)
-    arcsec = miri_bg_arcsec(name) if bg else None
+    mode = bg_mode(bg)
+    arcsec = miri_bg_arcsec(name) if mode != 'off' else None
     if arcsec:
         t = time.time()
         block = int(round(arcsec / (float(np.mean(proj_plane_pixel_scales(wcs))) * 3600)))
         sky = np.where(data == 0, np.nan, data)  # zeros outside the footprint are not sky
-        bgr, how = miri_background(sky, block, float(np.mean(proj_plane_pixel_scales(wcs))) * 3600, factor)
-        data = data - bgr
+        if mode == 'rowcol':
+            bgr, how = rowcol_background(sky, factor)
+        else:
+            bgr, how = miri_background(sky, block, float(np.mean(proj_plane_pixel_scales(wcs))) * 3600, factor)
+        data = np.where(np.isnan(sky), data, data - bgr)
         del sky, bgr
-        step(f'{short(name)}: subtracted the smooth background ({how}), {time.time() - t:.1f}s')
+        step(f'{short(name)}: subtracted the MIRI background ({how}), {time.time() - t:.1f}s')
     RAW[name] = (data, wcs, factor, (int(hdr['NAXIS1']), int(hdr['NAXIS2'])))
 
 
