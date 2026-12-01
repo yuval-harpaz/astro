@@ -66,6 +66,13 @@ const Sky = (() => {
     const r = await script([cleanName(name)]);
     return r[0] || null;
   }
+  // A common name SIMBAD keeps as "NAME ..." and does not resolve as typed: "horsehead" -> NAME Horsehead Nebula
+  async function resolveLoose(name) {
+    const p = cleanName(name);
+    if (p.length < 3) return null;
+    const r = await script(['set limit 1', `query id wildcard NAME ${p}*`]);
+    return r[0] || null;
+  }
   // Name completions for what was typed so far
   async function complete(prefix, limit = 8) {
     const p = cleanName(prefix);
@@ -163,5 +170,5 @@ const Sky = (() => {
       .sort((a, b) => a._sep - b._sep);
   }
 
-  return { fmt, sep, parse, resolve, complete, autocomplete, near, searchBox, cone };
+  return { fmt, sep, parse, resolve, resolveLoose, complete, autocomplete, near, searchBox, cone };
 })();

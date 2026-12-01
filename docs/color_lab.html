@@ -1908,7 +1908,8 @@ if __name__ == '__main__':
       const btn = document.createElement('button');
       btn.className = 'ghost'; btn.textContent = 'Auto RGB';
       btn.title = "Choose automatically: reddest as R, bluest as B and the closest to the middle wavelength as G, from images of this target that share a pointing, from any checked instrument.\nWeekly list: this week's releases (add previous / nearby above the list).\nSearch: all releases, plus other target names at the same pointing.\nNearby list: everything listed.\nPress again for another pointing. Does not compose.";
-      btn.onclick = () => autoRGB(tel, target, btn).catch(e => { btn.disabled = false; btn.textContent = 'Auto RGB'; logLine('Auto RGB error: ' + e.message); });
+      btn.onclick = tel === 'Euclid' ? () => euclidAuto(head)
+        : () => autoRGB(tel, target, btn).catch(e => { btn.disabled = false; btn.textContent = 'Auto RGB'; logLine('Auto RGB error: ' + e.message); });
       head.appendChild(btn);
       if (isSearchMode && searchPos) {  // a list filtered by coordinates: choose all of it
         const all = document.createElement('button');
@@ -1918,6 +1919,20 @@ if __name__ == '__main__':
         head.appendChild(all);
       }
       return head;
+    }
+
+    // Auto RGB of a Euclid group (its cards are one area): reddest as R, bluest as B, closest to the middle as G
+    function euclidAuto(head) {
+      const files = [];
+      for (let e = head.nextElementSibling; e && e.classList.contains('card'); e = e.nextElementSibling) if (isEuclid(e.dataset.fname)) files.push(e.dataset.fname);
+      const g = [...new Set(files)].sort((a, b) => waveOf(b) - waveOf(a));
+      if (g.length < 2) { logLine('Auto RGB: fewer than 2 Euclid images here'); return; }
+      const w = g.map(waveOf), mid = (w[0] + w[w.length - 1]) / 2;
+      const im = g.length > 2 ? w.reduce((b, v, i) => Math.abs(v - mid) < Math.abs(w[b] - mid) ? i : b, 1) : -1;
+      $('clear-btn').onclick();
+      chosen.r.add(g[0]); chosen.b.add(g[g.length - 1]); if (im > 0 && im < g.length - 1) chosen.g.add(g[im]);
+      syncChecks(); updateChosen();
+      logLine(`Auto RGB ${itemOf[g[0]].target_name}: R ${filterOf(g[0])}, G ${im > 0 ? filterOf(g[im]) : '(R+B)/2'}, B ${filterOf(g[g.length - 1])}. Press Compose when ready.`);
     }
 
     function selectAllShown() {
@@ -1986,11 +2001,18 @@ if __name__ == '__main__':
         rows = rows.filter(it => [it.target_name, it.obs_title, it.jpegURL, it.dataURL, it.filt, it.instrument_name].some(s => (s || '').toLowerCase().includes(q))
           || norm(it.target_name).includes(nq));
         $('range').textContent = `${rows.length} matches`;
-        if (!rows.length && !Sky.parse(searchQuery)) {  // not in the list: a name SIMBAD knows?
-          container.textContent = `Looking up "${searchQuery}" in SIMBAD…`;
-          const o = await Sky.resolve(searchQuery).catch(() => null);
+        if (!Sky.parse(searchQuery) && (!rows.length || telOn('Euclid'))) {  // not in the list: a name SIMBAD knows? Euclid: where is it?
+          if (!rows.length) container.textContent = `Looking up "${searchQuery}" in SIMBAD…`;
+          const o = await resolveName(searchQuery);
           if (seq !== viewSeq) return;
-          if (o) return setPos({ q: searchQuery, ra: o.ra, dec: o.dec, label: `${o.name} (${Sky.fmt(o.ra, o.dec)})` });
+          if (o && !rows.length) return setPos({ q: searchQuery, ra: o.ra, dec: o.dec, label: `${o.name.replace(/^NAME /, '')} (${Sky.fmt(o.ra, o.dec)})` });
+          if (o) {  // the list has the name: Euclid cards of the object itself, as their own group at the top
+            const eu = (await euclidRows(o, radiusDeg())).filter(sourceOn)
+              .map(it => ({ ...it, target_name: `Euclid ${it.release} · ${o.name.replace(/^NAME /, '')}` }));  // copies: the cache is shared
+            if (seq !== viewSeq) return;
+            rows = eu.concat(rows);
+            $('range').textContent = `${rows.length} matches`;
+          }
         }
       } else {
         const start = new Date(currentEndDate.getTime() - 7 * 864e5);
@@ -2003,11 +2025,17 @@ if __name__ == '__main__':
       const gkey = (it) => it.tel + '|' + it.target_name;
       const newest = {}, count = {};
       const near = isSearchMode && searchPos;  // groups nearest first, else newest release first
-      for (const it of rows) { const k = gkey(it); newest[k] = Math.max(newest[k] ?? -Infinity, near ? -it._sep : parseUTC(it.t_obs_release).getTime()); count[k] = (count[k] || 0) + 1; }
+      for (const it of rows) { const k = gkey(it); newest[k] = Math.max(newest[k] ?? -Infinity, near ? -it._sep : it.tel === 'Euclid' ? Infinity : parseUTC(it.t_obs_release).getTime()); count[k] = (count[k] || 0) + 1; }
       const rel = (it) => parseUTC(it.t_obs_release).getTime();
       rows.sort((a, b) => (newest[gkey(b)] - newest[gkey(a)]) || gkey(a).localeCompare(gkey(b))
         || (nearSort === 'date' && rel(b) - rel(a)) || (b.wave - a.wave) || fileOf(a).localeCompare(fileOf(b)));
-      if (!rows.length) { container.textContent = telOn('JWST') || telOn('HST') || (near && telOn('Euclid')) ? 'No images found.' : 'Check JWST and/or HST above.'; return; }
+      if (!rows.length) {
+        container.textContent = telOn('JWST') || telOn('HST') ? 'No images found.'
+          : !telOn('Euclid') ? 'Check JWST, HST and / or Euclid above.'
+          : isSearchMode ? 'No Euclid images here (Euclid maps cover only a few areas so far), or the name is not in SIMBAD.'
+          : 'Euclid images are listed by position only: search a name or RA, Dec.';
+        return;
+      }
       if (near) {  // one sky area: a single list across telescopes and target names (the 300 nearest), newest release first or long -> short wavelength
         const total = rows.length;
         rows = [...rows].sort((a, b) => a._sep - b._sep).slice(0, 300).sort(nearSort === 'date'
@@ -2104,7 +2132,8 @@ if __name__ == '__main__':
     function setSources(param) {
       enabled.clear();
       for (const p of param.toLowerCase().split(',').map(s => s.trim())) {
-        if (INSTRUMENTS[p.toUpperCase()]) INSTRUMENTS[p.toUpperCase()].forEach(i => enabled.add(i));
+        const tel = Object.keys(INSTRUMENTS).find(t => t.toLowerCase() === p);
+        if (tel) INSTRUMENTS[tel].forEach(i => enabled.add(i));
         for (const list of Object.values(INSTRUMENTS)) list.forEach(i => { if (i.toLowerCase().replace('/', '') === p) enabled.add(i); });
       }
     }
@@ -2118,7 +2147,7 @@ if __name__ == '__main__':
       }
     }
     function updateBrand() {
-      const t = ['JWST', 'HST'].filter(telOn).join(' + ') || 'JWST';
+      const t = ['JWST', 'HST'].filter(telOn).join(' + ') || (telOn('Euclid') ? 'Euclid' : 'JWST');
       document.querySelector('#brand h1').textContent = `${t} Color Lab`;
       document.title = `${t} Color Lab`;
     }
@@ -2146,8 +2175,16 @@ if __name__ == '__main__':
     const HIPS2FITS = 'https://alasky.cds.unistra.fr/hips-image-services/hips2fits';
     const EUCLID_BANDS = { VIS: ['VIS', 715, 'VIS'], 'NISP.Y': ['Y', 1081, 'NISP'], 'NISP.J': ['J', 1367, 'NISP'], 'NISP.H': ['H', 1771, 'NISP'] };  // label, center nm, instrument
     const EUCLID_RELEASES = { ERO: ['Early Release Observations', '2024-05-23'], Q1: ['Quick release Q1', '2025-03-19'] };  // data release dates
-    const euclidCache = {};
+    const EUCLID_MAX_R = 10 / 60;  // own circle of a Euclid card at most 20' wide (the browser cutout is capped by Size anyway)
+    const euclidCache = {}, nameCache = {};
+    // SIMBAD position of a name; when SIMBAD does not know it as typed, a common name that starts with it
+    // ("horsehead" -> NAME Horsehead Nebula)
+    async function resolveName(q) {
+      if (!(q in nameCache)) nameCache[q] = (await Sky.resolve(q).catch(() => null)) || (await Sky.resolveLoose(q).catch(() => null));
+      return nameCache[q];
+    }
     async function euclidRows(pos, rad) {
+      rad = Math.min(rad, EUCLID_MAX_R);
       const key = [pos.ra.toFixed(5), pos.dec.toFixed(5), rad.toFixed(5)].join(',');
       if (key in euclidCache) return euclidCache[key];
       let recs = [];
