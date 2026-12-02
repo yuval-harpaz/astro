@@ -287,3 +287,4 @@ CLUTCH-TARGET-JK,2026-12-01 13:09:13.000,jfq8sb020_drc.fits;jfq8sb010_drc.fits,f
 CLUTCH-TARGET-JK,2026-12-01 10:43:10.000,ifq8sb040_drc.fits;ifq8sb030_drc.fits,f275w;f225w,,skip: UV only
 V-HM-SGE,2026-12-01 13:05:54.000,ifmm03020_drc.fits;ifmm03050_drc.fits;ifmm03040_drc.fits;ifmm03030_drc.fits,f763m;f658n;f275w,,skip: no named objects
 SPT-CLJ2223-5015,2026-12-01 12:59:43.000,ifix02010_drz.fits,f110w,LEDA 468231,https://bsky.app/profile/astrobothst.bsky.social/post/3n3mvw6aydf2n
+G191B2B,2026-12-02 00:01:48.000,ifvo16010_drc.fits;ifvo16050_drc.fits;ifvo160b0_drc.fits;ifvo16080_drc.fits;ifvo16030_drc.fits;ifvo160a0_drc.fits;ifvo16060_drc.fits;ifvo16040_drc.fits;ifvo16090_drc.fits;ifvo16020_drc.fits;ifvo16070_drc.fits;ifvo160c0_drc.fits;ifvo160d0_drc.fits,f850lp;f547m;f218w,,skip: no named objects
