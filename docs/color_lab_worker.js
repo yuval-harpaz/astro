@@ -185,9 +185,9 @@ async function readSci(fname, maxMP, cosmic) {
   return { data: out, ny: oy, nx: ox, header: hdr.text, factor: f, moving, crmask };
 }
 
-// Euclid (ESA): a cutout of the CDS HiPS map (hips2fits, CORS enabled) over region [RA, Dec, radius] in degrees, at the
-// band's native pixel size or coarser to stay within maxMP (color_lab.euclid_url). One FITS HDU, float32, NaN outside
-// Euclid's coverage; no block-average needed (factor 1).
+// Euclid (ESA): a cutout over region [RA, Dec, radius] in degrees, at the band's native pixel size or coarser to stay
+// within maxMP (color_lab.euclid_url): from the tiles of ESA's map (DR1), or the CDS map by hips2fits (CORS enabled).
+// Float32, NaN outside Euclid's coverage; no block-average needed (factor 1).
 const isEuclid = (f) => /^euclid-/i.test(f.split('/').pop());
 const euclidArea = {};  // name -> region of the cached layer, to fetch again when the area of the other layers changes
 async function readEuclid(fname, maxMP, region, cosmic) {
@@ -201,7 +201,15 @@ async function readEuclid(fname, maxMP, region, cosmic) {
 
 async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   const cl = py.pyimport('color_lab');
-  const pr = py.toPy(region), res = cl.euclid_url(fname, pr, maxMP);
+  const pr = py.toPy(region), pl = cl.euclid_tile_plan(fname, pr, maxMP);
+  let plan = null;
+  if (pl) { plan = pl.toJs(); pl.destroy(); }
+  if (plan) {
+    const ht = cl.euclid_header(pr, plan[1]);
+    pr.destroy(); cl.destroy();
+    return euclidTiles(fname, region, plan, ht);
+  }
+  const res = cl.euclid_url(fname, pr, maxMP);
   const [url, n] = res.toJs(); res.destroy(); pr.destroy(); cl.destroy();
   step(`${shortName(fname)}: Euclid cutout ${n}x${n} (${(region[2] * 120).toFixed(1)}′ wide) from CDS hips2fits, ${(n * n * 4 / 1048576).toFixed(0)} MB`);
   const tDl = performance.now();
@@ -217,22 +225,122 @@ async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   }
   const bytes = new Uint8Array(got);
   let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
+  const c = fitsF32(bytes, 'Euclid cutout');
+  step(`${shortName(fname)}: downloaded in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
+  return c;
+}
+
+function fitsF32(bytes, what) {  // first HDU of a FITS file, BITPIX -32 -> {data, ny, nx, header}
   let text = '', end = -1;
   for (let i = 0; i + 80 <= bytes.length; i += 80) {
     const card = String.fromCharCode(...bytes.subarray(i, i + 80));
     text += card;
     if (card.slice(0, 8).trim() === 'END') { end = i + 80; break; }
   }
-  if (end < 0 || !text.startsWith('SIMPLE')) throw new Error('Euclid cutout: not a FITS file');
+  if (end < 0 || !text.startsWith('SIMPLE')) throw new Error(`${what}: not a FITS file`);
   const cards = {};
   for (let i = 0; i < text.length; i += 80) if (text.slice(i + 8, i + 10) === '= ') cards[text.slice(i, i + 8).trim()] = text.slice(i + 10, i + 80).split('/')[0].trim();
   const nx = parseInt(cards.NAXIS1), ny = parseInt(cards.NAXIS2);
-  if (cards.BITPIX !== '-32') throw new Error('Euclid cutout: expected BITPIX=-32, got ' + cards.BITPIX);
-  const start = Math.ceil(end / BLOCK) * BLOCK, dv = new DataView(bytes.buffer, start, nx * ny * 4);
+  if (cards.BITPIX !== '-32') throw new Error(`${what}: expected BITPIX=-32, got ${cards.BITPIX}`);
+  const start = Math.ceil(end / BLOCK) * BLOCK, dv = new DataView(bytes.buffer, bytes.byteOffset + start, nx * ny * 4);
   const data = new Float32Array(nx * ny);
   for (let i = 0; i < data.length; i++) data[i] = dv.getFloat32(i * 4, false);
-  step(`${shortName(fname)}: downloaded in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
   return { data, ny, nx, header: text };
+}
+
+// ESA's maps tile by tile (HiPS FITS tiles of 512 x 512, CORS enabled), much faster than hips2fits reading them by URL:
+// the tiles of order k (color_lab.euclid_tile_plan) under the n x n TAN cutout, resampled bilinearly onto it. Same as
+// color_lab.euclid_sample_tiles. A tile array holds the pixel (x, y) of its HEALPix face at [511 - x % 512][y % 512].
+const HPX_TILE = 512;
+function spreadBits(v) {  // bits of v to the even bits
+  v &= 0xffff;
+  v = (v | (v << 8)) & 0x00ff00ff; v = (v | (v << 4)) & 0x0f0f0f0f;
+  v = (v | (v << 2)) & 0x33333333; v = (v | (v << 1)) & 0x55555555;
+  return v;
+}
+// calls fn(row, col, face, x, y) for every pixel of the cutout (every stride-th row and column, and the last ones),
+// (x, y) continuous coordinates in the face at order p
+const strided = (n, s) => { const v = []; for (let i = 0; i < n; i += s) v.push(i); if (v[v.length - 1] !== n - 1) v.push(n - 1); return v; };
+function forEachFaceXY(region, n, p, fn, stride = 1) {
+  const ra0 = region[0] * Math.PI / 180, dec0 = region[1] * Math.PI / 180, d = 2 * region[2] * Math.PI / 180 / n, c = (n - 1) / 2;
+  const s0 = Math.sin(dec0), c0 = Math.cos(dec0), ns = 2 ** p, H = Math.PI / 2;
+  const cols = strided(n, stride);
+  for (const r of strided(n, stride)) {
+    const eta = (r - c) * d, den = c0 - eta * s0, num = s0 + eta * c0;
+    for (const q of cols) {
+      const xi = -(q - c) * d;
+      const h = Math.hypot(xi, den), z = num / Math.hypot(num, h), za = Math.abs(z);  // sin(dec)
+      let tt = (ra0 + Math.atan2(xi, den)) / H; tt -= 4 * Math.floor(tt / 4);
+      let face, x, y;
+      if (za <= 2 / 3) {
+        const t1 = ns * (0.5 + tt), t2 = ns * z * 0.75, jp = t1 - t2, jm = t1 + t2;
+        const ifp = Math.floor(jp / ns), ifm = Math.floor(jm / ns);
+        face = ifp === ifm ? (ifp | 4) : (ifp < ifm ? ifp : ifm + 8);
+        x = jm - ns * Math.floor(jm / ns); y = ns - (jp - ns * Math.floor(jp / ns));
+      } else {
+        const ntt = Math.min(3, Math.floor(tt)), tp = tt - ntt, tmp = ns * Math.sqrt(3 * (1 - za));
+        const jp = Math.min(tp * tmp, ns), jm = Math.min((1 - tp) * tmp, ns);
+        if (z > 0) { face = ntt; x = ns - jm; y = ns - jp; } else { face = ntt + 8; x = jp; y = jm; }
+      }
+      fn(r, q, face, x, y);
+    }
+  }
+}
+async function euclidTiles(fname, region, [base, n, k], header) {
+  const p = k + 9, ns = 2 ** p, top = ns - 1, t0 = performance.now();
+  const tileOf = (face, i, j) => face * 4 ** k + spreadBits(i >> 9) + 2 * spreadBits(j >> 9);
+  // tiles under a grid of every 8th pixel, and as far around each point as the next point (a tile is >= 256 pixels)
+  const S = 8, m = Math.ceil(S * 2 * region[2] * 3600 / n / (211076.05 / ns)) + 2, need = new Set();
+  forEachFaceXY(region, n, p, (r, q, face, x, y) => {
+    const i0 = Math.floor(x), j0 = Math.floor(y);
+    for (const a of [-m, 0, m]) for (const b of [-m, 0, m]) need.add(tileOf(face, Math.min(top, Math.max(0, i0 + a)), Math.min(top, Math.max(0, j0 + b))));
+  }, S);
+  const list = [...need].sort((a, b) => a - b);
+  step(`${shortName(fname)}: Euclid cutout ${n}x${n} (${(region[2] * 120).toFixed(1)}′ wide) from ${list.length} tiles of ESA's map, ${list.length} MB`);
+  const tiles = new Map();
+  let done = 0, total = list.length;
+  const getTile = async (t) => {
+    const r = await fetch(`${base}Norder${k}/Dir${Math.floor(t / 10000) * 10000}/Npix${t}.fits`);
+    if (r.status === 404) tiles.set(t, null);
+    else if (!r.ok) throw new Error(`Euclid tile ${t}: HTTP ${r.status}`);
+    else {
+      const c = fitsF32(new Uint8Array(await r.arrayBuffer()), `Euclid tile ${t}`);
+      if (c.nx !== HPX_TILE || c.ny !== HPX_TILE) throw new Error(`Euclid tile ${t}: ${c.nx}x${c.ny}`);
+      tiles.set(t, c.data);
+    }
+    post('progress', { fname, frac: ++done / total });
+  };
+  await pool(list, 8, getTile);
+  let tDl = performance.now();
+  const data = new Float32Array(n * n), missed = new Set();
+  let lt = -1, la = null;
+  const val = (face, i, j) => {
+    i = Math.min(top, Math.max(0, i)); j = Math.min(top, Math.max(0, j));
+    const t = tileOf(face, i, j);
+    if (t !== lt) { lt = t; la = tiles.get(t); if (la === undefined) { missed.add(t); la = null; } }
+    return la ? la[(HPX_TILE - 1 - (i & 511)) * HPX_TILE + (j & 511)] : NaN;
+  };
+  const sample = () => forEachFaceXY(region, n, p, (r, q, face, x, y) => {
+    const u = x - 0.5, v = y - 0.5, i0 = Math.floor(u), j0 = Math.floor(v), wu = u - i0, wv = v - j0;
+    let acc = 0, ws = 0, a, w;
+    a = val(face, i0, j0); w = (1 - wu) * (1 - wv); if (a === a) { acc += a * w; ws += w; }
+    a = val(face, i0 + 1, j0); w = wu * (1 - wv); if (a === a) { acc += a * w; ws += w; }
+    a = val(face, i0, j0 + 1); w = (1 - wu) * wv; if (a === a) { acc += a * w; ws += w; }
+    a = val(face, i0 + 1, j0 + 1); w = wu * wv; if (a === a) { acc += a * w; ws += w; }
+    data[r * n + q] = ws > 0.25 ? acc / ws : NaN;
+  });
+  sample();
+  if (missed.size) {  // tiles the grid did not reach (corners near the edges of a HEALPix face): fetch, sample again
+    total += missed.size;
+    const more = [...missed];
+    await pool(more, 8, getTile);
+    missed.clear(); lt = -1;
+    tDl = performance.now();
+    sample();
+    step(`${shortName(fname)}: ${more.length} more tiles`);
+  }
+  step(`${shortName(fname)}: downloaded in ${((tDl - t0) / 1000).toFixed(1)}s, resampled in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
+  return { data, ny: n, nx: n, header };
 }
 
 // Specks of the Euclid NISP maps (hits, hot pixels, short streaks left in the stacks) are seen in one band only, while
@@ -247,10 +355,18 @@ async function euclidClean(fname, maxMP, region) {
 }
 async function euclidCleanSet(fname, maxMP, region) {
   const names = [], bands = [];
-  const got = await Promise.all([...'YJH'].map(b => {  // in parallel: each cutout waits mostly for the map server
+  const get = (b) => {
     const n = fname.replace(/_nisp-[yjh]/i, `_NISP-${b}`);
-    return fetchEuclid(n, region, 0).then(c => [n, c]).catch(e => { step(`${shortName(n)}: not read (${e.message})`); return null; });
-  }));
+    return fetchEuclid(n, region, cmp).then(c => [n, c]).catch(e => { step(`${shortName(n)}: not read (${e.message})`); return null; });
+  };
+  const cl0 = py.pyimport('color_lab'), tiled = cl0.euclid_hips(fname).startsWith('https://'), pr = py.toPy(region);
+  const cmp = cl0.euclid_clean_mp(fname, pr, maxMP);  // ESA's 0.4″ tiles when the image comes out as large
+  pr.destroy(); cl0.destroy();
+  const got = [];
+  // in parallel (hips2fits: each cutout waits mostly for the server), but ESA's native tiles (~1 MB per 0.4 arcmin²) one
+  // band at a time, to hold fewer at once: they share the browser's 6 connections to the server anyway
+  if (tiled && !cmp) for (const b of 'YJH') got.push(await get(b));
+  else got.push(...await Promise.all([...'YJH'].map(get)));
   for (const g of got) if (g) { names.push(g[0]); bands.push(g[1]); }
   if (bands.length < 2 || bands.some(c => c.nx !== bands[0].nx || c.ny !== bands[0].ny)) return {};
   const t = performance.now(), { nx, ny } = bands[0];
@@ -278,7 +394,7 @@ async function euclidCleanSet(fname, maxMP, region) {
       post('progress', { fname, frac: y1 / ny });
     }
   } finally { pb.destroy(); cl.destroy(); }
-  step(`Euclid NISP specks (seen in one band only), at full resolution: ${names.map((n, k) => `${n.match(/_nisp-(\w)/i)[1].toUpperCase()} ${hits[k]} px`).join(', ')}, ${((performance.now() - t) / 1000).toFixed(1)}s`);
+  step(`Euclid NISP specks (seen in one band only), at ${cmp ? (region[2] * 7200 / nx).toFixed(1) + '″ per pixel' : 'full resolution'}: ${names.map((n, k) => `${n.match(/_nisp-(\w)/i)[1].toUpperCase()} ${hits[k]} px`).join(', ')}, ${((performance.now() - t) / 1000).toFixed(1)}s`);
   const layers = {};
   names.forEach((n, k) => {
     const data = new Float32Array(ox * oy);

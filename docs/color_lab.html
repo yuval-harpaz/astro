@@ -425,7 +425,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <a href="jwst_latest_release.html" target="_blank">JWST latest releases</a> · <a href="hst_latest_release.html" target="_blank">HST latest releases</a> ·
           <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank">Bluesky bot</a>.
           Data from <a href="https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html" target="_blank" title="Space Telescope Science Institute, Mikulski Archive for Space Telescopes: the archive of the HST and JWST data">STScI | MAST</a> | <a href="https://registry.opendata.aws/mast-jwst/" target="_blank" title="The files are read from STScI&apos;s public copy of the archive on Amazon Web Services (S3 bucket stpubdata), part of the Registry of Open Data on AWS (JWST and HST entries)">AWS</a>.
-          Euclid: <a href="https://www.cosmos.esa.int/web/euclid" target="_blank" title="ESA/Euclid/Euclid Consortium/NASA. Credits per release: cosmos.esa.int/web/euclid/ero-credits, /q1-data-credits">ESA</a> | <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" title="Cutouts of the Euclid HiPS maps (CDS for ERO and Q1, ESA for DR1) by CDS (Strasbourg astronomical data center), hips2fits service">CDS hips2fits</a>.
+          Euclid: <a href="https://www.cosmos.esa.int/web/euclid" target="_blank" title="ESA/Euclid/Euclid Consortium/NASA. Credits per release: cosmos.esa.int/web/euclid/ero-credits, /q1-data-credits">ESA</a> | <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" title="Cutouts of the Euclid HiPS maps of CDS (Strasbourg astronomical data center) for ERO and Q1, by its hips2fits service. DR1: ESA's maps, read tile by tile">CDS hips2fits</a>.
           The level_adjust stretch is borrowed, with permission, from
           <a href="https://github.com/Rachmanin0xFF/jwst-twitter-bot" target="_blank">Rachmanin0xFF's jwst-twitter-bot</a>.
         </div>
@@ -1443,7 +1443,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const eu = [...new Set(items.filter(i => i.tel === 'Euclid').map(i => i.release))];
       const credits = [];
       if (tels.some(t => t !== 'Euclid')) credits.push(`NASA, ESA, ${tels.includes('JWST') ? 'CSA, ' : ''}${stsci}`);
-      if (eu.length) credits.push(`ESA/Euclid/Euclid Consortium/NASA (${eu.join(', ')}), cutouts by ${cds} hips2fits`);
+      if (eu.length) credits.push(`ESA/Euclid/Euclid Consortium/NASA (${eu.join(', ')})${eu.some(r => !EUCLID_ESA[r]) ? `, cutouts by ${cds} hips2fits` : ''}`);  // ESA's maps: read tile by tile
       const prog = pis || progs ? `PI: ${e(pis)}, program ${e(progs)}.` : '';
       return `\u{1F916} image processing for ${tels.map(t => '#' + t).join(' and ')} \u{1F52D} data (${e(target)}). ${e(filt)}\n` +
         (prog || crv ? `${prog}${crv}\n` : '') +
@@ -1631,7 +1631,7 @@ OPTIONS = dict(
     layer_lims=${o.layer_lims ? '{' + Object.entries(o.layer_lims).map(([k, v]) => `${pyStr(k)}: [${v[0]}, ${v[1]}]`).join(', ') + '}' : 'None'},  # own limits of single filters, others use lims
     tame=${o.tame ? `[${pyStr(o.tame[0])}, ${pyStr(o.tame[1])}]` : 'None'},  # Excess: ['reduce' or 'whiten', filter or 'R' / 'G' / 'B'], None = off
     filters={${Object.entries(o.filters).map(([k, v]) => `${pyStr(k)}: [${pyStr(v[0])}, ${v[1]}]`).join(', ')}},  # file: [filter, wavelength nm]
-    euclid=${o.euclid ? '{' + Object.entries(o.euclid).map(([k, v]) => `${pyStr(k)}: [${v.join(', ')}]`).join(', ') + '}' : 'None'},  # Euclid cutouts (CDS hips2fits): file: [RA, Dec, radius] in degrees
+    euclid=${o.euclid ? '{' + Object.entries(o.euclid).map(([k, v]) => `${pyStr(k)}: [${v.join(', ')}]`).join(', ') + '}' : 'None'},  # Euclid cutouts (CDS hips2fits, or ESA's map tiles for DR1): file: [RA, Dec, radius] in degrees
 )
 CREDIT = ${pyStr(credit)}
 
@@ -2177,7 +2177,8 @@ if __name__ == '__main__':
     const EUCLID_RELEASES = { ERO: ['Early Release Observations', '2024-05-23'], Q1: ['Quick release Q1', '2025-03-19'],
       DR1W: ['Data Release 1, wide survey', '2026-10-05', '2026'], DR1D: ['Data Release 1, deep fields', '2026-10-05', '2026'] };  // title, date (sort), date shown
     // Releases CDS does not list yet: ESA's own HiPS maps (esdchips, CORS *), same as color_lab.EUCLID_ESA. Coverage from
-    // the VIS map's MOC; hips2fits makes the cutouts from these URLs as from its own maps.
+    // the VIS map's MOC; the cutouts are made from their tiles (color_lab_worker.js euclidTiles), much faster than hips2fits
+    // reading these URLs. Download FITS still asks hips2fits for them.
     const ESA_HIPS = 'https://esdchips.esac.esa.int/Euclid/DR1/';
     const EUCLID_ESA = {
       DR1W: { VIS: 'VIS_DR1_WIDE/ESAC_P_EUC_VIS_DR1_WIDE/', 'NISP.Y': 'NIR-Y_DR1_WIDE/ESAC_P_EUC_NIR-Y_DR1_WIDE/', 'NISP.J': 'NIR-J_DR1_WIDE/ESAC_P_EUC_NIR-J_DR1_WIDE/', 'NISP.H': 'NIR-H_DR1_WIDE/ESAC_P_EUC_NIR-H_DR1_WIDE/' },

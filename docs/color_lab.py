@@ -364,7 +364,216 @@ def euclid_url(name, region, max_mp=0):
     return [f'{HIPS2FITS}?{q}', n]
 
 
+# ESA's maps are read tile by tile (HiPS FITS tiles, 512 x 512, CORS enabled): much faster than hips2fits, which reads
+# them by URL. The tiles of the order whose pixels are about as small as the cutout's are resampled (bilinear) onto the
+# same TAN grid hips2fits would give. Same as euclidTiles in color_lab_worker.js.
+HPX_TILE = 512
+HPX_ORDER_MAX = 12  # hips_order of ESA's Euclid maps (pixels 0.1")
+
+
+def hpx_pix_arcsec(p):
+    """side of a HEALPix pixel at order p, arcsec"""
+    return np.degrees(np.sqrt(np.pi / 3)) * 3600 / 2 ** p
+
+
+def euclid_tile_plan(name, region, max_mp=0):
+    """[base URL of the map, n, tile order] of a cutout of an ESA map, or None for a CDS map (hips2fits)"""
+    hips = euclid_hips(name)
+    if not hips.startswith('https://'):
+        return None
+    if hasattr(region, 'to_py'):
+        region = region.to_py()
+    n = euclid_url(name, region, max_mp)[1]
+    d = 2 * float(region[2]) * 3600 / n
+    p = HPX_ORDER_MAX + 9
+    while p > 9 and hpx_pix_arcsec(p - 1) <= 1.05 * d:  # coarsest order not coarser than the cutout's pixels
+        p -= 1
+    return [hips, n, p - 9]
+
+
+EUCLID_CLEAN_COARSE = 0.4  # arcsec, pixels of ESA's order-10 tiles
+
+
+def euclid_clean_mp(name, region, max_mp):
+    """megapixels of the cutouts the NISP specks are looked for in (0 = native). ESA's maps: on the grid of their 0.4"
+    tiles (4 times fewer bytes than the 0.2" ones native needs) unless native gives a larger image after the block
+    average to max_mp"""
+    if hasattr(region, 'to_py'):
+        region = region.to_py()
+    if not max_mp or not euclid_hips(name).startswith('https://'):
+        return 0
+    mp = (2 * float(region[2]) * 3600 / EUCLID_CLEAN_COARSE) ** 2 / 1e6
+
+    def final(m):
+        n = euclid_url(name, region, m)[1]
+        return -(-n // block_factor(n, n, max_mp))
+    return mp if final(mp) >= final(0) else 0
+
+
+def euclid_header(region, n):
+    """FITS header text of the n x n TAN cutout over region [RA, Dec, radius]"""
+    if hasattr(region, 'to_py'):
+        region = region.to_py()
+    ra, dec, rad = (float(v) for v in region)
+    d = 2 * rad / n
+    h = fits.Header()
+    for k, v in [('NAXIS', 2), ('NAXIS1', n), ('NAXIS2', n), ('CTYPE1', 'RA---TAN'), ('CTYPE2', 'DEC--TAN'),
+                 ('CRPIX1', (n + 1) / 2), ('CRPIX2', (n + 1) / 2), ('CRVAL1', ra), ('CRVAL2', dec),
+                 ('CDELT1', -d), ('CDELT2', d), ('CUNIT1', 'deg'), ('CUNIT2', 'deg'), ('RADESYS', 'ICRS')]:
+        h[k] = v
+    return h.tostring()
+
+
+def tan_radec(region, n, rows):
+    """RA, Dec (degrees) of the pixel centers of the given rows (0-based) of the cutout, shape (len(rows), n)"""
+    ra0, dec0, rad = (np.radians(float(v)) for v in region)
+    d = 2 * rad / n
+    c = (n - 1) / 2
+    xi = -(np.arange(n) - c)[None, :] * d
+    eta = (np.asarray(rows, float) - c)[:, None] * d
+    den = np.cos(dec0) - eta * np.sin(dec0)
+    ra = ra0 + np.arctan2(xi, den)
+    dec = np.arctan2(np.sin(dec0) + eta * np.cos(dec0), np.hypot(xi, den))
+    return np.degrees(ra) % 360, np.degrees(dec)
+
+
+def hpx_face_xy(ra, dec, p):
+    """continuous HEALPix nested face coordinates (face, x, y) at order p, pixel centers at integer + 0.5"""
+    ns = float(2 ** p)
+    z = np.sin(np.radians(dec))
+    za = np.abs(z)
+    tt = np.mod(np.radians(ra) / (np.pi / 2), 4.0)
+    face = np.zeros(z.shape, np.int64)
+    x, y = np.zeros(z.shape), np.zeros(z.shape)
+    eq = za <= 2 / 3
+    t1, t2 = ns * (0.5 + tt[eq]), ns * z[eq] * 0.75
+    jp, jm = t1 - t2, t1 + t2
+    ifp, ifm = np.floor(jp / ns).astype(np.int64), np.floor(jm / ns).astype(np.int64)
+    face[eq] = np.where(ifp == ifm, ifp | 4, np.where(ifp < ifm, ifp, ifm + 8))
+    x[eq], y[eq] = np.mod(jm, ns), ns - np.mod(jp, ns)
+    po = ~eq
+    ntt = np.minimum(3, np.floor(tt[po])).astype(np.int64)
+    tp = tt[po] - ntt
+    tmp = ns * np.sqrt(3 * (1 - za[po]))
+    jp, jm = np.minimum(tp * tmp, ns), np.minimum((1 - tp) * tmp, ns)
+    north = z[po] > 0
+    face[po] = np.where(north, ntt, ntt + 8)
+    x[po], y[po] = np.where(north, ns - jm, jp), np.where(north, ns - jp, jm)
+    return face, x, y
+
+
+def _spread_bits(v):
+    """bits of v (< 2**16) to the even bits"""
+    v = v.astype(np.int64) & 0xffff
+    for s, m in ((8, 0x00ff00ff), (4, 0x0f0f0f0f), (2, 0x33333333), (1, 0x55555555)):
+        v = (v | (v << s)) & m
+    return v
+
+
+def _hpx_corners(region, n, k, rows):
+    """for each pixel of the rows: tile number and position in the tile (row, column of the tile's array) of its 4
+    bilinear neighbours, and their weights. Tile arrays hold face pixel (x, y) at [511 - x % 512, y % 512]."""
+    p = k + 9
+    ns = 2 ** p
+    face, x, y = hpx_face_xy(*tan_radec(region, n, rows), p)
+    u, v = x - 0.5, y - 0.5
+    i0, j0 = np.floor(u).astype(np.int64), np.floor(v).astype(np.int64)
+    wu, wv = u - i0, v - j0
+    out = []
+    for di, dj, w in ((0, 0, (1 - wu) * (1 - wv)), (1, 0, wu * (1 - wv)), (0, 1, (1 - wu) * wv), (1, 1, wu * wv)):
+        i, j = np.clip(i0 + di, 0, ns - 1), np.clip(j0 + dj, 0, ns - 1)
+        out.append((_hpx_tile(face, i, j, k), HPX_TILE - 1 - (i & 511), j & 511, w))
+    return out
+
+
+def _hpx_tile(face, i, j, k):
+    ns = 2 ** (k + 9)
+    i, j = np.clip(i, 0, ns - 1), np.clip(j, 0, ns - 1)
+    return (face << (2 * k)) + _spread_bits(i >> 9) + (_spread_bits(j >> 9) << 1)
+
+
+def euclid_tile_list(region, n, k, stride=8):
+    """numbers of the tiles at order k under the cutout: under a grid of every stride-th pixel, and as far around each
+    point as the next point (a tile is >= 256 pixels). A few corners near the edges of a HEALPix face may be missed
+    (euclid_sample_tiles tells)."""
+    if hasattr(region, 'to_py'):
+        region = region.to_py()
+    p = k + 9
+    g = np.unique(np.r_[np.arange(0, n, stride), n - 1])
+    ra, dec = tan_radec(region, n, g)
+    ra, dec = ra[:, g], dec[:, g]
+    face, x, y = hpx_face_xy(ra, dec, p)
+    m = int(np.ceil(stride * 2 * float(region[2]) * 3600 / n / hpx_pix_arcsec(p))) + 2
+    i0, j0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    tiles = set()
+    for a in (-m, 0, m):
+        for b in (-m, 0, m):
+            tiles.update(np.unique(_hpx_tile(face, i0 + a, j0 + b, k)).tolist())
+    return sorted(tiles)
+
+
+def euclid_sample_tiles(region, n, k, tiles, step=64):
+    """(the n x n cutout (float32, NaN outside the map), numbers of the tiles it needs and tiles lacks) from tiles
+    {number: 512 x 512 array, or None where the map has none}"""
+    out = np.full((n, n), np.nan, np.float32)
+    missed = set()
+    keys = np.array(sorted(tiles), np.int64)
+    stack = np.full((len(keys) + 1, HPX_TILE, HPX_TILE), np.nan, np.float32)  # last: missing tile
+    for i, t in enumerate(keys):
+        if tiles[t] is not None:
+            stack[i] = tiles[t]
+    for r0 in range(0, n, step):
+        rows = np.arange(r0, min(n, r0 + step))
+        acc = np.zeros((len(rows), n))
+        wsum = np.zeros((len(rows), n))
+        for t, a, b, w in _hpx_corners(region, n, k, rows):
+            idx = np.searchsorted(keys, t)
+            bad = (idx >= len(keys)) | (keys[np.minimum(idx, len(keys) - 1)] != t)
+            if bad.any():
+                missed.update(np.unique(t[bad]).tolist())
+            idx[bad] = len(keys)
+            val = stack[idx, a, b]
+            ok = np.isfinite(val)
+            acc += np.where(ok, val * w, 0)
+            wsum += np.where(ok, w, 0)
+        with np.errstate(invalid='ignore', divide='ignore'):
+            out[r0:r0 + len(rows)] = np.where(wsum > 0.25, acc / wsum, np.nan)
+    return out, sorted(missed)
+
+
+def hpx_tile_url(base, k, t):
+    return f'{base}Norder{k}/Dir{t // 10000 * 10000}/Npix{t}.fits'
+
+
+def _tiles_euclid(fname, region, plan):
+    from concurrent.futures import ThreadPoolExecutor
+    base, n, k = plan
+    tl = euclid_tile_list(region, n, k)
+    step(f'{short(fname)}: Euclid cutout {n}x{n} from {len(tl)} tiles of ESA\'s map ({float(region[2]) * 120:.1f}\' wide)')
+
+    def get(t):
+        try:
+            with urllib.request.urlopen(hpx_tile_url(base, k, t)) as r:
+                raw = r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return t, None
+            raise
+        with fits.open(io.BytesIO(raw)) as h:
+            return t, h[0].data.astype(np.float32)
+    with ThreadPoolExecutor(8) as ex:
+        tiles = dict(ex.map(get, tl))
+        data, missed = euclid_sample_tiles(region, n, k, tiles)
+        if missed:  # corners the tile list did not reach
+            tiles.update(ex.map(get, missed))
+            data, _ = euclid_sample_tiles(region, n, k, tiles)
+    return data, euclid_header(region, n)
+
+
 def _fetch_euclid(fname, region, max_mp):
+    plan = euclid_tile_plan(fname, region, max_mp)
+    if plan:
+        return _tiles_euclid(fname, region, plan)
     url, n = euclid_url(fname, region, max_mp)
     step(f'{short(fname)}: Euclid cutout {n}x{n} from CDS hips2fits ({float(region[2]) * 120:.1f}\' wide)')
     with urllib.request.urlopen(url) as r:
@@ -393,7 +602,7 @@ def read_euclid(fname, max_mp, cosmic=False):
         for b in 'YJH':
             n = re.sub(r'_nisp-[yjh]', f'_NISP-{b}', fname, flags=re.I)
             try:
-                bands.append(_fetch_euclid(n, region, 0))
+                bands.append(_fetch_euclid(n, region, euclid_clean_mp(n, region, max_mp)))
                 names.append(n)
             except Exception as e:
                 step(f'{short(n)}: not read ({e})')
