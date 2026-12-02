@@ -130,6 +130,7 @@
     .rgb label.r { color: var(--r); }
     .rgb label.g { color: var(--g); }
     .rgb label.b { color: var(--b); }
+    .rgb label.ref { color: #ccc; font-weight: normal; }
     .rgb .filt { margin-left: auto; color: white; font-weight: bold; }
 
     /* ---------- right ---------- */
@@ -325,7 +326,7 @@
         <div id="sources" title="Which telescopes / instruments to list. A telescope box selects all of its instruments.">
           <div class="tel-row" data-tel="JWST"><label class="tel"><input type="checkbox" data-tel="JWST">JWST</label></div>
           <div class="tel-row" data-tel="HST"><label class="tel"><input type="checkbox" data-tel="HST">HST</label></div>
-          <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1, and Data Release 1: wide survey and deep fields, about 2,400 square degrees) around the area of the other chosen images."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
+          <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1, and Data Release 1: wide survey and deep fields, about 2,400 square degrees): a square cutout around the searched position, twice r wide (r up to 10′)."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
         </div>
         <div class="row">
           <input type="text" id="search-input" placeholder="Target, title, filter, or RA, Dec..." title="A name or words in the title, a filter, or a position: RA, Dec in degrees (13.6477, -37.6539) or RA in hours (00:54:35.4 -37:39:14). Names not in the list are looked up in SIMBAD.">
@@ -390,7 +391,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <div id="intro">
             <h2>How to make a color image</h2>
             <ol>
-              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (Early Release Observations, Q1, Data Release 1; VIS and NISP Y, J, H): each is a cutout of the Euclid map around the other chosen images.
+              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (Early Release Observations, Q1, Data Release 1; VIS and NISP Y, J, H): each is a cutout of the Euclid map around the searched position, twice <b>r</b> wide. The <b>ref</b> box on a card shows everything on that image's grid, even when it is in no color, e.g. to compare JWST and Euclid on the same view.
                 Each object's images are sorted by release date, newest first (<b>by freq</b>: from long to short wavelength). <b>Selected</b> (next to <b>All</b>) shows only the checked images.</li>
               <li>Check <b class="r">R</b> for the long wavelength image(s), <b class="g">G</b> for the middle and <b class="b">B</b> for the short ones.
                 One or more per color; without G, green is the average of R and B. <b>Auto RGB</b> next to an object name chooses for you: the reddest image as R, the bluest as B and the middle one as G, from images of the same pointing. In a list of images near a position, <b>Select all</b> checks every image, split into thirds by wavelength.</li>
@@ -454,7 +455,7 @@ mnn: MIRI images are R; the NIRCam images are split, the shorter half is B and t
             <input type="number" id="blue-shift" value="50" min="0" max="100" step="5"
               title="filt05 only: how far the shortest filter is pushed to the blue end of the color wheel. 100 = shortest filter is pure blue / violet; 0 = hue proportional to wavelength (the shortest filter turns cyan / green when all filters are close in wavelength). 50 = default.">
           </div>
-          <div class="row"><label class="lbl" for="ref" title="The layer whose pixel grid all others are reprojected to. It sets the field of view, orientation and resolution of the result.">Reference</label>
+          <div class="row"><label class="lbl" for="ref" title="The layer whose pixel grid all others are reprojected to. It sets the field of view, orientation and resolution of the result. The ref box on a card makes that image the reference even when it is in no color (only its grid is used).">Reference</label>
             <select id="ref"></select>
           </div>
           <div class="row"><label class="lbl" for="align" title="How layers are matched to the reference.
@@ -766,6 +767,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const { red, green, blue } = splitColors($('method').value, checked());
       return { red, green, blue };
     }
+    function syncRefChecks() { document.querySelectorAll('.card input[data-ref]').forEach(cb => cb.checked = cb.closest('.card').dataset.fname === $('ref').value); }
     function syncChecks() { document.querySelectorAll('.card').forEach(card => card.querySelectorAll('input[data-c]').forEach(cb => cb.checked = chosen[cb.dataset.c].has(card.dataset.fname))); }
     const allChosen = (sel = selection()) => [...new Set([...sel.red, ...sel.green, ...sel.blue])];
 
@@ -891,13 +893,16 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       sel.innerHTML = '';
       sel.add(new Option(names.length ? `auto: first chosen (${filterOf(names[0])})` : 'auto: first chosen', ''));
       for (const n of names) sel.add(new Option(label(n), n));
-      sel.value = names.includes(prev) ? prev : '';
+      const only = prev && !names.includes(prev) && itemOf[prev];  // ref box of a card in no channel: its grid only
+      if (only) sel.add(new Option(label(prev) + ' · grid only', prev));
+      sel.value = names.includes(prev) || only ? prev : '';
+      syncRefChecks();
       const ref = sel.value || names[0];
       const hint = $('ref-hint');
       hint.className = '';
       if (!ref || !mp(ref)) { hint.textContent = names.length ? 'Sizes are shown after the first compose.' : ''; return; }
       const [nx, ny] = layerInfo[ref];
-      const known = names.filter(mp), smallest = Math.min(...known.map(mp));
+      const known = withRef(names).filter(mp), smallest = Math.min(...known.map(mp));
       hint.textContent = `Local script at full res: ${nx}×${ny} (${mp(ref).toFixed(1)} MP, ~${(mp(ref) * 0.1).toFixed(1)} GB RAM).`;
       if (mp(ref) > 1.5 * smallest) {
         hint.className = 'warn';
@@ -924,14 +929,14 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         grey: $('grey').checked,
         mosaic: $('mosaic').checked,
         shifts: shiftsOut,
-        ref: $('ref').value || null,
+        ref: (n => n.includes($('ref').value) || itemOf[$('ref').value] ? $('ref').value : null)(allChosen()) || null,
         area: areaFits(),
-        filters: Object.fromEntries(allChosen().map(f => [f, [filterOf(f), waveOf(f)]])),
+        filters: Object.fromEntries(withRef().map(f => [f, [filterOf(f), waveOf(f)]])),
         colors: $('method').value === 'natural' ? naturalColors(allChosen()) : null,
         align: $('align').value,
         layer_lims: Object.keys(layerLims).length ? Object.fromEntries(Object.entries(layerLims).map(([k, v]) => [k, [v[0] / 100, v[1] / 100]])) : null,
         tame: $('tame-mode').value !== 'off' && $('tame-target').value ? [$('tame-mode').value, $('tame-target').value] : null,
-        euclid: euclidRegions(allChosen()),
+        euclid: euclidRegions(withRef()),
       };
     }
 
@@ -981,7 +986,9 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     let areaMode = false, drag = null;
     const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
     // same reference rule as the worker: the chosen reference if it is in the selection, else the first listed
-    function effectiveRef() { const n = allChosen(); return n.includes($('ref').value) ? $('ref').value : n[0]; }
+    function effectiveRef() { const n = allChosen(), r = $('ref').value; return r && (n.includes(r) || itemOf[r]) ? r : n[0]; }
+    // layers to load: the chosen ones and the reference, which may be in no channel (only its grid is used)
+    const withRef = (names = allChosen()) => { const r = $('ref').value; return r && itemOf[r] && !names.includes(r) ? [...names, r] : names; };
     function fitScale() { const c = $('canvas'); return c.width ? Math.min(wrap.clientWidth / c.width, wrap.clientHeight / c.height) : 1; }
     function applyView() {
       const c = $('canvas');
@@ -1353,6 +1360,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       for (const c of ['r', 'g', 'b']) chosen[c].clear();
       for (const k of Object.keys(shifts)) delete shifts[k];
       document.querySelectorAll('.card input[type=checkbox]').forEach(cb => cb.checked = false);
+      $('ref').value = '';
       updateChosen();
     };
 
@@ -1719,7 +1727,7 @@ if __name__ == '__main__':
       const instrument = (item.tel === 'JWST' ? '' : item.tel + ' ') + (item.instrument_name || '').replace('/IMAGE', '');
       const info = item.tel === 'Euclid' ? `
           <p>ESA Euclid, ${esc(item.obs_title)}</p>
-          <p>Released ${esc(item.shown || item.t_obs_release.slice(0, 10))}. A cutout of the Euclid map, around the other chosen images, or ${+(item.s_rad * 120).toFixed(1)}′ wide here on its own</p>`
+          <p>Released ${esc(item.shown || item.t_obs_release.slice(0, 10))}. A cutout of the Euclid map, ${+(item.s_rad * 120).toFixed(1)}′ wide (twice r of the search)</p>`
         : `
           <p>Proposal ${esc(item.proposal_id)}, PI ${esc(item.proposal_pi)}</p>
           <p>Observed ${parseUTC(item.t_max).toISOString().slice(0, 10)}, released ${parseUTC(item.t_obs_release).toISOString().slice(0, 10)}</p>
@@ -1730,6 +1738,7 @@ if __name__ == '__main__':
           <label class="r"><input type="checkbox" data-c="r">R</label>
           <label class="g"><input type="checkbox" data-c="g">G</label>
           <label class="b"><input type="checkbox" data-c="b">B</label>
+          <label class="ref" title="Reference grid: all layers are shown on this image's grid (position, orientation, pixel size), even when it is in no color. Keeps the view the same while you change the colors, e.g. to compare JWST and Euclid."><input type="checkbox" data-ref>ref</label>
           <span class="filt">${esc(instrument)} ${filterOf(fname)}${item.wave ? ` (${+(item.wave / 1000).toFixed(3)} µm)` : ''}</span>
         </div>
         <div class="info">
@@ -1740,7 +1749,15 @@ if __name__ == '__main__':
       const nearThis = async (e) => { e.preventDefault(); showNearby(item, fname); };
       card.querySelector('.nearby').onclick = nearThis;
       card.querySelector('.coords a')?.addEventListener('click', nearThis);
-      card.querySelectorAll('input').forEach(cb => {
+      const refBox = card.querySelector('input[data-ref]');
+      refBox.checked = $('ref').value === fname;
+      refBox.onchange = () => {
+        const sel = $('ref');
+        if (refBox.checked && ![...sel.options].some(o => o.value === fname)) sel.add(new Option(filterOf(fname), fname));
+        sel.value = refBox.checked ? fname : '';
+        sel.dispatchEvent(new Event('change'));
+      };
+      card.querySelectorAll('input[data-c]').forEach(cb => {
         const c = cb.dataset.c;
         cb.checked = chosen[c].has(fname);
         cb.onchange = async () => {
@@ -2171,7 +2188,7 @@ if __name__ == '__main__':
     // ---------- Euclid (ESA): no weekly list; in lists by position, the Euclid maps that cover it ----------
     // The CDS MocServer tells which Euclid HiPS maps (VIS, NISP Y / J / H of each release: ERO, Q1, later DR1) reach the
     // position; a layer is a FITS cutout from CDS hips2fits (both send CORS headers; IRSA and the ESA archive do not).
-    // The cutout covers the other chosen images (euclidRegions), or the card's own circle when only Euclid is chosen.
+    // The cutout is the card's own circle: the search position and r (euclidRegions).
     const HIPS2FITS = 'https://alasky.cds.unistra.fr/hips-image-services/hips2fits';
     const EUCLID_BANDS = { VIS: ['VIS', 715, 'VIS'], 'NISP.Y': ['Y', 1081, 'NISP'], 'NISP.J': ['J', 1367, 'NISP'], 'NISP.H': ['H', 1771, 'NISP'] };  // label, center nm, instrument
     const EUCLID_RELEASES = { ERO: ['Early Release Observations', '2024-05-23'], Q1: ['Quick release Q1', '2025-03-19'],
@@ -2278,26 +2295,17 @@ if __name__ == '__main__':
       }
       return (euclidCache[key] = rows);
     }
-    // cutout area of the chosen Euclid layers: a circle around the other chosen images (their centers and half diagonals),
-    // or the card's own circle; {name: [RA, Dec, radius]} in degrees, null without Euclid layers
+    // cutout area of the chosen Euclid layers: each card's own circle (the search position and r, capped at
+    // EUCLID_MAX_R), whatever else is chosen; {name: [RA, Dec, radius]} in degrees, null without Euclid layers
     function euclidRegions(names) {
       const eu = names.filter(isEuclid);
       if (!eu.length) return null;
-      const cs = names.filter(f => !isEuclid(f)).map(f => centerOf(itemOf[f] || {})).filter(Boolean);
-      let reg;
-      if (cs.length) {
-        const rad = Math.PI / 180;
-        let x = 0, y = 0, z = 0;
-        for (const [a, d] of cs) { x += Math.cos(d * rad) * Math.cos(a * rad); y += Math.cos(d * rad) * Math.sin(a * rad); z += Math.sin(d * rad); }
-        const ra = ((Math.atan2(y, x) / rad) + 360) % 360, dec = Math.atan2(z, Math.hypot(x, y)) / rad;
-        reg = [ra, dec, Math.min(1, 1.02 * Math.max(...cs.map(c => Sky.sep(ra, dec, c[0], c[1]) + c[2])))];
-      } else {
-        const it = itemOf[eu[0]] || {};
-        reg = [+it.s_ra, +it.s_dec, +it.s_rad];
+      const out = {};
+      for (const f of eu) {
+        const it = itemOf[f] || {}, reg = [+it.s_ra, +it.s_dec, +it.s_rad];
+        if (reg.every(isFinite)) out[f] = reg.map(v => +v.toFixed(6));
       }
-      if (!reg.every(isFinite)) return null;
-      reg = reg.map(v => +v.toFixed(6));
-      return Object.fromEntries(eu.map(f => [f, reg]));
+      return Object.keys(out).length ? out : null;
     }
     function euclidUrl(f, reg) {  // full resolution (same as color_lab.euclid_url with max_mp = 0)
       const native = /_vis/i.test(f) ? 0.1 : 0.3, n = Math.max(16, Math.min(6000, Math.ceil(2 * reg[2] * 3600 / native)));

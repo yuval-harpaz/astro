@@ -533,7 +533,8 @@ self.onmessage = async (ev) => {
     if (cmd === 'compose') {
       const { red, green, blue, maxMP, fill, cosmic, bg, uncal, opts } = ev.data;
       let names = [...new Set([...red, ...green, ...blue])];
-      const ref = names.includes(opts.ref) ? opts.ref : names[0];  // reference grid (same rule as compose())
+      const ref = opts.ref || names[0];  // reference grid; may be in no channel (read for its grid only)
+      const gridOnly = !names.includes(ref);
       names = [ref, ...names.filter(n => n !== ref)];
       cl = py.pyimport('color_lab');
       FILTERS = { ...FILTERS, ...(opts.filters || {}) };
@@ -545,7 +546,7 @@ self.onmessage = async (ev) => {
         cl.clear(); cacheKey = key;
       }
       cl.forget(py.toPy(names));
-      log(`---- compose: R=${red.map(shortName)} G=${green.map(shortName)} B=${blue.map(shortName)}, reference grid ${shortName(names[0])}`);
+      log(`---- compose: R=${red.map(shortName)} G=${green.map(shortName)} B=${blue.map(shortName)}, reference grid ${shortName(names[0])}${gridOnly ? ' (grid only, in no channel)' : ''}`);
       // Euclid cutouts are requested all at once (the map server is slow per request, not per byte)
       const pre = {};
       for (const n of names.filter(isEuclid)) {

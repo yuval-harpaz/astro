@@ -2018,7 +2018,8 @@ def compose_rgb(red, green, blue, **opts):
     | 'natural' (each layer in the color of its wavelength, opts colors {name: (r, g, b)} 0-1),
     func 'none' | 'log' | 'asinh', factor 1-4 | None (linear), lims [low, high] quantiles, grey (grey_zeros),
     shifts {name: [dx, dy]} in arcsec (right, up), so nudges keep their size on the sky at any resolution or reference,
-    ref: name of the layer whose grid all others are reprojected to (like auto_plot's reproject_to); None = first listed,
+    ref: name of the layer whose grid all others are reprojected to (like auto_plot's reproject_to); None = first listed;
+    a loaded layer in no channel gives only its grid (e.g. to show Euclid on the grid of a JWST image),
     area: [x0, x1, y0, y1] fractions of the reference image (y up): limits and histogram are sampled there only,
     layer_lims: {filter: [low, high]} limits of single filters (e.g. {'f2550w': [0.1, 0.98]}), others use lims,
     tame: [mode, target], mode 'reduce' | 'whiten', target 'R' | 'G' | 'B' (channels of the result) or a filter
@@ -2031,7 +2032,7 @@ def compose_rgb(red, green, blue, **opts):
     allnames = list(dict.fromkeys(red + green + blue))
     if not allnames:
         raise ValueError('no layers chosen')
-    ref = o['ref'] if o['ref'] in allnames else allnames[0]
+    ref = o['ref'] if o['ref'] in allnames or o['ref'] in RAW else allnames[0]
     align = o['align'] if o['align'] in ('sky', 'pixels') else ('pixels' if any(MOVING.get(n) for n in allnames) else 'sky')
     set_grid(ref, allnames, align, o['mosaic'])
     ny, nx = grid(ref)[0]
@@ -2048,7 +2049,7 @@ def compose_rgb(red, green, blue, **opts):
     if o['align'] not in ('sky', 'pixels'):
         step(f'align: {align}' + (' (moving target: the stars move between images, so layers are matched by pixels)' if align == 'pixels' else ''))
     # nudges in reference pixels; the reference keeps the frame, so a nudge of the reference moves the others the opposite way
-    px = {n: (int(round(float(shifts.get(n, (0, 0))[0]) * scale)), int(round(float(shifts.get(n, (0, 0))[1]) * scale))) for n in allnames}
+    px = {n: (int(round(float(shifts.get(n, (0, 0))[0]) * scale)), int(round(float(shifts.get(n, (0, 0))[1]) * scale))) for n in allnames + [ref]}
     eff = {n: (px[n][0] - px[ref][0], px[n][1] - px[ref][1]) for n in allnames}
     if any(px[ref]):
         step(f'{short(ref)} is the reference: its nudge moves the other layers {-px[ref][0]:+d}, {-px[ref][1]:+d} px instead')
@@ -2291,15 +2292,16 @@ def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='',
     reset_clock()
     set_filters(opts.get('filters'))
     EUCLID.update(opts.get('euclid') or {})
-    for name in dict.fromkeys(list(red) + list(green) + list(blue)):
+    names = list(dict.fromkeys(list(red) + list(green) + list(blue)))
+    ref = opts.get('ref') or names[0]  # may be in no channel: read for its grid
+    for name in dict.fromkeys(names + [ref]):
         data, text, f, mask = read_sci(name, max_mp, cosmic)
         if uncal and is_miri(name):
             data = uncal_local(name, data, text, f)
         if bg_mode(bg) == 'expo' and is_miri(name):
             data = expo_local(name, data, text, f)
         _add(name, data, text, f, fill, mask, bg)
-    names = list(dict.fromkeys(list(red) + list(green) + list(blue)))
-    size_report(names, opts.get('ref') if opts.get('ref') in names else names[0], max_mp)
+    size_report(names, ref, max_mp)
     brightness, contrast = float(opts.pop('brightness', 0) or 0), float(opts.pop('contrast', 0) or 0)
     rgb = compose_rgb(red, green, blue, **{**opts, 'fill_edges': True})  # nudges built into the reprojection
     if brightness or contrast:
@@ -2309,7 +2311,6 @@ def run_local(red, green, blue, max_mp=0, fill=True, out='color.jpg', credit='',
     Image.fromarray(rgb[::-1]).save(out, quality=95)
     step(f'saved {out}')
     if credit:
-        ref = opts.get('ref') if opts.get('ref') in names else names[0]
         _, c1, c2, _ = ref_info(ref)
         if 'CRVAL' not in credit:
             credit = credit.replace('.\nCredits', f'. CRVAL: {c1:.6f}, {c2:.6f}\nCredits', 1)
