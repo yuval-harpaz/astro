@@ -227,7 +227,18 @@ async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
   const c = fitsF32(bytes, 'Euclid cutout');
   step(`${shortName(fname)}: downloaded in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
+  c.data = euclidRim(c.data, c.ny, c.nx);
   return c;
+}
+
+// pixels next to missing data are too faint (the maps were resampled with the 0s in): missing too (color_lab.euclid_rim)
+function euclidRim(data, ny, nx) {
+  const out = data.slice();
+  for (let y = 0, i = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) {
+    if (data[i] === data[i]) continue;
+    for (let b = Math.max(0, y - 1); b <= Math.min(ny - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(nx - 1, x + 1); a++) out[b * nx + a] = NaN;
+  }
+  return out;
 }
 
 function fitsF32(bytes, what) {  // first HDU of a FITS file, BITPIX -32 -> {data, ny, nx, header}
@@ -244,7 +255,8 @@ function fitsF32(bytes, what) {  // first HDU of a FITS file, BITPIX -32 -> {dat
   if (cards.BITPIX !== '-32') throw new Error(`${what}: expected BITPIX=-32, got ${cards.BITPIX}`);
   const start = Math.ceil(end / BLOCK) * BLOCK, dv = new DataView(bytes.buffer, bytes.byteOffset + start, nx * ny * 4);
   const data = new Float32Array(nx * ny);
-  for (let i = 0; i < data.length; i++) data[i] = dv.getFloat32(i * 4, false);
+  // Euclid maps hold exactly 0 where no exposure has valid data (color_lab.euclid_missing): NaN, filled with "fill holes"
+  for (let i = 0; i < data.length; i++) data[i] = dv.getFloat32(i * 4, false) || NaN;
   return { data, ny, nx, header: text };
 }
 
@@ -340,7 +352,7 @@ async function euclidTiles(fname, region, [base, n, k], header) {
     step(`${shortName(fname)}: ${more.length} more tiles`);
   }
   step(`${shortName(fname)}: downloaded in ${((tDl - t0) / 1000).toFixed(1)}s, resampled in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
-  return { data, ny: n, nx: n, header };
+  return { data: euclidRim(data, n, n), ny: n, nx: n, header };
 }
 
 // Specks of the Euclid NISP maps (hits, hot pixels, short streaks left in the stacks) are seen in one band only, while

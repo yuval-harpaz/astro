@@ -305,6 +305,69 @@ def fill_gaps(img, thin=15, n_iter=100):
     return img, n0, it
 
 
+EUCLID_DARK_SIG = 5.0    # NISP: a pixel this many x the local noise below its 5x5 median,
+EUCLID_DARK_RATIO = 0.9  # and below this fraction of it, was averaged with missing (0) pixels in the coarser tiles
+
+
+def fill_euclid_nisp(img):
+    """fill_euclid, then pixels diluted with missing ones (dark dots and thin lines, sharper than the PSF) as well."""
+    img, n, k = fill_euclid(img)
+    for _ in range(2):
+        good = np.isfinite(img)
+        if n == 0 or not good.any():
+            break
+        x = np.where(good, img, np.median(img[good]))
+        med = ndimage.median_filter(x, 5)
+        dark = good & (x < EUCLID_DARK_RATIO * med) & (_speck_snr(img, 64, 5) < -EUCLID_DARK_SIG)
+        if not dark.any():
+            break
+        img[dark] = np.nan
+        img, m, _ = fill_euclid(img)
+        n += m
+    return img, n, k
+
+
+def fill_euclid(img):
+    """Euclid: missing data is NaN (ESA's 0 = no valid exposure: saturated cores, persistence, masked ghosts, bad pixels). NaN
+    regions that reach the edge of the cutout are the outside of the coverage and stay, unless thin (fill_gaps); all
+    others are filled smoothly from their rim, whatever their size: a pyramid of NaN-aware 2 x 2 means, filled from
+    the coarsest level down with bilinear interpolation, so wide holes cost no more than narrow ones. Returns img,
+    hole pixels, levels."""
+    nan = np.isnan(img)
+    if not nan.any() or nan.all():
+        return img, 0, 0
+    labels, _ = label(nan)
+    border = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    outside = np.isin(labels, border[border > 0])
+    del labels
+    holes = nan & ~outside
+    if not holes.any():
+        return fill_gaps(img)
+    levels = [(np.where(nan, 0, img).astype(np.float32), (~nan).astype(np.float32))]  # (mean, valid)
+    while min(levels[-1][0].shape) > 2 and (levels[-1][1] == 0).any():
+        v, w = levels[-1]
+        py_, px_ = v.shape[0] % 2, v.shape[1] % 2
+        v, w = np.pad(v, ((0, py_), (0, px_))), np.pad(w, ((0, py_), (0, px_)))
+        blk = lambda a: a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]
+        tot, cnt = blk(v * w), blk(w)
+        levels.append((np.where(cnt > 0, tot / np.maximum(cnt, 1), 0).astype(np.float32), (cnt > 0).astype(np.float32)))
+    v, w = levels[-1]
+    full = np.where(w > 0, v, (v * w).sum() / max(w.sum(), 1))
+    for v, w in levels[-2::-1]:
+        ny, nx = v.shape
+        yy, xx = (np.arange(ny) - 0.5) / 2, (np.arange(nx) - 0.5) / 2  # bilinear, sample centers
+        y0 = np.clip(np.floor(yy).astype(int), 0, max(full.shape[0] - 2, 0))
+        x0 = np.clip(np.floor(xx).astype(int), 0, max(full.shape[1] - 2, 0))
+        fy = np.clip(yy - y0, 0, 1)[:, None].astype(np.float32)
+        fx = np.clip(xx - x0, 0, 1)[None].astype(np.float32)
+        y1, x1 = np.minimum(y0 + 1, full.shape[0] - 1), np.minimum(x0 + 1, full.shape[1] - 1)
+        rows = full[y0] * (1 - fy) + full[y1] * fy
+        full = np.where(w > 0, v, rows[:, x0] * (1 - fx) + rows[:, x1] * fx)
+    img[holes] = full[holes]
+    img, n, _ = fill_gaps(img)  # thin gaps that run into the outside
+    return img, int(holes.sum()) + n, len(levels)
+
+
 # ---------- reading FITS SCI with HTTP range requests (used by the local script; the browser does it in JS) ----------
 def s3url(fname):
     if not fname.startswith('jw'):  # HST pipeline product, e.g. jfq8jq010_drc.fits
@@ -560,14 +623,30 @@ def _tiles_euclid(fname, region, plan):
                 return t, None
             raise
         with fits.open(io.BytesIO(raw)) as h:
-            return t, h[0].data.astype(np.float32)
+            return t, euclid_missing(h[0].data)
     with ThreadPoolExecutor(8) as ex:
         tiles = dict(ex.map(get, tl))
         data, missed = euclid_sample_tiles(region, n, k, tiles)
         if missed:  # corners the tile list did not reach
             tiles.update(ex.map(get, missed))
             data, _ = euclid_sample_tiles(region, n, k, tiles)
-    return data, euclid_header(region, n)
+    return euclid_rim(data), euclid_header(region, n)
+
+
+def euclid_missing(d):
+    """Euclid maps hold exactly 0 where no exposure has valid data -> NaN (before resampling, so it does not bleed)"""
+    d = np.array(d, np.float32)
+    d[d == 0] = np.nan
+    return d
+
+
+def euclid_rim(d):
+    """The pixels next to missing data are too faint (0.55-0.7 of their surroundings, the next ones are right): the
+    maps were resampled with the 0s in. They become missing too."""
+    bad = np.isnan(d)
+    if bad.any():
+        d[ndimage.binary_dilation(bad, np.ones((3, 3), bool))] = np.nan
+    return d
 
 
 def _fetch_euclid(fname, region, max_mp):
@@ -579,7 +658,7 @@ def _fetch_euclid(fname, region, max_mp):
     with urllib.request.urlopen(url) as r:
         raw = r.read()
     with fits.open(io.BytesIO(raw)) as h:
-        return h[0].data.astype(np.float32), h[0].header.tostring()
+        return euclid_rim(euclid_missing(h[0].data)), h[0].header.tostring()
 
 
 EUCLID_CLEAN = {}  # (release, region) -> {name: (cleaned native data, header text)}, local script
@@ -633,13 +712,14 @@ EUCLID_OTHER_FRAC = 0.05  # in the 5x5 around it: a star shows in all bands
 EUCLID_BRIGHT_PCT = 99.9  # and it is not inside a bright star of another band (flat, saturated cores)
 
 
-def _speck_snr(x, b=64):
-    """(x - 3x3 median) / local noise (MAD of that residual in b x b blocks, at least half the median block noise)."""
+def _speck_snr(x, b=64, size=3):
+    """(x - size x size median) / local noise (MAD of that residual in b x b blocks, at least half the median block noise)."""
     good = np.isfinite(x)
     if not good.any():
         return np.zeros(x.shape, np.float32)
+    core = ~ndimage.binary_dilation(~good, np.ones((3, 3), bool))  # pixels next to a hole have no fair 3x3 median
     x = np.where(good, x, np.float32(np.median(x[good])))
-    r = x - ndimage.median_filter(x, 3)
+    r = x - ndimage.median_filter(x, size)
     ny, nx = r.shape
     py_, px_ = (-ny) % b, (-nx) % b
     a = np.pad(np.where(good, np.abs(r), np.nan), ((0, py_), (0, px_)), constant_values=np.nan)
@@ -649,7 +729,7 @@ def _speck_snr(x, b=64):
     blk = np.where(np.isfinite(blk), blk, np.nanmedian(blk))
     blk = np.maximum(blk, 0.5 * np.median(blk)) + 1e-12
     noise = np.repeat(np.repeat(blk, b, 0), b, 1)[:ny, :nx]
-    return np.where(good, r / noise, 0).astype(np.float32)
+    return np.where(core, r / noise, 0).astype(np.float32)
 
 
 def euclid_bright(d):
@@ -1649,7 +1729,7 @@ def _add(name, data, header_text, factor, fill, mask=None, bg=True):
         CRMASK.pop(name, None)
     if fill:
         t = time.time()
-        data, n, it = fill_holes(data) if os.path.basename(name).lower().startswith('jw') else fill_gaps(data)
+        data, n, it = (fill_holes if os.path.basename(name).lower().startswith('jw') else fill_euclid_nisp if is_nisp(name) else fill_euclid if is_euclid(name) else fill_gaps)(data)
         step(f'{short(name)}: fill holes, {n} hole pixels, {it} iterations, {time.time() - t:.1f}s')
     wcs = binned_wcs(header_text, factor)
     mode = bg_mode(bg)
