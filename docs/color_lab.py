@@ -2035,6 +2035,49 @@ def area_mask(area, shape):
     return m
 
 
+# method 'euclid': the four Euclid bands blended as in Jackie Branc's Euclid pipeline (section 3.2, a Blender
+# compositing graph): each stretched band raised to a gamma (Gamma node: out = in ** gamma), two bands added per
+# channel, then saturation and a master gamma (Color Correction node). (band, channel 0-2, gamma)
+EUCLID_BLEND = (('NISP-H', 0, 0.9), ('NISP-J', 0, 1.6), ('NISP-J', 1, 1.0), ('VIS', 1, 1.0), ('VIS', 2, 1.0), ('NISP-Y', 2, 0.9))
+EUCLID_BLEND_SAT = 2.55    # saturation around the luminance
+EUCLID_BLEND_GAMMA = 0.94  # master gamma: out = in ** (1 / gamma)
+EUCLID_BLEND_WB = 90       # white balance: the brightest (100 - this)% of pixels are grey on average (the pipeline's
+                           # bands are balanced by hand in GIMP first; without it J ** 1.6 in R leaves everything cyan)
+
+
+def euclid_band(name):
+    """'VIS', 'NISP-Y', 'NISP-J', 'NISP-H' or None"""
+    m = re.search(r'_(vis|nisp-[yjh])\b', os.path.basename(name), re.I) if is_euclid(name) else None
+    return m[1].upper() if m else None
+
+
+def euclid_blend(bands, shape):
+    """bands {band: stretched layer 0-1, NaN = no data} -> RGB float (ny, nx, 3). Each channel is the mean of its two
+    terms (the Add node, halved so it stays 0-1; where only one has data, that one); then the channels are scaled so
+    the median of the brightest pixels (EUCLID_BLEND_WB) is grey, before saturation."""
+    rgb = np.zeros(shape + (3,), np.float32)
+    cnt = np.zeros(shape + (3,), np.float32)
+    for band, ch, g in EUCLID_BLEND:
+        if band not in bands:
+            continue
+        lay = bands[band]
+        ok = np.isfinite(lay)
+        rgb[..., ch][ok] += np.clip(lay[ok], 0, None) ** g
+        cnt[..., ch] += ok
+    with np.errstate(invalid='ignore', divide='ignore'):
+        rgb = np.where(cnt > 0, rgb / np.maximum(cnt, 1), np.nan)
+    v = rgb[::2, ::2].reshape(-1, 3)
+    v = v[np.isfinite(v).all(1)]
+    if len(v):
+        m = v.mean(1)
+        bal = np.median(v[m >= np.percentile(m, EUCLID_BLEND_WB)], 0)
+        if (bal > 0).all():
+            rgb *= (bal.mean() / bal).astype(np.float32)
+    lum = np.nansum(rgb * np.array([0.2126, 0.7152, 0.0722], np.float32), -1, keepdims=True)
+    rgb = lum + EUCLID_BLEND_SAT * (rgb - lum)
+    return np.clip(rgb, 0, None) ** (1 / EUCLID_BLEND_GAMMA)
+
+
 def stretch(lay, name, func='none', factor=2.0, lims=(0.03, 0.98), sample=None):
     t = time.time()
     lims = [float(lims[0]), float(lims[1])]
@@ -2094,7 +2137,7 @@ def tame_channels(rgb, ich, mode):
 
 def compose_rgb(red, green, blue, **opts):
     """Returns uint8 (ny, nx, 3) with FITS orientation (origin lower-left). Reference = first layer listed.
-    opts: method 'rgb' (layers per channel, like the bot) | 'filt05' (all layers colored by wavelength, like auto_plot)
+    opts: method 'rgb' (layers per channel, like the bot) | 'euclid' (the Euclid bands blended, EUCLID_BLEND) | 'filt05' (all layers colored by wavelength, like auto_plot)
     | 'natural' (each layer in the color of its wavelength, opts colors {name: (r, g, b)} 0-1),
     func 'none' | 'log' | 'asinh', factor 1-4 | None (linear), lims [low, high] quantiles, grey (grey_zeros),
     shifts {name: [dx, dy]} in arcsec (right, up), so nudges keep their size on the sky at any resolution or reference,
@@ -2189,7 +2232,7 @@ def compose_rgb(red, green, blue, **opts):
     ttarget = str(ttarget or '')
     tamed = {}
     if tmode and ttarget.upper() not in ('R', 'G', 'B'):  # a filter: stretch all layers first, then tame
-        if o['method'] in ('natural', 'filt05'):
+        if o['method'] in ('natural', 'filt05', 'euclid'):
             needed = units(sorted(allnames, key=wavelength))
         else:
             needed = [g for names in (red, green, blue) for g in units(names)]
@@ -2205,7 +2248,23 @@ def compose_rgb(red, green, blue, **opts):
         k = tuple(group)
         return tamed[k].copy() if k in tamed else unit_layer(group)
 
-    if o['method'] == 'natural':  # each filter in its own color (the page's spectrum bar), added, hues kept
+    if o['method'] == 'euclid':
+        bands, other = {}, []
+        for group in units(sorted(allnames, key=wavelength)):
+            b = euclid_band(group[0])
+            if b and b not in bands:
+                bands[b] = unit_layer_t(group)
+            else:
+                other.extend(group)
+        if other:
+            step('euclid blend: not used (not a Euclid band, or a second image of one): ' + ', '.join(short(n) for n in other))
+        if not bands:
+            raise ValueError('the Euclid blend needs Euclid VIS / NISP layers')
+        missing_b = [b for b in ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H') if b not in bands]
+        rgb = euclid_blend(bands, (ny, nx))
+        step('euclid blend (J. Branc): R = H^0.9 + J^1.6, G = J + VIS, B = VIS + Y^0.9, each the mean of its two; '
+             f'brightest {100 - EUCLID_BLEND_WB:g}% balanced to grey, saturation {EUCLID_BLEND_SAT:g}, gamma {EUCLID_BLEND_GAMMA:g}' + (f'; missing {", ".join(missing_b)}' if missing_b else ''))
+    elif o['method'] == 'natural':  # each filter in its own color (the page's spectrum bar), added, hues kept
         cols = o.get('colors') or {}
         rgb = np.zeros((ny, nx, 3), np.float64)
         for group in units(sorted(allnames, key=wavelength)):
@@ -2257,7 +2316,7 @@ def compose_rgb(red, green, blue, **opts):
             step('G = (R + B) / 2')
     missing = np.isnan(rgb)  # outside a channel's footprint (rgb method); filt05 already set those to 0
     rgb[missing] = 0
-    if o['grey'] and o['method'] in ('filt05', 'natural'):
+    if o['grey'] and o['method'] in ('filt05', 'natural', 'euclid'):
         rgb = grey_zeros(rgb, replace=np.max)
         step('grey missing: fill zero pixels of each channel with the max of the other two')
     elif o['grey']:

@@ -439,13 +439,15 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
 filt05: every chosen image gets a color from its wavelength on a color wheel (longest = red, shortest = blue / violet) and all are added. The R / G / B checks then only mean &quot;use this image&quot;.
 rrgggbb: the filters of the chosen images are split by wavelength into three groups: the longest third is R, the shortest third is B, the rest is G (all images of one filter go to the same color; each color is averaged). The checks only mean &quot;use this image&quot;.
 natural: each filter is shown in its real color (as in the spectrum bar) and all are added: violet to red for visible light, purple for UV, brownish red for IR. Needs at least two visible-light filters (0.38-0.75 µm). The checks only mean &quot;use this image&quot;.
-mnn: MIRI images are R; the NIRCam images are split, the shorter half is B and the longer half is G. Needs both MIRI and NIRCam images (otherwise rrgggbb is used).">Colors</label>
+mnn: MIRI images are R; the NIRCam images are split, the shorter half is B and the longer half is G. Needs both MIRI and NIRCam images (otherwise rrgggbb is used).
+euclid: the Euclid bands blended as in Jackie Branc's Euclid pipeline (section 3.2): R = H + J, G = J + VIS, B = VIS + Y, with J darkened in R (gamma 1.6), H and Y brightened a little (0.9), then the colors balanced so the brightest 10% of the image is grey on average (the pipeline balances the bands by hand), saturation 2.55 and gamma 0.94. Each band shows in two channels, so the colors change smoothly from VIS to H. Needs Euclid images; others are not used. The checks only mean &quot;use this image&quot;.">Colors</label>
             <select id="method">
               <option value="rgb" selected>R / G / B as checked</option>
               <option value="rrgggbb">rrgggbb: split into thirds by wavelength</option>
               <option value="mnn">mnn: MIRI red, NIRCam green + blue</option>
               <option value="filt05">filt05: color by wavelength</option>
               <option value="natural" disabled>natural: each filter in its real color</option>
+              <option value="euclid" disabled>euclid: VIS + NISP blend (J. Branc)</option>
             </select>
           </div>
           <div class="row" id="blue-row" style="display:none"><label class="lbl" for="blue-shift" title="filt05 only: how far the shortest filter is pushed to the blue end of the color wheel.
@@ -746,7 +748,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       return out(of(filts.slice(N - n)), of(filts.slice(n, N - n)), of(filts.slice(0, n)));
     }
     const splitMode = () => ['rrgggbb', 'mnn'].includes($('method').value);
-    const wavColors = () => ['filt05', 'natural'].includes($('method').value);  // colors from wavelength, checks = "use"
+    const wavColors = () => ['filt05', 'natural', 'euclid'].includes($('method').value);  // colors from wavelength, checks = "use"
     const isVisible = (f) => waveOf(f) >= 380 && waveOf(f) <= 750;
     // natural colors need two or more visible-light filters; otherwise the option is disabled (and left if chosen)
     function naturalAvailable() {
@@ -758,8 +760,15 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         $('method').value = 'rgb'; showBlue();
         if (checked().length) logLine('natural colors need at least two visible-light filters: switched to R / G / B');
       }
+      const eopt = $('method').querySelector('option[value=euclid]'), eok = checked().some(f => euclidBand(f));
+      eopt.disabled = !eok;
+      eopt.title = eok ? '' : 'Choose Euclid images (VIS, NISP Y / J / H)';
+      if (!eok && $('method').value === 'euclid') { $('method').value = 'rgb'; showBlue(); }
       return ok;
     }
+    // Euclid blend (color_lab.EUCLID_BLEND): the channels each band shows in
+    const euclidBand = (f) => isEuclid(f) ? ((f.match(/_(vis|nisp-[yjh])\b/i) || [])[1] || '').toUpperCase() || null : null;
+    const EUCLID_BLEND_RGB = { 'NISP-H': [1, 0, 0], 'NISP-J': [1, 1, 0], VIS: [0, 1, 1], 'NISP-Y': [0, 0, 1] };
     const naturalColors = (names) => Object.fromEntries(names.map(f => [f, specColor(waveOf(f)).map(v => +(v / 255).toFixed(4))]));
     const checked = () => [...new Set([...chosen.r, ...chosen.g, ...chosen.b])];
     function selection() {
@@ -1196,6 +1205,8 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         const sorted = [...files].sort((a, b) => waveOf(a) - waveOf(b));
         const c = colorsByFilt(sorted.map(waveOf), (lastOpts || {}).subtract_blue ?? 0.5);
         cols = Object.fromEntries(sorted.map((f, i) => [f, c[i]]));
+      } else if ((lastOpts || {}).method === 'euclid') {
+        cols = Object.fromEntries(files.map(f => [f, EUCLID_BLEND_RGB[euclidBand(f)] || [1, 1, 1]]));
       } else cols = Object.fromEntries(files.map(f => [f, [+lastSel.red.includes(f), +lastSel.green.includes(f), +lastSel.blue.includes(f)]]));
       const css = (c) => { if (exact) return `rgb(${c.join(',')})`; const m = Math.max(...c) || 1; return `rgb(${c.map(v => Math.round(255 * (0.3 + 0.7 * v / m))).join(',')})`; };
       const waves = files.map(waveOf).filter(w => w > 0);
@@ -1441,6 +1452,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       let filt;
       if ($('method').value === 'natural') filt = 'Filters (natural colors): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
       else if ($('method').value === 'filt05') filt = 'Filters (colored by wavelength): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
+      else if ($('method').value === 'euclid') filt = 'Filters (Euclid blend by J. Branc): R = H+J, G = J+VIS, B = VIS+Y';
       else filt = 'RGB Filters: ' + [sel.red, sel.green, sel.blue].filter(l => l.length).map(l => l.map(num).join('+')).join(', ');
       const pis = [...new Set(items.map(i => i.proposal_pi).filter(Boolean))].join('; ');
       const progs = [...new Set(items.map(i => i.proposal_id).filter(Boolean))].join(', ');
@@ -1623,7 +1635,7 @@ REMOVE_COSMIC_RAYS = ${$('cosmic').checked ? 'True' : 'False'}  # HST optical / 
 MIRI_BACKGROUND = ${pyStr($('mirbg').value)}  # long-wavelength MIRI washes: 'off', 'smooth' (gradient), 'rowcol' (rows x columns, single pointings), 'expo' (per exposure, downloads the cal files) or 'off'
 SATURATED_CORES = ${$('uncal').checked ? 'True' : 'False'}  # MIRI: fill saturated cores from the first raw frame (slow)
 OPTIONS = dict(
-    method=${pyStr(o.method)},  # 'rgb', 'rrgggbb' or 'mnn' (as RED / GREEN / BLUE above), 'filt05' or 'natural'
+    method=${pyStr(o.method)},  # 'rgb', 'rrgggbb' or 'mnn' (as RED / GREEN / BLUE above), 'filt05', 'natural' or 'euclid'
     brightness=${bcVals()[0]}, contrast=${bcVals()[1]},  # -100..100, on the final image
     func=${pyStr(o.func)},  # 'none', 'log' or 'asinh'
     factor=${o.factor === null ? 'None' : o.factor},  # level_adjust factor, None = linear
@@ -1928,6 +1940,14 @@ if __name__ == '__main__':
       btn.onclick = tel === 'Euclid' ? () => euclidAuto(head)
         : () => autoRGB(tel, target, btn).catch(e => { btn.disabled = false; btn.textContent = 'Auto RGB'; logLine('Auto RGB error: ' + e.message); });
       head.appendChild(btn);
+      const euFiles = () => { const out = []; for (let e = head.nextElementSibling; e && e.classList.contains('card'); e = e.nextElementSibling) if (euclidBand(e.dataset.fname)) out.push(e.dataset.fname); return out; };
+      if (tel.includes('Euclid')) {  // the Euclid bands of this list, blended (the cards come after the head)
+        const eb = document.createElement('button');
+        eb.className = 'ghost'; eb.textContent = 'Euclid blend';
+        eb.title = "Choose the Euclid bands of this list (VIS, NISP Y / J / H; the newest release when there are several) and compose them with the Colors option euclid: Jackie Branc's blend, R = H + J, G = J + VIS, B = VIS + Y.";
+        eb.onclick = () => { const f = euFiles(); if (f.length) euclidBlend(f); else logLine('Euclid blend: no Euclid images here'); };
+        head.appendChild(eb);
+      }
       if (isSearchMode && searchPos) {  // a list filtered by coordinates: choose all of it
         const all = document.createElement('button');
         all.className = 'ghost'; all.textContent = 'Select all';
@@ -1936,6 +1956,20 @@ if __name__ == '__main__':
         head.appendChild(all);
       }
       return head;
+    }
+
+    // Euclid blend button: one image per band (the first listed: lists show the newest release first), then compose
+    function euclidBlend(files) {
+      const pick = {};
+      for (const f of files) { const b = euclidBand(f); if (b && !pick[b]) pick[b] = f; }
+      const g = Object.values(pick);
+      $('clear-btn').onclick();
+      g.forEach(f => (EUCLID_BLEND_RGB[euclidBand(f)][0] ? chosen.r : EUCLID_BLEND_RGB[euclidBand(f)][1] ? chosen.g : chosen.b).add(f));
+      $('method').value = 'euclid'; showBlue();
+      syncChecks(); updateChosen();
+      if (pick.VIS && [...$('ref').options].some(o => o.value === pick.VIS)) { $('ref').value = pick.VIS; syncRefChecks(); }  // VIS grid: its finer pixels
+      logLine(`Euclid blend: ${g.map(f => euclidBand(f) + ' (' + f.split('_')[0] + ')').join(', ')}`);
+      compose();
     }
 
     // Auto RGB of a Euclid group (its cards are one area): reddest as R, bluest as B, closest to the middle as G
@@ -2051,6 +2085,15 @@ if __name__ == '__main__':
           : !telOn('Euclid') ? 'Check JWST, HST and / or Euclid above.'
           : isSearchMode ? 'No Euclid images here (Euclid maps cover only a few areas so far), or the name is not in SIMBAD.'
           : 'Euclid images are listed by position only: search a name or RA, Dec.';
+        if (isSearchMode && !searchPos) {  // the name may be there, in images of an unchecked instrument or telescope
+          const nq = norm(searchQuery), off = new Set();
+          if (nq) for (const it of allData) if (!sourceOn(it) && it.jpegURL && norm(it.target_name).includes(nq)) off.add(it.inst);
+          const inHst = nq && !telOn('HST') && Object.keys(await hstIndex()).some(t => norm(t).includes(nq));
+          if (seq !== viewSeq) return;
+          if (inHst) for (const i of INSTRUMENTS.HST) off.delete(i);
+          const where = [...off, ...(inHst ? ['HST'] : [])];
+          if (where.length) container.textContent = `No images from the checked sources, but "${searchQuery}" is in the list of ${where.join(', ')}: check ${where.length > 1 ? 'one of them' : 'it'} above.`;
+        }
         return;
       }
       if (near) {  // one sky area: a single list across telescopes and target names (the 300 nearest), newest release first or long -> short wavelength
