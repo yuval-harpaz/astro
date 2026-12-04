@@ -440,14 +440,14 @@ filt05: every chosen image gets a color from its wavelength on a color wheel (lo
 rrgggbb: the filters of the chosen images are split by wavelength into three groups: the longest third is R, the shortest third is B, the rest is G (all images of one filter go to the same color; each color is averaged). The checks only mean &quot;use this image&quot;.
 natural: each filter is shown in its real color (as in the spectrum bar) and all are added: violet to red for visible light, purple for UV, brownish red for IR. Needs at least two visible-light filters (0.38-0.75 µm). The checks only mean &quot;use this image&quot;.
 mnn: MIRI images are R; the NIRCam images are split, the shorter half is B and the longer half is G. Needs both MIRI and NIRCam images (otherwise rrgggbb is used).
-euclid: the Euclid bands blended as in Jackie Branc's Euclid pipeline (section 3.2): R = H + J, G = J + VIS, B = VIS + Y, with J darkened in R (gamma 1.6), H and Y brightened a little (0.9), then the colors balanced so the brightest 10% of the image is grey on average (the pipeline balances the bands by hand), saturation 2.55 and gamma 0.94. Each band shows in two channels, so the colors change smoothly from VIS to H. Needs Euclid images; others are not used. The checks only mean &quot;use this image&quot;.">Colors</label>
+Jackie blend: the four Euclid bands blended as in Jackie Branc's Euclid pipeline (section 3.2): R = H + J, G = J + VIS, B = VIS + Y, with J darkened in R (gamma 1.6), H and Y brightened a little (0.9), then the colors balanced so the brightest 10% of the image is grey on average (the pipeline balances the bands by hand), saturation 2.55 and gamma 0.94. Each band shows in two channels, so the colors change smoothly from VIS to H. Available when exactly the four Euclid bands (VIS, Y, J, H) are chosen and nothing else; the reference grid is VIS unless another is set. The checks only mean &quot;use this image&quot;.">Colors</label>
             <select id="method">
               <option value="rgb" selected>R / G / B as checked</option>
               <option value="rrgggbb">rrgggbb: split into thirds by wavelength</option>
               <option value="mnn">mnn: MIRI red, NIRCam green + blue</option>
               <option value="filt05">filt05: color by wavelength</option>
               <option value="natural" disabled>natural: each filter in its real color</option>
-              <option value="euclid" disabled>euclid: VIS + NISP blend (J. Branc)</option>
+              <option value="euclid" disabled>Jackie blend: Euclid VIS + NISP</option>
             </select>
           </div>
           <div class="row" id="blue-row" style="display:none"><label class="lbl" for="blue-shift" title="filt05 only: how far the shortest filter is pushed to the blue end of the color wheel.
@@ -760,14 +760,24 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         $('method').value = 'rgb'; showBlue();
         if (checked().length) logLine('natural colors need at least two visible-light filters: switched to R / G / B');
       }
-      const eopt = $('method').querySelector('option[value=euclid]'), eok = checked().some(f => euclidBand(f));
+      const eopt = $('method').querySelector('option[value=euclid]'), eok = !!jackieSet();
       eopt.disabled = !eok;
-      eopt.title = eok ? '' : 'Choose Euclid images (VIS, NISP Y / J / H)';
-      if (!eok && $('method').value === 'euclid') { $('method').value = 'rgb'; showBlue(); }
+      eopt.title = eok ? '' : 'Choose the four Euclid bands (VIS, NISP Y, J and H) and nothing else';
+      if (!eok && $('method').value === 'euclid') {
+        $('method').value = 'rgb'; showBlue();
+        if (checked().length) logLine('Jackie blend needs the four Euclid bands (VIS, Y, J, H) and nothing else: switched to R / G / B');
+      }
       return ok;
     }
     // Euclid blend (color_lab.EUCLID_BLEND): the channels each band shows in
     const euclidBand = (f) => isEuclid(f) ? ((f.match(/_(vis|nisp-[yjh])\b/i) || [])[1] || '').toUpperCase() || null : null;
+    // Jackie blend: the chosen images are exactly one of each Euclid band -> {band: file}, else null
+    function jackieSet(names = checked()) {
+      const by = {};
+      for (const f of names) { const b = euclidBand(f); if (!b || by[b]) return null; by[b] = f; }
+      return Object.keys(by).length === 4 ? by : null;
+    }
+    const jackieRef = () => $('method').value === 'euclid' && !$('ref').value ? (jackieSet() || {}).VIS : null;  // auto reference: VIS
     const EUCLID_BLEND_RGB = { 'NISP-H': [1, 0, 0], 'NISP-J': [1, 1, 0], VIS: [0, 1, 1], 'NISP-Y': [0, 0, 1] };
     const naturalColors = (names) => Object.fromEntries(names.map(f => [f, specColor(waveOf(f)).map(v => +(v / 255).toFixed(4))]));
     const checked = () => [...new Set([...chosen.r, ...chosen.g, ...chosen.b])];
@@ -845,7 +855,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       if (filt05) {
         const names = allChosen().sort((a, b) => waveOf(b) - waveOf(a));
         const line = document.createElement('div');
-        line.textContent = $('method').value + ': ' + (names.length ? names.map(filterOf).join(', ') : '—');
+        line.textContent = ($('method').value === 'euclid' ? 'Jackie blend' : $('method').value) + ': ' + (names.length ? names.map(filterOf).join(', ') : '—');
         el.appendChild(line);
       } else {
         const sel = selection(), m = $('method').value;
@@ -900,13 +910,14 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const mp = (n) => layerInfo[n] ? layerInfo[n][0] * layerInfo[n][1] / 1e6 : null;
       const label = (n) => `${filterOf(n)} ${n.split('_')[0]}` + (mp(n) ? ` · ${mp(n).toFixed(1)} MP full res` : '');
       sel.innerHTML = '';
-      sel.add(new Option(names.length ? `auto: first chosen (${filterOf(names[0])})` : 'auto: first chosen', ''));
+      const jr = $('method').value === 'euclid' && (jackieSet(names) || {}).VIS;
+      sel.add(new Option(jr ? 'auto: VIS (Jackie blend)' : names.length ? `auto: first chosen (${filterOf(names[0])})` : 'auto: first chosen', ''));
       for (const n of names) sel.add(new Option(label(n), n));
       const only = prev && !names.includes(prev) && itemOf[prev];  // ref box of a card in no channel: its grid only
       if (only) sel.add(new Option(label(prev) + ' · grid only', prev));
       sel.value = names.includes(prev) || only ? prev : '';
       syncRefChecks();
-      const ref = sel.value || names[0];
+      const ref = sel.value || jr || names[0];
       const hint = $('ref-hint');
       hint.className = '';
       if (!ref || !mp(ref)) { hint.textContent = names.length ? 'Sizes are shown after the first compose.' : ''; return; }
@@ -938,7 +949,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         grey: $('grey').checked,
         mosaic: $('mosaic').checked,
         shifts: shiftsOut,
-        ref: (n => n.includes($('ref').value) || itemOf[$('ref').value] ? $('ref').value : null)(allChosen()) || null,
+        ref: jackieRef() || (n => n.includes($('ref').value) || itemOf[$('ref').value] ? $('ref').value : null)(allChosen()) || null,
         area: areaFits(),
         filters: Object.fromEntries(withRef().map(f => [f, [filterOf(f), waveOf(f)]])),
         colors: $('method').value === 'natural' ? naturalColors(allChosen()) : null,
@@ -995,7 +1006,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     let areaMode = false, drag = null;
     const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
     // same reference rule as the worker: the chosen reference if it is in the selection, else the first listed
-    function effectiveRef() { const n = allChosen(), r = $('ref').value; return r && (n.includes(r) || itemOf[r]) ? r : n[0]; }
+    function effectiveRef() { const n = allChosen(), r = $('ref').value; return r && (n.includes(r) || itemOf[r]) ? r : jackieRef() || n[0]; }
     // layers to load: the chosen ones and the reference, which may be in no channel (only its grid is used)
     const withRef = (names = allChosen()) => { const r = $('ref').value; return r && itemOf[r] && !names.includes(r) ? [...names, r] : names; };
     function fitScale() { const c = $('canvas'); return c.width ? Math.min(wrap.clientWidth / c.width, wrap.clientHeight / c.height) : 1; }
@@ -1452,7 +1463,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       let filt;
       if ($('method').value === 'natural') filt = 'Filters (natural colors): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
       else if ($('method').value === 'filt05') filt = 'Filters (colored by wavelength): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
-      else if ($('method').value === 'euclid') filt = 'Filters (Euclid blend by J. Branc): R = H+J, G = J+VIS, B = VIS+Y';
+      else if ($('method').value === 'euclid') filt = 'Filters (Jackie blend, after Jackie Branc): R = H+J, G = J+VIS, B = VIS+Y';
       else filt = 'RGB Filters: ' + [sel.red, sel.green, sel.blue].filter(l => l.length).map(l => l.map(num).join('+')).join(', ');
       const pis = [...new Set(items.map(i => i.proposal_pi).filter(Boolean))].join('; ');
       const progs = [...new Set(items.map(i => i.proposal_id).filter(Boolean))].join(', ');
@@ -1940,14 +1951,6 @@ if __name__ == '__main__':
       btn.onclick = tel === 'Euclid' ? () => euclidAuto(head)
         : () => autoRGB(tel, target, btn).catch(e => { btn.disabled = false; btn.textContent = 'Auto RGB'; logLine('Auto RGB error: ' + e.message); });
       head.appendChild(btn);
-      const euFiles = () => { const out = []; for (let e = head.nextElementSibling; e && e.classList.contains('card'); e = e.nextElementSibling) if (euclidBand(e.dataset.fname)) out.push(e.dataset.fname); return out; };
-      if (tel.includes('Euclid')) {  // the Euclid bands of this list, blended (the cards come after the head)
-        const eb = document.createElement('button');
-        eb.className = 'ghost'; eb.textContent = 'Euclid blend';
-        eb.title = "Choose the Euclid bands of this list (VIS, NISP Y / J / H; the newest release when there are several) and compose them with the Colors option euclid: Jackie Branc's blend, R = H + J, G = J + VIS, B = VIS + Y.";
-        eb.onclick = () => { const f = euFiles(); if (f.length) euclidBlend(f); else logLine('Euclid blend: no Euclid images here'); };
-        head.appendChild(eb);
-      }
       if (isSearchMode && searchPos) {  // a list filtered by coordinates: choose all of it
         const all = document.createElement('button');
         all.className = 'ghost'; all.textContent = 'Select all';
@@ -1956,20 +1959,6 @@ if __name__ == '__main__':
         head.appendChild(all);
       }
       return head;
-    }
-
-    // Euclid blend button: one image per band (the first listed: lists show the newest release first), then compose
-    function euclidBlend(files) {
-      const pick = {};
-      for (const f of files) { const b = euclidBand(f); if (b && !pick[b]) pick[b] = f; }
-      const g = Object.values(pick);
-      $('clear-btn').onclick();
-      g.forEach(f => (EUCLID_BLEND_RGB[euclidBand(f)][0] ? chosen.r : EUCLID_BLEND_RGB[euclidBand(f)][1] ? chosen.g : chosen.b).add(f));
-      $('method').value = 'euclid'; showBlue();
-      syncChecks(); updateChosen();
-      if (pick.VIS && [...$('ref').options].some(o => o.value === pick.VIS)) { $('ref').value = pick.VIS; syncRefChecks(); }  // VIS grid: its finer pixels
-      logLine(`Euclid blend: ${g.map(f => euclidBand(f) + ' (' + f.split('_')[0] + ')').join(', ')}`);
-      compose();
     }
 
     // Auto RGB of a Euclid group (its cards are one area): reddest as R, bluest as B, closest to the middle as G

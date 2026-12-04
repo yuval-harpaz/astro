@@ -2156,6 +2156,8 @@ def compose_rgb(red, green, blue, **opts):
     if not allnames:
         raise ValueError('no layers chosen')
     ref = o['ref'] if o['ref'] in allnames or o['ref'] in RAW else allnames[0]
+    if o['method'] == 'euclid' and not o['ref']:  # Jackie blend: the VIS grid, its finer pixels
+        ref = next((n for n in allnames if euclid_band(n) == 'VIS'), ref)
     align = o['align'] if o['align'] in ('sky', 'pixels') else ('pixels' if any(MOVING.get(n) for n in allnames) else 'sky')
     set_grid(ref, allnames, align, o['mosaic'])
     ny, nx = grid(ref)[0]
@@ -2259,10 +2261,10 @@ def compose_rgb(red, green, blue, **opts):
         if other:
             step('euclid blend: not used (not a Euclid band, or a second image of one): ' + ', '.join(short(n) for n in other))
         if not bands:
-            raise ValueError('the Euclid blend needs Euclid VIS / NISP layers')
+            raise ValueError('Jackie blend needs the Euclid VIS / NISP layers')
         missing_b = [b for b in ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H') if b not in bands]
         rgb = euclid_blend(bands, (ny, nx))
-        step('euclid blend (J. Branc): R = H^0.9 + J^1.6, G = J + VIS, B = VIS + Y^0.9, each the mean of its two; '
+        step('Jackie blend (after Jackie Branc): R = H^0.9 + J^1.6, G = J + VIS, B = VIS + Y^0.9, each the mean of its two; '
              f'brightest {100 - EUCLID_BLEND_WB:g}% balanced to grey, saturation {EUCLID_BLEND_SAT:g}, gamma {EUCLID_BLEND_GAMMA:g}' + (f'; missing {", ".join(missing_b)}' if missing_b else ''))
     elif o['method'] == 'natural':  # each filter in its own color (the page's spectrum bar), added, hues kept
         cols = o.get('colors') or {}
