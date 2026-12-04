@@ -440,7 +440,7 @@ filt05: every chosen image gets a color from its wavelength on a color wheel (lo
 rrgggbb: the filters of the chosen images are split by wavelength into three groups: the longest third is R, the shortest third is B, the rest is G (all images of one filter go to the same color; each color is averaged). The checks only mean &quot;use this image&quot;.
 natural: each filter is shown in its real color (as in the spectrum bar) and all are added: violet to red for visible light, purple for UV, brownish red for IR. Needs at least two visible-light filters (0.38-0.75 µm). The checks only mean &quot;use this image&quot;.
 mnn: MIRI images are R; the NIRCam images are split, the shorter half is B and the longer half is G. Needs both MIRI and NIRCam images (otherwise rrgggbb is used).
-Jackie blend: the four Euclid bands blended as in Jackie Branc's Euclid pipeline (section 3.2): R = H + J, G = J + VIS, B = VIS + Y, with J darkened in R (gamma 1.6), H and Y brightened a little (0.9), then the colors balanced so the brightest 10% of the image is grey on average (the pipeline balances the bands by hand), saturation 2.55 and gamma 0.94. Each band shows in two channels, so the colors change smoothly from VIS to H. Available when exactly the four Euclid bands (VIS, Y, J, H) are chosen and nothing else; the reference grid is VIS unless another is set. The checks only mean &quot;use this image&quot;.">Colors</label>
+Jackie blend: the four Euclid bands blended as in Jackie Branc's Euclid pipeline (section 3.2): R = H + J, G = J + VIS, B = VIS + Y, with J darkened in R (gamma 1.6), H and Y brightened a little (0.9), then the colors balanced so the brightest 10% of the image is grey on average (the pipeline balances the bands by hand), saturation 2.51 and gamma 1.01 (0.94 in the shadows), the values of her sample Blender file. Limits are set to 50–99% when it is chosen (the sky black, the highlights not saturated) and restored when another Colors option is chosen. Each band shows in two channels, so the colors change smoothly from VIS to H. Available when exactly the four Euclid bands (VIS, Y, J, H) are chosen and nothing else; the reference grid is VIS unless another is set. The checks only mean &quot;use this image&quot;.">Colors</label>
             <select id="method">
               <option value="rgb" selected>R / G / B as checked</option>
               <option value="rrgggbb">rrgggbb: split into thirds by wavelength</option>
@@ -764,7 +764,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       eopt.disabled = !eok;
       eopt.title = eok ? '' : 'Choose the four Euclid bands (VIS, NISP Y, J and H) and nothing else';
       if (!eok && $('method').value === 'euclid') {
-        $('method').value = 'rgb'; showBlue();
+        $('method').value = 'rgb'; showBlue(); jackieLims(false);
         if (checked().length) logLine('Jackie blend needs the four Euclid bands (VIS, Y, J, H) and nothing else: switched to R / G / B');
       }
       return ok;
@@ -824,6 +824,18 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     function showLims() {
       const f = $('lim-for').value, v = (f && layerLims[f]) || globalLims;
       $('lim-lo').value = v[0]; $('lim-hi').value = v[1];
+    }
+    // Jackie blend starts from limits 50-99% (the sky as black, highlights kept for the sums; the default 3-98% saturates
+    // large galaxies); leaving it restores the previous limits unless they were changed meanwhile
+    const JACKIE_LIMS = [50, 99];
+    let limsBeforeJackie = null;
+    function jackieLims(on) {
+      if (on && !limsBeforeJackie) { limsBeforeJackie = globalLims; globalLims = [...JACKIE_LIMS]; }
+      else if (!on && limsBeforeJackie) {
+        if (globalLims[0] === JACKIE_LIMS[0] && globalLims[1] === JACKIE_LIMS[1]) globalLims = limsBeforeJackie;
+        limsBeforeJackie = null;
+      } else return;
+      showLims();
     }
     function storeLims() {
       const lo = parseFloat($('lim-lo').value), hi = parseFloat($('lim-hi').value);
@@ -992,6 +1004,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     // processing controls re-compose right away when an image is shown (layers are cached, so it is fast)
     const showBlue = () => { $('blue-row').style.display = $('method').value === 'filt05' ? '' : 'none'; };
     $('method').addEventListener('change', showBlue);
+    $('method').addEventListener('change', () => jackieLims($('method').value === 'euclid'));  // before the re-compose below
     $('lim-for').addEventListener('change', () => { tintSelect($('lim-for')); showLims(); });
     $('tame-target').addEventListener('change', () => tintSelect($('tame-target')));
     for (const id of ['lim-lo', 'lim-hi']) $(id).addEventListener('change', storeLims);  // before the re-compose below
@@ -1348,7 +1361,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       for (const id of ['lim-lo', 'lim-hi', 'blue-shift']) if ($(id).value !== $(id).defaultValue) { $(id).value = $(id).defaultValue; changed = true; }
       if (Object.keys(layerLims).length || globalLims[0] !== 3 || globalLims[1] !== 98) changed = true;
       for (const k of Object.keys(layerLims)) delete layerLims[k];
-      globalLims = [3, 98]; $('lim-for').value = ''; tintSelect($('lim-for'));
+      globalLims = [3, 98]; limsBeforeJackie = null; $('lim-for').value = ''; tintSelect($('lim-for'));
       for (const id of ['fill', 'cosmic', 'uncal', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
       for (const k of Object.keys(autoShifts)) delete autoShifts[k];
       alignedKey = '';

@@ -2039,8 +2039,9 @@ def area_mask(area, shape):
 # compositing graph): each stretched band raised to a gamma (Gamma node: out = in ** gamma), two bands added per
 # channel, then saturation and a master gamma (Color Correction node). (band, channel 0-2, gamma)
 EUCLID_BLEND = (('NISP-H', 0, 0.9), ('NISP-J', 0, 1.6), ('NISP-J', 1, 1.0), ('VIS', 1, 1.0), ('VIS', 2, 1.0), ('NISP-Y', 2, 0.9))
-EUCLID_BLEND_SAT = 2.55    # saturation around the luminance
-EUCLID_BLEND_GAMMA = 0.94  # master gamma: out = in ** (1 / gamma)
+EUCLID_BLEND_SAT = 2.51    # saturation around the luminance (values of her sample .blend, NGC 1515; the PDF figure rounds)
+EUCLID_BLEND_GAMMA = 1.01  # master gamma: out = in ** (1 / gamma)
+EUCLID_BLEND_SHADOW_GAMMA = 0.94  # extra gamma of the shadows (mean level below 0.2, blended over 0.1-0.3, as in Blender)
 EUCLID_BLEND_WB = 90       # white balance: the brightest (100 - this)% of pixels are grey on average (the pipeline's
                            # bands are balanced by hand in GIMP first; without it J ** 1.6 in R leaves everything cyan)
 
@@ -2074,8 +2075,10 @@ def euclid_blend(bands, shape):
         if (bal > 0).all():
             rgb *= (bal.mean() / bal).astype(np.float32)
     lum = np.nansum(rgb * np.array([0.2126, 0.7152, 0.0722], np.float32), -1, keepdims=True)
+    shadow = np.clip(0.5 - (np.nanmean(rgb, -1, keepdims=True) - 0.2) / 0.2, 0, 1)  # Color Correction node: 1 below 0.1, 0 above 0.3
+    gamma = EUCLID_BLEND_GAMMA * (1 + shadow * (EUCLID_BLEND_SHADOW_GAMMA - 1))
     rgb = lum + EUCLID_BLEND_SAT * (rgb - lum)
-    return np.clip(rgb, 0, None) ** (1 / EUCLID_BLEND_GAMMA)
+    return np.clip(rgb, 0, None) ** (1 / gamma)
 
 
 def stretch(lay, name, func='none', factor=2.0, lims=(0.03, 0.98), sample=None):
@@ -2265,7 +2268,7 @@ def compose_rgb(red, green, blue, **opts):
         missing_b = [b for b in ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H') if b not in bands]
         rgb = euclid_blend(bands, (ny, nx))
         step('Jackie blend (after Jackie Branc): R = H^0.9 + J^1.6, G = J + VIS, B = VIS + Y^0.9, each the mean of its two; '
-             f'brightest {100 - EUCLID_BLEND_WB:g}% balanced to grey, saturation {EUCLID_BLEND_SAT:g}, gamma {EUCLID_BLEND_GAMMA:g}' + (f'; missing {", ".join(missing_b)}' if missing_b else ''))
+             f'brightest {100 - EUCLID_BLEND_WB:g}% balanced to grey, saturation {EUCLID_BLEND_SAT:g}, gamma {EUCLID_BLEND_GAMMA:g} (shadows {EUCLID_BLEND_SHADOW_GAMMA:g})' + (f'; missing {", ".join(missing_b)}' if missing_b else ''))
     elif o['method'] == 'natural':  # each filter in its own color (the page's spectrum bar), added, hues kept
         cols = o.get('colors') or {}
         rgb = np.zeros((ny, nx, 3), np.float64)
