@@ -29,7 +29,7 @@ from numpy.lib.stride_tricks import sliding_window_view as _swv
 
 warnings.simplefilter('ignore', FITSFixedWarning)
 
-VERSION = '1.2'  # bump, commit, then tag colorlab-v<VERSION> (minor: fixes, features, changes for particular cases; major: most images look different)
+VERSION = '1.3'  # bump, commit, then tag colorlab-v<VERSION> (minor: fixes, features, changes for particular cases; major: most images look different)
 
 S3 = 'https://stpubdata.s3.amazonaws.com/jwst/public/'
 S3_HST = 'https://stpubdata.s3.amazonaws.com/hst/public/'
@@ -2020,7 +2020,41 @@ def forget(keep, max_raw=8):
 
 DEFAULTS = dict(method='rgb', func='none', factor=2.0, lims=[0.03, 0.98], grey=True, shifts=None, ref=None, area=None,
                 subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None,
-                layer_lims=None, euclid=None)
+                layer_lims=None, euclid=None, gains=None, balance=False)
+LAST_GAINS = [1.0, 1.0, 1.0]  # color gains of the last compose (the page reads them after Balance)
+
+
+def balance_gains(rgb):
+    """Gains that give the three channels the same presence: their means, weighted by brightness (so the objects
+    count, not the dark sky), become equal. The weakest channel keeps 1."""
+    x = np.nan_to_num(np.asarray(rgb, np.float64), nan=0.0)
+    lum = x.mean(-1)
+    w = lum.sum()
+    if w <= 0:
+        return [1.0, 1.0, 1.0]
+    means = (x * lum[..., None]).reshape(-1, 3).sum(0) / w
+    if (means <= 0).any():
+        return [1.0, 1.0, 1.0]
+    return [float(v) for v in means.min() / means]
+
+
+def apply_gains(rgb, o, rescale=True):
+    """Color gains (o['gains'] [r, g, b], or balance_gains with o['balance']): each channel times its gain, then
+    (rescale) scaled together so 99.9% of the brightest channel is white, so the gains set the color balance, not
+    the brightness. Sets LAST_GAINS."""
+    g = balance_gains(rgb) if o.get('balance') else [float(v) for v in (o.get('gains') or [1, 1, 1])]
+    LAST_GAINS[:] = g
+    if all(abs(v - 1) < 1e-6 for v in g):
+        return rgb
+    rgb = rgb * np.asarray(g, rgb.dtype)
+    step(('balance: ' if o.get('balance') else '') + 'color gains ' + ', '.join(f'{c} {v * 100:.0f}%' for c, v in zip('RGB', g)))
+    if rescale:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            top = np.nanquantile(np.nanmax(rgb, -1), 0.999)
+        if top > 0:
+            rgb = np.clip(rgb / top, 0, 1)
+    return rgb
 
 
 def area_mask(area, shape):
@@ -2280,6 +2314,7 @@ def compose_rgb(red, green, blue, **opts):
             for ich in range(3):
                 rgb[..., ich] += lay * col[ich]
             step(f'{short(name)}: natural color RGB({col[0]:.2f}, {col[1]:.2f}, {col[2]:.2f})')
+        rgb = apply_gains(rgb, o, rescale=False)  # before the scaling, which then keeps the brightness
         top = np.quantile(rgb.max(-1), 0.999)
         rgb = np.clip(rgb / (top if top > 0 else 1), 0, 1)
         step('natural: added, then scaled together (99.9% of the brightest channel = white), so each filter keeps its hue')
@@ -2319,6 +2354,8 @@ def compose_rgb(red, green, blue, **opts):
         if not green and red and blue:  # like the bot with 2 files
             rgb[..., 1] = (rgb[..., 0] + rgb[..., 2]) / 2
             step('G = (R + B) / 2')
+    if o['method'] != 'natural':
+        rgb = apply_gains(rgb, o)
     missing = np.isnan(rgb)  # outside a channel's footprint (rgb method); filt05 already set those to 0
     rgb[missing] = 0
     if o['grey'] and o['method'] in ('filt05', 'natural', 'euclid'):
