@@ -272,15 +272,14 @@
     #cards .hidden-sel { display: none; }
     #auto-opts { font-size: 12px; color: #aaa; margin-left: 4px; white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
     #auto-opts input { margin: 0 2px 0 0; }
-    #chan-show { gap: 10px; font-size: 13px; color: #aaa; }
     .bc-row input[type=range] { flex: 1; min-width: 80px; accent-color: var(--accent, #66fcf1); }
     .bc-row .bc-val { width: 34px; text-align: right; font-size: 12px; color: #aaa; }
-    #chan-show label.r { color: var(--r); } #chan-show label.g { color: var(--g); } #chan-show label.b { color: var(--b); }
     #fill-edges.due { background: var(--accent); color: var(--bg); }
     #gain-row .lbl { width: 60px; flex: 0 0 auto; color: #aaa; white-space: nowrap; font-size: 13px; }
-    #gain-pad { display: grid; grid-template-columns: repeat(3, 36px); gap: 2px 3px; align-items: center; }
+    #gain-pad { display: grid; grid-template-columns: repeat(3, 38px); gap: 2px 3px; align-items: center; }
     #gain-pad button { padding: 1px 0; font-size: 11px; line-height: 1.3; }
     #gain-pad .gv { text-align: center; font-size: 12px; font-weight: bold; line-height: 1.1; }
+    #gain-pad .gv input { margin: 0 1px 0 0; width: 12px; height: 12px; vertical-align: -1px; }
     #gain-pad .gv small { display: block; font-weight: normal; font-size: 10px; color: #aaa; }
     #gain-pad .gv.r { color: var(--r); } #gain-pad .gv.g { color: var(--g); } #gain-pad .gv.b { color: var(--b); }
     .gain-side { display: flex; align-items: center; gap: 4px; margin-left: 4px; }
@@ -406,7 +405,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
               <li>Check <b class="r">R</b> for the long wavelength image(s), <b class="g">G</b> for the middle and <b class="b">B</b> for the short ones.
                 One or more per color; without G, green is the average of R and B. <b>Auto RGB</b> next to an object name chooses for you: the reddest image as R, the bluest as B and the middle one as G, from images of the same pointing. In a list of images near a position, <b>Select all</b> checks every image, split into thirds by wavelength.</li>
               <li>Press <b>Compose</b>. The first time takes 10–30 s per image: only the science layer is downloaded and reduced to the chosen size.</li>
-              <li>Tune on the right: colors (R / G / B as checked, rrgggbb or mnn splits by wavelength, filt05 colors by wavelength, natural shows each visible filter in its real color), stretch factor, limits, log or asinh, reference grid, brightness and contrast, or nudge a misaligned layer or a whole color (<b>Show</b> R / G / B under the nudge buttons hides colors to check the alignment).
+              <li>Tune on the right: colors (R / G / B as checked, rrgggbb or mnn splits by wavelength, filt05 colors by wavelength, natural shows each visible filter in its real color), stretch factor, limits, log or asinh, reference grid, brightness and contrast, or nudge a misaligned layer or a whole color (the R / G / B check boxes under Balance hide colors to check the alignment; ▲ / ▼ there raise or lower a color, B balances them).
                 These re-compose in about a second. Zoom with the mouse wheel or + / −, drag to pan; <b>▭ Limits from area</b> (or Shift+drag) takes the limits from a selected area, e.g. a galaxy nucleus. <b>SIMBAD</b> labels known objects; type a filter such as NGC or G (galaxies).</li>
               <li><b>Save</b> as JPG or PNG, or download a <b>Local script</b> that does the same at full resolution on your computer. <b>Download FITS</b> saves the checked images themselves (header and science layer, full resolution, unprocessed).</li>
             </ol>
@@ -559,17 +558,11 @@ off: the images as they are." class="lbl">MIRI bkg</label>
             </div>
             <div id="shifts"></div>
           </div>
-          <div class="row" id="chan-show" title="Show or hide the red, green and blue channels of the composed image, e.g. to check the alignment of two colors. View only: Save keeps all channels.">
-            <span>Show</span>
-            <label class="r"><input type="checkbox" data-ch="0" checked>R</label>
-            <label class="g"><input type="checkbox" data-ch="1" checked>G</label>
-            <label class="b"><input type="checkbox" data-ch="2" checked>B</label>
-          </div>
-          <div class="row" id="gain-row" title="Color balance: ▲ / ▼ raise or lower a color by n%, then the image is scaled so its brightest color is white again (the balance changes, not the brightness). B balances: gives the three colors the same presence (their means, weighted by brightness, equal). R returns to the colors as designed (100%). Re-processes the colors; included in the Local script.">
+          <div class="row" id="gain-row" title="Color balance: ▲ / ▼ raise or lower a color by n%, then the image is scaled so its brightest color is white again (the balance changes, not the brightness). B balances: gives the three colors the same presence (their means, weighted by brightness, equal). R returns to the colors as designed (100%). The check boxes show or hide a color, e.g. to check the alignment of two colors (view only: Save keeps all colors). Re-processes the colors; included in the Local script.">
             <span class="lbl">Balance</span>
             <div id="gain-pad">
               <button data-g="0,1" title="more red">▲</button><button data-g="1,1" title="more green">▲</button><button data-g="2,1" title="more blue">▲</button>
-              <span class="gv r" id="gain-v0">R</span><span class="gv g" id="gain-v1">G</span><span class="gv b" id="gain-v2">B</span>
+              <label class="gv r" title="Show red (view only: Save keeps all colors)"><input type="checkbox" data-ch="0" checked>R<small id="gain-v0"></small></label><label class="gv g" title="Show green (view only: Save keeps all colors)"><input type="checkbox" data-ch="1" checked>G<small id="gain-v1"></small></label><label class="gv b" title="Show blue (view only: Save keeps all colors)"><input type="checkbox" data-ch="2" checked>B<small id="gain-v2"></small></label>
               <button data-g="0,-1" title="less red">▼</button><button data-g="1,-1" title="less green">▼</button><button data-g="2,-1" title="less blue">▼</button>
             </div>
             <div class="gain-side">
@@ -615,7 +608,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     let fitsBusy = false;  // Download FITS running
     let fillNext = false, filledKey = '';  // Fill edges: build nudges into the next compose's reprojection
     // R / G / B shown (view only); Save uses fullCanvas(), with all channels
-    const chanOn = () => [...document.querySelectorAll('#chan-show input')].map(cb => cb.checked);
+    const chanOn = () => [...document.querySelectorAll('#gain-pad input[data-ch]')].map(cb => cb.checked);
     // Brightness / contrast (-100..100) as a lookup table on the composed image, as brightness_contrast() in color_lab.py
     const bcVals = () => [parseFloat($('bright').value) || 0, parseFloat($('contrast').value) || 0];
     function bcLut() {
@@ -976,7 +969,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     let gains = [1, 1, 1], balanceNext = false;
     const gainsOn = () => gains.some(v => Math.abs(v - 1) > 1e-6);
     function showGains() {
-      gains.forEach((v, i) => { $('gain-v' + i).innerHTML = 'RGB'[i] + (Math.abs(v - 1) > 1e-6 ? `<small>${Math.round(v * 100)}%</small>` : ''); });
+      gains.forEach((v, i) => { $('gain-v' + i).textContent = Math.abs(v - 1) > 1e-6 ? `${Math.round(v * 100)}%` : ''; });
     }
     function options() {
       const [lo, hi] = globalLims;
@@ -1333,7 +1326,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       try { localStorage.setItem('colorlab-spec-scale', specScale); } catch (e) { }
       drawSpectrum();
     };
-    document.querySelectorAll('#chan-show input').forEach(cb => cb.onchange = showChannels);
+    document.querySelectorAll('#gain-pad input[data-ch]').forEach(cb => cb.onchange = showChannels);
     document.querySelectorAll('#gain-pad button[data-g]').forEach(btn => btn.onclick = () => {
       const [ch, dir] = btn.dataset.g.split(',').map(Number);
       const n = Math.min(100, Math.max(1, parseFloat($('gain-n').value) || 5)) / 100;
