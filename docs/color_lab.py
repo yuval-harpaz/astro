@@ -2025,8 +2025,9 @@ REF_GREY = {}  # 'img': uint8 (ny, nx) grey of the reference layer of the last c
 
 
 def ref_background(rgb8, grey8):
-    """The reference in grey behind the colors: it shows as far as the colors are dark (alpha = their brightest
-    channel). uint8 in, uint8 out; same as the page's view."""
+    """The reference in grey behind the colors. grey8 is 0 where a color layer has data (compose_rgb), so it shows
+    only outside the colors' footprint; elsewhere as far as the colors are dark (alpha = their brightest channel).
+    uint8 in, uint8 out; same as the page's view."""
     a = rgb8.max(-1, keepdims=True).astype(np.float32) / 255
     return np.clip(np.round(rgb8 + (1 - a) * grey8[..., None].astype(np.float32)), 0, 255).astype(np.uint8)
 LAST_GAINS = [1.0, 1.0, 1.0]  # color gains of the last compose (the page reads them after Balance)
@@ -2387,8 +2388,16 @@ def compose_rgb(red, green, blue, **opts):
     REF_GREY.clear()
     if ref not in allnames:  # grid only: its grey (factor 1, the same limits and function) can be the background
         g = stretch(reproject_to(ref, ref, align).copy(), ref, o['func'], 1.0, lims(ref), sample)
-        REF_GREY['img'] = np.clip(np.nan_to_num(g, nan=0.0) * 255, 0, 255).astype(np.uint8)
-        del g
+        g = np.clip(np.nan_to_num(g, nan=0.0) * 255, 0, 255).astype(np.uint8)
+        covered = np.zeros((ny, nx), bool)  # where any color layer has data, the colors are opaque: no grey there
+        for n in allnames:
+            bx, by = BAKED.get((n, ref, align, (ny, nx)), (0, 0))  # as placed(), without its log
+            lay = shift_layer(reproject_to(n, ref, align, (bx, by)), eff[n][0] - bx, eff[n][1] - by)
+            covered |= np.isfinite(lay) & (lay != 0)
+            del lay
+        g[covered] = 0
+        REF_GREY['img'] = g
+        del g, covered
         if o['ref_bg']:
             out = ref_background(out, REF_GREY['img'])
             step(f'{short(ref)} (reference, in no color) in grey behind the colors')
