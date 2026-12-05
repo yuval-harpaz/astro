@@ -2020,7 +2020,15 @@ def forget(keep, max_raw=8):
 
 DEFAULTS = dict(method='rgb', func='none', factor=2.0, lims=[0.03, 0.98], grey=True, shifts=None, ref=None, area=None,
                 subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None,
-                layer_lims=None, euclid=None, gains=None, balance=False)
+                layer_lims=None, euclid=None, gains=None, balance=False, ref_bg=False)
+REF_GREY = {}  # 'img': uint8 (ny, nx) grey of the reference layer of the last compose when it is in no channel
+
+
+def ref_background(rgb8, grey8):
+    """The reference in grey behind the colors: it shows as far as the colors are dark (alpha = their brightest
+    channel). uint8 in, uint8 out; same as the page's view."""
+    a = rgb8.max(-1, keepdims=True).astype(np.float32) / 255
+    return np.clip(np.round(rgb8 + (1 - a) * grey8[..., None].astype(np.float32)), 0, 255).astype(np.uint8)
 LAST_GAINS = [1.0, 1.0, 1.0]  # color gains of the last compose (the page reads them after Balance)
 
 
@@ -2376,6 +2384,15 @@ def compose_rgb(red, green, blue, **opts):
              ('lowered to the higher of them' if tmode == 'reduce' else 'made white (all channels get its value)'))
     out = np.clip(rgb * 255, 0, 255).astype(np.uint8)
     del rgb
+    REF_GREY.clear()
+    if ref not in allnames:  # grid only: its grey (factor 1, the same limits and function) can be the background
+        g = stretch(reproject_to(ref, ref, align).copy(), ref, o['func'], 1.0, lims(ref), sample)
+        REF_GREY['img'] = np.clip(np.nan_to_num(g, nan=0.0) * 255, 0, 255).astype(np.uint8)
+        del g
+        if o['ref_bg']:
+            out = ref_background(out, REF_GREY['img'])
+            step(f'{short(ref)} (reference, in no color) in grey behind the colors')
+
     gc.collect()
     step(f'RGB image {nx}x{ny} ready')
     return out
@@ -2458,6 +2475,12 @@ def compose(red, green, blue, opts=None):
     rgba[..., :3] = rgb[::-1]  # FITS origin is lower-left, canvas is upper-left
     rgba[..., 3] = 255
     return rgba.tobytes(), ny, nx
+
+
+def ref_grey_bytes():
+    """For the browser: the grey of the reference (in no channel) of the last compose, flipped for canvas, or None."""
+    g = REF_GREY.get('img')
+    return None if g is None else g[::-1].tobytes()
 
 
 def brightness_contrast(rgb, brightness=0, contrast=0):

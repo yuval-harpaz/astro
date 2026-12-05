@@ -276,12 +276,14 @@
     .bc-row .bc-val { width: 34px; text-align: right; font-size: 12px; color: #aaa; }
     #fill-edges.due { background: var(--accent); color: var(--bg); }
     #gain-row .lbl { width: 60px; flex: 0 0 auto; color: #aaa; white-space: nowrap; font-size: 13px; }
-    #gain-pad { display: grid; grid-template-columns: repeat(3, 38px); gap: 2px 3px; align-items: center; }
+    #gain-pad { display: grid; grid-template-columns: repeat(3, 38px) auto; gap: 2px 3px; align-items: center; }
     #gain-pad button { padding: 1px 0; font-size: 11px; line-height: 1.3; }
     #gain-pad .gv { text-align: center; font-size: 12px; font-weight: bold; line-height: 1.1; }
     #gain-pad .gv input { margin: 0 1px 0 0; width: 12px; height: 12px; vertical-align: -1px; }
     #gain-pad .gv small { display: block; font-weight: normal; font-size: 10px; color: #aaa; }
     #gain-pad .gv.r { color: var(--r); } #gain-pad .gv.g { color: var(--g); } #gain-pad .gv.b { color: var(--b); }
+    #ref-bg { margin-left: 3px; padding: 2px 6px; }
+    #ref-bg.on { background: var(--accent, #66fcf1); color: #0b0c10; }
     .gain-side { display: flex; align-items: center; gap: 4px; margin-left: 4px; }
     .gain-side input { width: 38px; }
     #gain-row { gap: 4px; }
@@ -561,9 +563,9 @@ off: the images as they are." class="lbl">MIRI bkg</label>
           <div class="row" id="gain-row" title="Color balance: ▲ / ▼ raise or lower a color by n%, then the image is scaled so its brightest color is white again (the balance changes, not the brightness). B balances: gives the three colors the same presence (their means, weighted by brightness, equal). R returns to the colors as designed (100%). The check boxes show or hide a color, e.g. to check the alignment of two colors (view only: Save keeps all colors). Re-processes the colors; included in the Local script.">
             <span class="lbl">Balance</span>
             <div id="gain-pad">
-              <button data-g="0,1" title="more red">▲</button><button data-g="1,1" title="more green">▲</button><button data-g="2,1" title="more blue">▲</button>
-              <label class="gv r" title="Show red (view only: Save keeps all colors)"><input type="checkbox" data-ch="0" checked>R<small id="gain-v0"></small></label><label class="gv g" title="Show green (view only: Save keeps all colors)"><input type="checkbox" data-ch="1" checked>G<small id="gain-v1"></small></label><label class="gv b" title="Show blue (view only: Save keeps all colors)"><input type="checkbox" data-ch="2" checked>B<small id="gain-v2"></small></label>
-              <button data-g="0,-1" title="less red">▼</button><button data-g="1,-1" title="less green">▼</button><button data-g="2,-1" title="less blue">▼</button>
+              <button data-g="0,1" title="more red">▲</button><button data-g="1,1" title="more green">▲</button><button data-g="2,1" title="more blue">▲</button><span></span>
+              <label class="gv r" title="Show red (view only: Save keeps all colors)"><input type="checkbox" data-ch="0" checked>R<small id="gain-v0"></small></label><label class="gv g" title="Show green (view only: Save keeps all colors)"><input type="checkbox" data-ch="1" checked>G<small id="gain-v1"></small></label><label class="gv b" title="Show blue (view only: Save keeps all colors)"><input type="checkbox" data-ch="2" checked>B<small id="gain-v2"></small></label><button id="ref-bg" class="ghost small" disabled title="The reference layer in grey behind the colors (where they are dark), when it is in no color: choose a Reference that is not checked as R, G or B. Grey = its stretch with factor 1 and the same limits and function. Instant; included in Save and the Local script.">ref</button>
+              <button data-g="0,-1" title="less red">▼</button><button data-g="1,-1" title="less green">▼</button><button data-g="2,-1" title="less blue">▼</button><span></span>
             </div>
             <div class="gain-side">
               <input type="number" id="gain-n" value="5" min="1" max="100" step="1" title="percent per click"><span class="hint">%</span>
@@ -618,12 +620,27 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       for (let v = 0; v < 256; v++) lut[v] = Math.floor((v - 127.5) * k + 127.5 + b * 1.28 + 0.5);
       return lut;
     }
-    function adjusted(on) {  // lastImage with brightness / contrast and hidden channels set to 0
-      const lut = bcLut();
-      if (!lut && on.every(Boolean)) return lastImage;
+    // Reference in grey behind the colors (ref_background in color_lab.py): refGrey from the last compose, when the
+    // reference is in no channel; refBg: the ref button
+    let refGrey = null, refBg = false;
+    const refBgOn = () => refBg && !!refGrey && !!lastImage && refGrey.length === lastImage.width * lastImage.height;
+    function adjusted(on) {  // lastImage with hidden channels set to 0, the reference behind, brightness / contrast
+      const lut = bcLut(), bg = refBgOn();
+      if (!lut && !bg && on.every(Boolean)) return lastImage;
       const px = new Uint8ClampedArray(lastImage.data);
-      for (let i = 0; i < px.length; i += 4) for (let ch = 0; ch < 3; ch++) px[i + ch] = on[ch] ? (lut ? lut[px[i + ch]] : px[i + ch]) : 0;
+      for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+        for (let ch = 0; ch < 3; ch++) if (!on[ch]) px[i + ch] = 0;
+        if (bg) {
+          const k = (255 - Math.max(px[i], px[i + 1], px[i + 2])) / 255 * refGrey[j];
+          for (let ch = 0; ch < 3; ch++) px[i + ch] = Math.round(px[i + ch] + k);
+        }
+        if (lut) for (let ch = 0; ch < 3; ch++) px[i + ch] = lut[px[i + ch]];
+      }
       return new ImageData(px, lastImage.width, lastImage.height);
+    }
+    function showRefBg() {
+      const b = $('ref-bg');
+      b.disabled = !refGrey; b.classList.toggle('on', refBg && !!refGrey);
     }
     function showChannels() {
       if (!lastImage) return;
@@ -710,6 +727,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         c.width = d.w; c.height = d.h;
         lastImage = new ImageData(d.rgba, d.w, d.h);
         if (d.gains) { gains = d.gains.map(Number); showGains(); }
+        refGrey = d.refGrey || null; showRefBg();
         showChannels();
         $('canvas-wrap').classList.add('has-image');
         if (sameSize) applyView(); else fitView();
@@ -1338,6 +1356,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       gains[ch] = Math.max(0.01, gains[ch] * (dir > 0 ? 1 + n : 1 - n));
       showGains(); if (hasImage) compose();
     });
+    $('ref-bg').onclick = () => { refBg = !refBg; showRefBg(); showChannels(); };
     $('gain-bal').onclick = () => { balanceNext = true; if (hasImage) compose(); };
     $('gain-reset').onclick = () => { const was = gainsOn(); gains = [1, 1, 1]; showGains(); if (was && hasImage) compose(); };
     for (const id of ['bright', 'contrast']) $(id).addEventListener('input', () => { showBC(); showChannels(); });
@@ -1407,6 +1426,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       $('nudge-n').value = $('nudge-n').defaultValue;
       if (bcVals().some(Boolean)) resetBC();
       if (gainsOn()) { gains = [1, 1, 1]; showGains(); changed = true; }
+      if (refBg) { refBg = false; showRefBg(); showChannels(); }
       $('gain-n').value = $('gain-n').defaultValue;
       showShifts(); showBlue(); updateChosen();
       if (changed && hasImage) compose();
@@ -1715,6 +1735,7 @@ OPTIONS = dict(
     layer_lims=${o.layer_lims ? '{' + Object.entries(o.layer_lims).map(([k, v]) => `${pyStr(k)}: [${v[0]}, ${v[1]}]`).join(', ') + '}' : 'None'},  # own limits of single filters, others use lims
     tame=${o.tame ? `[${pyStr(o.tame[0])}, ${pyStr(o.tame[1])}]` : 'None'},  # Excess: ['reduce' or 'whiten', filter or 'R' / 'G' / 'B'], None = off
     filters={${Object.entries(o.filters).map(([k, v]) => `${pyStr(k)}: [${pyStr(v[0])}, ${v[1]}]`).join(', ')}},  # file: [filter, wavelength nm]
+    ref_bg=${refBgOn() ? 'True' : 'False'},  # the reference (in no color) in grey behind the colors
     gains=${o.gains ? '[' + o.gains.join(', ') + ']' : 'None'},  # color balance: R, G, B gains (None = as designed), then scaled so the brightest color is white
     euclid=${o.euclid ? '{' + Object.entries(o.euclid).map(([k, v]) => `${pyStr(k)}: [${v.join(', ')}]`).join(', ') + '}' : 'None'},  # Euclid cutouts (CDS hips2fits, or ESA's map tiles for DR1): file: [RA, Dec, radius] in degrees
 )
