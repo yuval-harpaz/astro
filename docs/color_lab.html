@@ -1257,7 +1257,11 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       } else if ((lastOpts || {}).method === 'euclid') {
         cols = Object.fromEntries(files.map(f => [f, EUCLID_BLEND_RGB[euclidBand(f)] || [1, 1, 1]]));
       } else cols = Object.fromEntries(files.map(f => [f, [+lastSel.red.includes(f), +lastSel.green.includes(f), +lastSel.blue.includes(f)]]));
-      const css = (c) => { if (exact) return `rgb(${c.join(',')})`; const m = Math.max(...c) || 1; return `rgb(${c.map(v => Math.round(255 * (0.3 + 0.7 * v / m))).join(',')})`; };
+      // color balance: each color times its gain, scaled so the largest gain is 1 (as the image, whose brightest color is white)
+      const gmax = Math.max(...gains) || 1, gn = gains.map(v => v / gmax), balanced = gainsOn();
+      const gainCol = (c) => c.map((v, i) => v * gn[i]);
+      if (balanced) for (const f of files) cols[f] = gainCol(cols[f]);
+      const css = (c) => { if (exact) return `rgb(${c.map(Math.round).join(',')})`; const m = Math.max(...c) || 1; return `rgb(${c.map(v => Math.round(255 * (0.3 + 0.7 * v / m))).join(',')})`; };
       const waves = files.map(waveOf).filter(w => w > 0);
       const lin = specScale === 'lin';
       const wmin = Math.min(380, ...waves), wmax = Math.max(750, ...waves);
@@ -1275,7 +1279,8 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       for (let nm = 380; nm <= 750; nm += 10) stopsNm.push(nm);
       for (const nm of stopsNm.filter(v => v >= lo && v <= hi).sort((a, b) => a - b)) {
         const st = document.createElementNS(NS, 'stop');
-        st.setAttribute('offset', frac(nm)); st.setAttribute('stop-color', `rgb(${specColor(nm).join(',')})`); grad.appendChild(st);
+        const sc = exact && balanced ? gainCol(specColor(nm)).map(Math.round) : specColor(nm);  // natural: the bar is the colors used
+        st.setAttribute('offset', frac(nm)); st.setAttribute('stop-color', `rgb(${sc.join(',')})`); grad.appendChild(st);
       }
       defs.appendChild(grad);
       // filter labels, spread so they do not overlap
