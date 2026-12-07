@@ -2021,7 +2021,7 @@ def forget(keep, max_raw=8):
 DEFAULTS = dict(method='rgb', func='none', factor=2.0, lims=[0.03, 0.98], grey=True, shifts=None, ref=None, area=None,
                 subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None,
                 layer_lims=None, euclid=None, gains=None, balance=False, ref_bg=False)
-REF_GREY = {}  # 'img': uint8 (ny, nx) grey of the reference layer of the last compose when it is in no channel
+REF_GREY = {}  # 'img': uint8 (ny, nx) grey of the reference of the last compose when it is in no channel; 'cover': bool, color data there
 
 
 def ref_background(rgb8, grey8):
@@ -2395,11 +2395,10 @@ def compose_rgb(red, green, blue, **opts):
             lay = shift_layer(reproject_to(n, ref, align, (bx, by)), eff[n][0] - bx, eff[n][1] - by)
             covered |= np.isfinite(lay) & (lay != 0)
             del lay
-        g[covered] = 0
-        REF_GREY['img'] = g
+        REF_GREY['img'], REF_GREY['cover'] = g, covered  # limits from the whole reference; the page masks the view
         del g, covered
         if o['ref_bg']:
-            out = ref_background(out, REF_GREY['img'])
+            out = ref_background(out, np.where(REF_GREY['cover'], 0, REF_GREY['img']).astype(np.uint8))
             step(f'{short(ref)} (reference, in no color) in grey behind the colors')
 
     gc.collect()
@@ -2490,6 +2489,12 @@ def ref_grey_bytes():
     """For the browser: the grey of the reference (in no channel) of the last compose, flipped for canvas, or None."""
     g = REF_GREY.get('img')
     return None if g is None else g[::-1].tobytes()
+
+
+def ref_cover_bytes():
+    """For the browser: 1 where a color layer of the last compose has data (no grey there), flipped for canvas, or None."""
+    c = REF_GREY.get('cover')
+    return None if c is None else c[::-1].astype(np.uint8).tobytes()
 
 
 def brightness_contrast(rgb, brightness=0, contrast=0):

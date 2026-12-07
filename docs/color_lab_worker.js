@@ -587,12 +587,14 @@ self.onmessage = async (ev) => {
       const [refFactor, crval1, crval2, pixscale] = info.toJs(); info.destroy();
       const gb = cl.ref_grey_bytes();
       const refGrey = gb ? new Uint8Array(gb.toJs()) : null; if (gb) gb.destroy();
+      const cb = cl.ref_cover_bytes();
+      const refCover = cb ? new Uint8Array(cb.toJs()) : null; if (cb) cb.destroy();
       const gp = cl.LAST_GAINS; const gains = gp.toJs(); gp.destroy();
       const li = cl.layer_info();
       const layers = li.toJs({ dict_converter: Object.fromEntries }); li.destroy();
       const rgba = new Uint8ClampedArray(bytesProxy);  // copy out of WASM
       res.destroy();
-      self.postMessage({ type: 'image', id, w, h, rgba, ref, refFactor, pixscale, layers, gains, refGrey, crval: [crval1, crval2], ...memInfo() }, refGrey ? [rgba.buffer, refGrey.buffer] : [rgba.buffer]);
+      self.postMessage({ type: 'image', id, w, h, rgba, ref, refFactor, pixscale, layers, gains, refGrey, refCover, crval: [crval1, crval2], ...memInfo() }, [rgba.buffer, ...(refGrey ? [refGrey.buffer, refCover.buffer] : [])]);
     }
     else if (cmd === 'autoalign') {
       // nudges (arcsec) that line up the loaded layers' point sources with an anchor layer (color_lab.auto_align)
