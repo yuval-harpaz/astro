@@ -18,8 +18,51 @@
 </head>
 <body>
   <h1>Latest Nancy Grace Roman Space Telescope Data</h1>
-  <p id="meta">Level-3 mosaic tiles (WFI coadds) in <a href="https://mast.stsci.edu/">MAST</a>.
-  Updated 2026-12-07 18:36 UTC. Previews: NASA, STScI.</p>
-  <p>No Roman level-3 data released since 2026-12-02T18:30:00 UTC yet. This page updates every 20 minutes.</p>
+  <p id="meta">Level-3 mosaic tiles (WFI coadds) in <a href="https://mast.stsci.edu/">MAST</a>, one card per program with
+  up to 8 previews spread over its tiles. Checked every 20 minutes. Previews: NASA, STScI.</p>
+  <p id="summary"></p>
+  <div id="cards"></div>
+  <script>
+    const DL = 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/';
+    function parseCsv(text) {  // RFC 4180: quoted fields may hold commas, quotes ("") and newlines
+      const rows = []; let row = [], f = '', q = false;
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+        else if (c === '"') q = true;
+        else if (c === ',') { row.push(f); f = ''; }
+        else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+        else f += c;
+      }
+      if (f || row.length) { row.push(f); rows.push(row); }
+      const head = rows.shift() || [];
+      return rows.filter(r => r.length === head.length).map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])));
+    }
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    function card(r) {
+      const obs = r.observed_min === r.observed_max ? r.observed_min : `${r.observed_min} – ${r.observed_max}`;
+      const pos = r.ra ? `<br>Center (median of shown tiles): RA ${r.ra}, Dec ${r.dec}` : '';
+      const imgs = r.previews === '1'
+        ? r.thumbs.split(';').map(o => `<a href="${DL}${o}_preview.png" target="_blank" title="${esc(o)}"><img loading="lazy" src="${DL}${o}_preview.png" alt="${esc(o)}"></a>`).join('')
+        : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
+      return `<div class="rcard${r.calib === '1' ? ' calib' : ''}">
+        <h2>${esc(r.title)}</h2>
+        <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''} · ${r.tiles} level-3 tiles (skycells) ·
+        filters ${esc(r.filters.split(';').join(', '))}<br>Released ${r.first_release} – ${r.last_release} UTC · observed ${obs} UTC${pos}</p>
+        <div class="thumbs">${imgs}</div></div>`;
+    }
+    fetch('roman_latest.csv?t=' + Date.now()).then(r => r.text()).then(text => {
+      const rows = parseCsv(text), sci = rows.filter(r => r.calib !== '1'), cal = rows.filter(r => r.calib === '1');
+      if (!rows.length) {
+        document.getElementById('summary').textContent = 'No new Roman level-3 data in MAST yet (since 2026-12-02 18:30 UTC).';
+        return;
+      }
+      const n = rows.reduce((a, r) => a + Number(r.tiles), 0);
+      const last = rows.map(r => r.last_release).sort().pop();
+      document.getElementById('summary').textContent = `${n} tiles in ${rows.length} programs, latest release ${last} UTC.`;
+      document.getElementById('cards').innerHTML = sci.map(card).join('') + (cal.length
+        ? `<details><summary>Calibration and engineering programs (${cal.length})</summary>${cal.map(card).join('')}</details>` : '');
+    }).catch(() => { document.getElementById('summary').textContent = 'Could not load roman_latest.csv.'; });
+  </script>
 </body>
 </html>
