@@ -272,11 +272,15 @@ def fill_holes(img, size=5, n_iter=100):
     return img, n_holes0, it
 
 
-def fill_gaps(img, thin=15, n_iter=100):
+GAP_THIN = 15  # native pixels: narrower NaN gaps (dead rows, bad columns) are filled even where they run into the outside;
+# wider ones (the WFC3/UVIS and ACS chip gaps, ~30-50 pixels) stay missing, so grey missing paints them from the other colors
+
+
+def fill_gaps(img, thin=GAP_THIN, n_iter=100):
     """HST: missing data is NaN (no_data), and 0 or the minimum can be real (photon counting), so only NaN holes
     are filled: inside the footprint (data on both sides along the row and the column) and either not part of the
     outside (largest NaN cluster) or thinner than `thin` pixels (dead rows and bad columns, which can run into the
-    outside). Each iteration gives holes next to data the mean of their valid 3 x 3 neighbours, so a dead row gets
+    outside; `thin` is on the binned grid: GAP_THIN / block factor). Each iteration gives holes next to data the mean of their valid 3 x 3 neighbours, so a dead row gets
     the level of its surroundings instead of their brightest pixel. Returns img, holes, iterations."""
     nan = np.isnan(img)
     if not nan.any():
@@ -1729,7 +1733,8 @@ def _add(name, data, header_text, factor, fill, mask=None, bg=True):
         CRMASK.pop(name, None)
     if fill:
         t = time.time()
-        data, n, it = (fill_holes if os.path.basename(name).lower().startswith('jw') else fill_euclid_nisp if is_nisp(name) else fill_euclid if is_euclid(name) else fill_gaps)(data)
+        hst = lambda d: fill_gaps(d, thin=max(2, int(np.ceil(GAP_THIN / factor))))  # noqa: E731
+        data, n, it = (fill_holes if os.path.basename(name).lower().startswith('jw') else fill_euclid_nisp if is_nisp(name) else fill_euclid if is_euclid(name) else hst)(data)
         step(f'{short(name)}: fill holes, {n} hole pixels, {it} iterations, {time.time() - t:.1f}s')
     wcs = binned_wcs(header_text, factor)
     mode = bg_mode(bg)
