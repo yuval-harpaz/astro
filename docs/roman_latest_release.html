@@ -25,12 +25,12 @@
 <body>
   <h1>Latest Nancy Grace Roman Space Telescope Data</h1>
   <p id="meta">Roman WFI data released in <a href="https://mast.stsci.edu/">MAST</a> in the last 30 days, one card per
-  program and level, with up to 8 previews spread over its files. Updated every 6 hours.<br>
+  program, field and level, with up to 8 previews spread over its files. Updated every 6 hours.<br>
   Credit: NASA, STScI. Roman is a NASA mission managed by NASA Goddard; its data are processed and archived by STScI
   (the Roman Science Operations Center, MAST).</p>
   <div id="levels">
     <label title="Coadds of all exposures on fixed 4.6' sky tiles (skycells), north-aligned, long total exposures (thousands of seconds); names like r01060_p_v..._052m38x59y38_f158"><input type="checkbox" id="show3" checked> Level 3: mosaic tiles</label>
-    <label title="Single calibrated exposures of one detector, in its own orientation, hundreds of seconds; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2" checked> Level 2: single exposures</label>
+    <label title="Single calibrated exposures of one detector, in its own orientation, hundreds of seconds; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2"> Level 2: single exposures</label>
   </div>
   <p id="summary"></p>
   <div id="cards"></div>
@@ -53,7 +53,7 @@
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     function card(r) {
       const obs = r.observed_min === r.observed_max ? r.observed_min : `${r.observed_min} – ${r.observed_max}`;
-      const pos = r.ra ? `<br>Center: RA ${r.ra}, Dec ${r.dec}` : '';
+      const pos = r.ra ? `<br>Field ${esc(r.field)}, center RA ${r.ra}, Dec ${r.dec}` : '';
       const l3 = r.level === '3', exp = r.exptime_min === r.exptime_max ? r.exptime_min : `${r.exptime_min} – ${r.exptime_max}`;
       const what = l3 ? `${r.files} mosaic tiles (skycells)` : `${r.files} single exposures (one detector each)`;
       const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
@@ -71,9 +71,9 @@
       const lv = { '3': document.getElementById('show3').checked, '2': document.getElementById('show2').checked };
       // a program's level 3 card above its level 2 card; programs by latest release
       const last = {};
-      ALL.forEach(r => { const k = r.proposal_id + '|' + r.title; if (!last[k] || r.last_release > last[k]) last[k] = r.last_release; });
+      ALL.forEach(r => { const k = r.proposal_id + '|' + r.title + '|' + r.field; if (!last[k] || r.last_release > last[k]) last[k] = r.last_release; });
       const rows = ALL.filter(r => lv[r.level]).sort((a, b) => {
-        const ka = a.proposal_id + '|' + a.title, kb = b.proposal_id + '|' + b.title;
+        const ka = a.proposal_id + '|' + a.title + '|' + a.field, kb = b.proposal_id + '|' + b.title + '|' + b.field;
         return last[kb].localeCompare(last[ka]) || ka.localeCompare(kb) || b.level.localeCompare(a.level);
       });
       const sci = rows.filter(r => r.calib !== '1'), cal = rows.filter(r => r.calib === '1');

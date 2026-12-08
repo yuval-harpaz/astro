@@ -15,7 +15,7 @@ level-3 data, once MAST serves the files:
 Log: docs/bot_roman_posts.csv.
 
 Options: --since ISO (query from then instead of the state), --dry (csv only: no posts, no state change),
---mosaic KEY (make the mosaic of one row, e.g. "1060|CAR 169.2: ...", locally, no post), --no-bot.
+--mosaic KEY (make the mosaic of one row, "proposal_id|field|title", e.g. "1060|052m38|CAR 169.2: ...", locally, no post), --no-bot.
 """
 import argparse
 import datetime as dt
@@ -47,15 +47,17 @@ MAX_POSTS = 3  # announcements per run
 THUMBS = 8
 MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest the center
 MAX_SIDE = 3000  # mosaic pixels
+FIELD_DEG = 2.0  # level 2 joins a level-3 field of its program this close
+FIELD_LINK = 1.0  # degrees: level-3 projection regions of a program this close are one field
 TILE_STEP = 4800  # skycell spacing on the projection grid (5000-pixel cells, 200-pixel overlap)
 BSKY_LIMIT = 300
 CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'grism', 'straylight', 'stray light',
          'background', 'flat', 'alignment', 'attenuation', 'ice charac', 'spectrophotometric', 'persistence',
          'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
-COLUMNS = ['proposal_id', 'title', 'target', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
+COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
            'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews']
-KEY = ['proposal_id', 'title', 'target', 'level']
-LOG_COLUMNS = ['proposal_id', 'title', 'target', 'release', 'announce', 'mosaic']
+KEY = ['proposal_id', 'title', 'target', 'field', 'level']
+LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic']
 TFMT = '%Y-%m-%d %H:%M'
 
 
@@ -65,15 +67,23 @@ def log(msg):
 
 # ---------- MAST ----------
 def mast(params, pagesize=50000):
-    rows, page = [], 1
-    while True:
-        req = {'service': 'Mast.Caom.Filtered', 'format': 'json', 'pagesize': pagesize, 'page': page, 'params': params}
-        data = urllib.parse.urlencode({'request': json.dumps(req)}).encode()
-        r = json.load(urllib.request.urlopen(MAST, data, timeout=900))
-        rows += r['data']
-        if page >= r['paging'].get('pagesFiltered', 1) or not r['data']:
-            return pd.DataFrame(rows)
-        page += 1
+    """One request; MAST pages are not stable without a sort (rows repeat and others go missing), so a result that
+    does not fit in one page is fetched by release-time ranges instead (see query)."""
+    req = {'service': 'Mast.Caom.Filtered', 'format': 'json', 'pagesize': pagesize, 'page': 1, 'params': params}
+    data = urllib.parse.urlencode({'request': json.dumps(req)}).encode()
+    r = json.load(urllib.request.urlopen(MAST, data, timeout=900))
+    return pd.DataFrame(r['data']), r['paging'].get('rowsFiltered', len(r['data']))
+
+
+def mast_range(cols, filters, lo, hi, pagesize=50000):
+    """All rows with t_obs_release in (lo, hi], halving the range until each part fits in one page."""
+    df, n = mast({'columns': cols, 'filters': filters + [{'paramName': 't_obs_release', 'values': [{'min': lo, 'max': hi}]}]},
+                 pagesize)
+    if n <= len(df) or hi - lo < 1e-5:
+        return df
+    mid = (lo + hi) / 2
+    return pd.concat([mast_range(cols, filters, lo, mid, pagesize), mast_range(cols, filters, mid + 1e-9, hi, pagesize)],
+                     ignore_index=True)
 
 
 def query(since_mjd):
@@ -81,10 +91,9 @@ def query(since_mjd):
     cols = 'obs_id,proposal_id,proposal_pi,obs_title,target_name,calib_level,filters,t_exptime,t_obs_release,t_min,s_region'
     parts = []
     for lev in (3, 2):
-        df = mast({'columns': cols, 'filters': [
-            {'paramName': 'obs_collection', 'values': ['ROMAN']},
-            {'paramName': 'calib_level', 'values': [lev]},
-            {'paramName': 't_obs_release', 'values': [{'min': since_mjd + 1e-6, 'max': 99999}]}]})
+        df = mast_range(cols, [{'paramName': 'obs_collection', 'values': ['ROMAN']},
+                               {'paramName': 'calib_level', 'values': [lev]}], since_mjd + 1e-6, Time.now().mjd + 1)
+        df = df.drop_duplicates('obs_id') if len(df) else df
         log(f'level {lev}: {len(df)} released since {Time(since_mjd, format="mjd").iso[:16]}')
         parts.append(df)
     df = pd.concat(parts, ignore_index=True)
@@ -127,18 +136,62 @@ def downloadable(obs_id):
 
 
 # ---------- csv ----------
-def summarize(df):
+def grid_label(ra, dec):
+    """A field label in the style of the skycell projection regions (083m06) from a position."""
+    return f"{int(round(ra)) % 360:03d}{'p' if dec >= 0 else 'm'}{int(round(abs(dec))):02d}" if np.isfinite(ra) else 'unknown'
+
+
+def assign_fields(df, old):
+    """Field of each observation: level 3, the projection region of its skycell (083m06 in ..._083m06x47y63_f213);
+    level 2, the nearest level-3 field of the same program (this batch or the csv) within FIELD_DEG, else a label
+    from its own position. Programs with several fields (e.g. Orion and another pointing) get a card per field."""
+    c = np.array([center(r) for r in df['s_region']]) if len(df) else np.zeros((0, 2))
+    df = df.assign(ra=c[:, 0], dec=c[:, 1])
+    cell = df['obs_id'].map(cell_of)
+    df['field'] = [x[1] if x else '' for x in cell]
+    sep = lambda a, b: np.hypot(((a[0] - b[0] + 180) % 360 - 180) * np.cos(np.radians(a[1])), a[1] - b[1])
+    known = {}  # proposal_id: {field: (ra, dec)}, level-3 fields already in the csv
+    if len(old):
+        for _, r in old[old['level'].astype(int) == 3].iterrows():
+            if r['ra'] != '':
+                known.setdefault(r['proposal_id'], {})[r['field']] = (float(r['ra']), float(r['dec']))
+    # one field may straddle projection regions (Fornax A: 052m38 and 048m38): regions of a program closer than
+    # FIELD_LINK join the field of an earlier run, else the region with the most tiles names the field
+    l3 = df[(df['level'] == 3) & (df['field'] != '')]
+    for prop, gp in l3.groupby('proposal_id'):
+        regs = gp.groupby('field').agg(ra=('ra', 'median'), dec=('dec', 'median'), n=('obs_id', 'size')).sort_values('n', ascending=False)
+        name = {}
+        for reg, r in regs.iterrows():
+            pos = (r['ra'], r['dec'])
+            near = [f for f, p in known.get(prop, {}).items() if sep(pos, p) < FIELD_LINK]
+            near += [name[q] for q in name if sep(pos, tuple(regs.loc[q, ['ra', 'dec']])) < FIELD_LINK]
+            name[reg] = near[0] if near else reg
+            known.setdefault(prop, {}).setdefault(name[reg], pos)
+        df.loc[gp.index, 'field'] = gp['field'].map(name)
+    for i in np.nonzero(df['field'].values == '')[0]:
+        ra, dec, prop = df['ra'].iat[i], df['dec'].iat[i], df['proposal_id'].iat[i]
+        best, dmin = None, FIELD_DEG
+        for field, (fra, fdec) in known.get(prop, {}).items():
+            d = np.hypot(((ra - fra + 180) % 360 - 180) * np.cos(np.radians(dec)), dec - fdec) if np.isfinite(ra) else np.inf
+            if d < dmin:
+                best, dmin = field, d
+        df.iat[i, df.columns.get_loc('field')] = best or grid_label(ra, dec)
+    return df
+
+
+def summarize(df, old=None):
     """New observations -> one row per KEY (COLUMNS)."""
     rows = []
     t = lambda mjd: Time(float(mjd), format='mjd').datetime.strftime(TFMT)
-    for (prop, title, target, lev), g in df.groupby(['proposal_id', 'obs_title', 'target_name', 'level']):
+    df = assign_fields(df, old if old is not None else pd.DataFrame(columns=COLUMNS))
+    for (prop, title, target, field, lev), g in df.groupby(['proposal_id', 'obs_title', 'target_name', 'field', 'level']):
         g = g.sort_values('obs_id')
-        c = np.array([center(r) for r in g['s_region']])
+        c = g[['ra', 'dec']].to_numpy(float)
         ra, dec = np.nanmedian(c[:, 0]), np.nanmedian(c[:, 1])
         mid = g['obs_id'].iloc[int(np.nanargmin(np.hypot((c[:, 0] - ra) * np.cos(np.radians(dec)), c[:, 1] - dec)))] \
             if np.isfinite(c).all(1).any() else g['obs_id'].iloc[len(g) // 2]
         idx = np.unique(np.linspace(0, len(g) - 1, min(THUMBS, len(g))).round().astype(int))
-        rows.append(dict(proposal_id=prop, title=title, target=target, pi=g['proposal_pi'].iloc[0], level=int(lev),
+        rows.append(dict(proposal_id=prop, title=title, target=target, field=field, pi=g['proposal_pi'].iloc[0], level=int(lev),
                          calib=int(is_calib(title)), files=len(g), filters=';'.join(sorted(set(g['filters']))),
                          exptime_min=round(float(g['t_exptime'].min()), 1), exptime_max=round(float(g['t_exptime'].max()), 1),
                          first_release=t(g['t_obs_release'].min()), last_release=t(g['t_obs_release'].max()),
@@ -156,7 +209,7 @@ def merge(old, new):
     if not len(new):
         return old
     old = old.copy()
-    for c in ('proposal_id', 'title', 'target'):
+    for c in ('proposal_id', 'title', 'target', 'field'):
         old[c] = old[c].fillna('').astype(str)
     old['level'] = old['level'].astype(int)
     both = pd.concat([old, new], ignore_index=True)
@@ -175,7 +228,7 @@ def merge(old, new):
 
 def read_csv():
     if os.path.isfile(CSV) and os.path.getsize(CSV):
-        df = pd.read_csv(CSV, dtype={'proposal_id': str, 'title': str, 'target': str, 'pi': str}, keep_default_na=False)
+        df = pd.read_csv(CSV, dtype={'proposal_id': str, 'title': str, 'target': str, 'field': str, 'pi': str}, keep_default_na=False)
         if list(df.columns) == COLUMNS:
             return df
     return pd.DataFrame(columns=COLUMNS)
@@ -434,10 +487,12 @@ def read_log():
 
 def tiles_of(row):
     """Level-3 obs_id, ra, dec of a csv row's program (all its tiles, from MAST)."""
-    df = mast({'columns': 'obs_id,s_region,obs_title,target_name', 'filters': [
+    df = mast_range('obs_id,s_region,obs_title,target_name', [
         {'paramName': 'obs_collection', 'values': ['ROMAN']}, {'paramName': 'calib_level', 'values': [3]},
-        {'paramName': 'proposal_id', 'values': [str(row['proposal_id'])]}]})
-    df = df[(df['obs_title'].fillna('') == row['title']) & (df['target_name'].fillna('') == row['target'])]
+        {'paramName': 'proposal_id', 'values': [str(row['proposal_id'])]}], 0, Time.now().mjd + 1)
+    df = df.drop_duplicates('obs_id') if len(df) else df
+    df = df[(df['obs_title'].fillna('') == row['title']) & (df['target_name'].fillna('') == row['target']) &
+            df['obs_id'].str.contains(f"_{row['field']}x", regex=False)]
     c = np.array([center(r) for r in df['s_region']]) if len(df) else np.zeros((0, 2))
     return pd.DataFrame({'obs_id': df['obs_id'].values, 'ra': c[:, 0] if len(c) else [], 'dec': c[:, 1] if len(c) else []})
 
@@ -457,14 +512,14 @@ def run_bot(csv, previews):
         log('previews not downloadable yet: no posts')
         return
     lg = read_log()
-    done = set(zip(lg['proposal_id'], lg['title'], lg['target'])) if len(lg) else set()
+    done = set(zip(lg['proposal_id'], lg['title'], lg['target'], lg['field'])) if len(lg) else set()
     now = dt.datetime.utcnow()
     cand = csv[(csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)]
     cand = cand[[now - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=ANNOUNCE_DAYS) for t in cand['last_release']]]
-    cand = cand[[(p, t, g) not in done for p, t, g in zip(cand['proposal_id'], cand['title'], cand['target'])]]
+    cand = cand[[k not in done for k in zip(cand['proposal_id'], cand['title'], cand['target'], cand['field'])]]
     client = None
     for _, row in cand.sort_values('last_release').head(MAX_POSTS).iterrows():
-        rec = {'proposal_id': row['proposal_id'], 'title': row['title'], 'target': row['target'],
+        rec = {'proposal_id': row['proposal_id'], 'title': row['title'], 'target': row['target'], 'field': row['field'],
                'release': row['last_release'], 'announce': '', 'mosaic': ''}
         try:
             client = client or bsky()
@@ -518,12 +573,12 @@ def main():
     ap.add_argument('--since', help='query releases after this UTC time (ISO) instead of the state')
     ap.add_argument('--dry', action='store_true', help='write the csv only: no posts, no state change')
     ap.add_argument('--no-bot', action='store_true')
-    ap.add_argument('--mosaic', help='make the mosaic of the csv row "proposal_id|title" locally (no post)')
+    ap.add_argument('--mosaic', help='make the mosaic of the csv row "proposal_id|field|title" locally (no post)')
     a = ap.parse_args()
     if a.mosaic:
-        prop, title = a.mosaic.split('|', 1)
+        prop, field, title = a.mosaic.split('|', 2)
         csv = read_csv()
-        row = csv[(csv['proposal_id'] == prop) & (csv['title'] == title) & (csv['level'].astype(int) == 3)].iloc[0]
+        row = csv[(csv['proposal_id'] == prop) & (csv['field'] == field) & (csv['title'] == title) & (csv['level'].astype(int) == 3)].iloc[0]
         path, size, text, alt = make_mosaic(row)
         print(path, size, '\n', text, '\n', alt)
         return
@@ -531,7 +586,8 @@ def main():
     now = Time.now()
     since = Time(a.since).mjd if a.since else state.get('last_mjd', (now - KEEP_DAYS).mjd)
     new = query(since)
-    csv = merge(read_csv(), summarize(new) if len(new) else pd.DataFrame(columns=COLUMNS))
+    old = read_csv()
+    csv = merge(old, summarize(new, old) if len(new) else pd.DataFrame(columns=COLUMNS))
     keep = [now.datetime - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=KEEP_DAYS) for t in csv['last_release']]
     csv = csv[keep] if len(csv) else csv
     previews = bool(state.get('previews'))
