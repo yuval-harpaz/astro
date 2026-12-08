@@ -70,7 +70,7 @@ for calib in [False, True]:
         new_date = astropy.time.Time(tbl['t_obs_release'].iloc[0], format='mjd').utc.iso
         page = '<!DOCTYPE html><!newest: '+new_date+'>\n<html>\n<head>\n' \
                '  <link rel="stylesheet" href="styles.css">' \
-               '  <title>JWST latest release</title></title><link rel="icon" type="image/x-icon" href="camelfav.ico" />\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n</head>\n<body>'
+               '  <title>JWST latest release</title></title><link rel="icon" type="image/x-icon" href="camelfav.ico" />\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n<script src="nav.js" defer></script>\n</head>\n<body>'
         page = page + '<h1>JWST ' + tit + ' images by release date (' + str(n) + ' days)</h1>'
         # add = '<a href="https://github.com/yuval-harpaz/astro/blob/main/ngc.csv" target="_blank"> table</a>\n    '
         add = download + other
@@ -229,7 +229,7 @@ for calib in [False, True]:
         tbl = table[~calibration]
         other = '. see also <a href="https://yuval-harpaz.github.io/astro/downloads_by_date_calib.html" target="_blank">calibration images</a>'
     if len(tbl) > 0:
-        page = '<!DOCTYPE html>\n<html>\n<head>\n  <title>JWST latest release</title></title><link rel="icon" type="image/x-icon" href="camelfav.ico" />\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n</head>\n<body>'
+        page = '<!DOCTYPE html>\n<html>\n<head>\n  <title>JWST latest release</title></title><link rel="icon" type="image/x-icon" href="camelfav.ico" />\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n<script src="nav.js" defer></script>\n</head>\n<body>'
         page = page + '<h1>JWST ' + tit + ' images by release date (' + str(n) + \
                 ' days)</h1><h2>by <a href="https://twitter.com/yuvharpaz" target="_blank">@yuvharpaz</a>, <a href="https://github.com/yuval-harpaz/astro/blob/main/astro_jwst_news_ndays.py" target="_blank"> code</a>' + other + '<br>'
         date_prev = ''

@@ -1823,7 +1823,7 @@ def last_n_days(n=3, html=True, products=False):
         suf = ''
     if html:
         if len(table) > 0:
-            page = '<!DOCTYPE html>\n<html>\n<head>\n  <title>Image Display Example</title>\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n</head>\n<body>'
+            page = '<!DOCTYPE html>\n<html>\n<head>\n  <title>Image Display Example</title>\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n<script src="nav.js" defer></script>\n</head>\n<body>'
             for iimg in range(len(table)):
                 if products:
                     jpg = table['productFilename'][iimg].replace('_i2d.fits', '_i2d.jpg')
@@ -1857,7 +1857,7 @@ def last_100(html=True, products=False):
 
     if html:
         if len(table) > 0:
-            page = '<!DOCTYPE html>\n<html>\n<head>\n  <title>Image Display Example</title>\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n</head>\n<body>'
+            page = '<!DOCTYPE html>\n<html>\n<head>\n  <title>Image Display Example</title>\n  <style>\n   img {\n      max-width: 19vw; /* Limit image width to P% of viewport width */\n      height: auto; /* Maintain aspect ratio */\n    }\n  </style>\n<script src="nav.js" defer></script>\n</head>\n<body>'
             for iimg in range(len(table)):
                 if products:
                     jpg = table['productFilename'][iimg].replace('_i2d.fits', '_i2d.jpg')

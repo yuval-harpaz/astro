@@ -240,7 +240,7 @@ def ngc_html():
                'img {\n      ' \
                    'max-width: ' + vw + 'vmin;\n      ' \
                    'height: auto;\n    }\n    ' \
-               '</style>\n</head>\n<body><div class="container">'
+               '</style>\n<script src="nav.js" defer></script>\n</head>\n<body><div class="container">'
         page = page + '<h1>JWST images of NGC objects, from latest to oldest release</h1>' \
                       'Preview images are the bluest (shortest wavelength)<br>'
         add = '<a href="https://github.com/yuval-harpaz/astro/blob/main/ngc.csv" target="_blank"> table</a>\n    '
@@ -273,7 +273,7 @@ def ngc_html_thumb(path2astro='/home/innereye/astro/'):
     page += meta
     page = page + '<link rel="stylesheet" href="blackstyle.css">' \
            '<title>JWST NGC color images</title></title><link rel="icon" type="image/x-icon" href="camelfav.ico" />\n  '
-    page += '\n</head>\n<body><div class="container">'
+    page += '\n<script src="nav.js" defer></script>\n</head>\n<body><div class="container">'
     page = page + '<h1>A preview of JWST images of NGC objects, automatically colored using available filters</h1>' \
                   'Image triplets are NIRCam, NIRCam+MIRI, MIRI.  For NIRCam+MIRI images red = MIRI. The point is to make a fast, automatic process with fixed parameters. No manual touch, so alignment issues are expected.<br>'
     add = '<a href="https://github.com/yuval-harpaz/astro/blob/main/ngc.csv" target="_blank"> table</a>\n    '
