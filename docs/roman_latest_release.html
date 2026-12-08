@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Latest Roman Data</title>
+  <link rel="icon" type="image/jpeg" href="roman_icon.jpeg">
   <link rel="stylesheet" href="styles2025.css">
   <style>
     .rcard { box-shadow: 0 0 10px #d4a72c; border-radius: 8px; padding: 12px 16px; margin: 16px 0; background: rgba(31, 40, 51, 0.8); }
@@ -14,14 +15,23 @@
     .wait { font-style: italic; color: #c0c0c0; }
     summary { cursor: pointer; font-size: 1.1em; margin: 20px 0 8px; }
     #meta { color: #c0c0c0; font-style: italic; }
+    #levels { background: rgba(31, 40, 51, 0.8); padding: 10px 15px; border-radius: 8px; display: flex; gap: 20px; flex-wrap: wrap; }
+    #levels label { cursor: pointer; }
+    .lvl { display: inline-block; font-size: 0.8em; padding: 1px 7px; border-radius: 4px; margin-right: 6px; vertical-align: middle; }
+    .lvl3 { background: #d4a72c; color: #0b0c10; }
+    .lvl2 { background: #5b7fa6; color: #fff; }
   </style>
 </head>
 <body>
   <h1>Latest Nancy Grace Roman Space Telescope Data</h1>
-  <p id="meta">Level-3 mosaic tiles (WFI coadds) in <a href="https://mast.stsci.edu/">MAST</a>, one card per program with
-  up to 8 previews spread over its tiles. Checked every 20 minutes.<br>
+  <p id="meta">Roman WFI data released in <a href="https://mast.stsci.edu/">MAST</a> in the last 30 days, one card per
+  program and level, with up to 8 previews spread over its files. Updated every 6 hours.<br>
   Credit: NASA, STScI. Roman is a NASA mission managed by NASA Goddard; its data are processed and archived by STScI
   (the Roman Science Operations Center, MAST).</p>
+  <div id="levels">
+    <label title="Coadds of all exposures on fixed 4.6' sky tiles (skycells), north-aligned, long total exposures (thousands of seconds); names like r01060_p_v..._052m38x59y38_f158"><input type="checkbox" id="show3" checked> Level 3: mosaic tiles</label>
+    <label title="Single calibrated exposures of one detector, in its own orientation, hundreds of seconds; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2" checked> Level 2: single exposures</label>
+  </div>
   <p id="summary"></p>
   <div id="cards"></div>
   <script>
@@ -43,28 +53,44 @@
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     function card(r) {
       const obs = r.observed_min === r.observed_max ? r.observed_min : `${r.observed_min} – ${r.observed_max}`;
-      const pos = r.ra ? `<br>Center (median of shown tiles): RA ${r.ra}, Dec ${r.dec}` : '';
+      const pos = r.ra ? `<br>Center: RA ${r.ra}, Dec ${r.dec}` : '';
+      const l3 = r.level === '3', exp = r.exptime_min === r.exptime_max ? r.exptime_min : `${r.exptime_min} – ${r.exptime_max}`;
+      const what = l3 ? `${r.files} mosaic tiles (skycells)` : `${r.files} single exposures (one detector each)`;
+      const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
       const imgs = r.previews === '1'
         ? r.thumbs.split(';').map(o => `<a href="${DL}${o}_preview.png" target="_blank" title="${esc(o)}"><img loading="lazy" src="${DL}${o}_preview.png" alt="${esc(o)}"></a>`).join('')
         : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
       return `<div class="rcard${r.calib === '1' ? ' calib' : ''}">
-        <h2>${esc(r.title)}</h2>
-        <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''} · ${r.tiles} level-3 tiles (skycells) ·
-        filters ${esc(r.filters.split(';').join(', '))}<br>Released ${r.first_release} – ${r.last_release} UTC · observed ${obs} UTC${pos}</p>
+        <h2><span class="lvl lvl${r.level}">Level ${r.level}</span>${esc(r.title)}</h2>
+        <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''}${target} · ${what} ·
+        filters ${esc(r.filters.split(';').join(', '))} · exposure ${exp} s<br>Released ${r.first_release} – ${r.last_release} UTC · observed ${obs} UTC${pos}</p>
         <div class="thumbs">${imgs}</div></div>`;
     }
-    fetch('roman_latest.csv?t=' + Date.now()).then(r => r.text()).then(text => {
-      const rows = parseCsv(text), sci = rows.filter(r => r.calib !== '1'), cal = rows.filter(r => r.calib === '1');
-      if (!rows.length) {
-        document.getElementById('summary').textContent = 'No new Roman level-3 data in MAST yet (since 2026-12-02 18:30 UTC).';
-        return;
-      }
-      const n = rows.reduce((a, r) => a + Number(r.tiles), 0);
-      const last = rows.map(r => r.last_release).sort().pop();
-      document.getElementById('summary').textContent = `${n} tiles in ${rows.length} programs, latest release ${last} UTC.`;
+    let ALL = [];
+    function show() {
+      const lv = { '3': document.getElementById('show3').checked, '2': document.getElementById('show2').checked };
+      // a program's level 3 card above its level 2 card; programs by latest release
+      const last = {};
+      ALL.forEach(r => { const k = r.proposal_id + '|' + r.title; if (!last[k] || r.last_release > last[k]) last[k] = r.last_release; });
+      const rows = ALL.filter(r => lv[r.level]).sort((a, b) => {
+        const ka = a.proposal_id + '|' + a.title, kb = b.proposal_id + '|' + b.title;
+        return last[kb].localeCompare(last[ka]) || ka.localeCompare(kb) || b.level.localeCompare(a.level);
+      });
+      const sci = rows.filter(r => r.calib !== '1'), cal = rows.filter(r => r.calib === '1');
+      const progs = new Set(rows.map(r => r.proposal_id + '|' + r.title)).size;
+      const n3 = rows.filter(r => r.level === '3').reduce((a, r) => a + Number(r.files), 0);
+      const n2 = rows.filter(r => r.level === '2').reduce((a, r) => a + Number(r.files), 0);
+      const newest = rows.map(r => r.last_release).sort().pop();
+      document.getElementById('summary').textContent = rows.length
+        ? [lv['3'] ? `${n3} mosaic tiles` : '', lv['2'] ? `${n2} single exposures` : ''].filter(Boolean).join(' and ') +
+          ` in ${progs} programs, latest release ${newest} UTC.`
+        : (ALL.length ? 'Nothing at the chosen levels.' : 'No Roman data released in MAST in the last 30 days.');
       document.getElementById('cards').innerHTML = sci.map(card).join('') + (cal.length
-        ? `<details><summary>Calibration and engineering programs (${cal.length})</summary>${cal.map(card).join('')}</details>` : '');
-    }).catch(() => { document.getElementById('summary').textContent = 'Could not load roman_latest.csv.'; });
+        ? `<details><summary>Calibration and engineering programs (${new Set(cal.map(r => r.proposal_id + '|' + r.title)).size})</summary>${cal.map(card).join('')}</details>` : '');
+    }
+    ['show3', 'show2'].forEach(id => document.getElementById(id).addEventListener('change', show));
+    fetch('roman_latest.csv?t=' + Date.now()).then(r => r.text()).then(text => { ALL = parseCsv(text); show(); })
+      .catch(() => { document.getElementById('summary').textContent = 'Could not load roman_latest.csv.'; });
   </script>
 </body>
 </html>

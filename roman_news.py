@@ -1,0 +1,543 @@
+"""Roman (WFI) news: docs/roman_latest.csv for docs/roman_latest_release.html, and the astrobotroman Bluesky bot.
+
+Runs in .github/workflows/roman_news.yml every 6 hours.
+
+CSV: MAST (CAOM, obs_collection ROMAN) level 2 (single exposures: one detector, its own orientation, hundreds of s)
+and level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s) released since the last run
+(docs/roman_state.json), merged into one row per program / title / target / level, rows kept for KEEP_DAYS.
+
+Bot (needs BWORD_ROMAN; handle BNDL_ROMAN or astrobotroman.bsky.social), for new non-calibration programs with
+level-3 data, once MAST serves the files:
+  1. an announcement with the preview of the middle tile,
+  2. a separate post: a color mosaic stitched from the level-3 coadds. Only the 'data' array of each coadd is fetched
+     (HTTP ranges: ~1/5 of the file), block-averaged at once and pasted by its pixel offset on the shared skycell grid
+     (no reprojection), at most MAX_TILES tiles per filter and MAX_SIDE pixels; nothing large is kept or committed.
+Log: docs/bot_roman_posts.csv.
+
+Options: --since ISO (query from then instead of the state), --dry (csv only: no posts, no state change),
+--mosaic KEY (make the mosaic of one row, e.g. "1060|CAR 169.2: ...", locally, no post), --no-bot.
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+import warnings
+
+import numpy as np
+import pandas as pd
+from astropy.time import Time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CSV = os.path.join(HERE, 'docs', 'roman_latest.csv')
+STATE = os.path.join(HERE, 'docs', 'roman_state.json')
+LOG = os.path.join(HERE, 'docs', 'bot_roman_posts.csv')
+OUT = os.path.join(HERE, 'data', 'tmp', 'roman_bot')
+PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
+MAST = 'https://mast.stsci.edu/api/v0/invoke'
+DOWNLOAD = os.environ.get('ROMAN_DOWNLOAD', 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/')
+HANDLE = 'astrobotroman.bsky.social'
+CREDIT = 'Credit: NASA, STScI.'
+KEEP_DAYS = 30
+ANNOUNCE_DAYS = 3  # announce programs with level-3 data released this recently (no flood after a pause)
+MAX_POSTS = 3  # announcements per run
+THUMBS = 8
+MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest the center
+MAX_SIDE = 3000  # mosaic pixels
+TILE_STEP = 4800  # skycell spacing on the projection grid (5000-pixel cells, 200-pixel overlap)
+BSKY_LIMIT = 300
+CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'grism', 'straylight', 'stray light',
+         'background', 'flat', 'alignment', 'attenuation', 'ice charac', 'spectrophotometric', 'persistence',
+         'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
+COLUMNS = ['proposal_id', 'title', 'target', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
+           'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews']
+KEY = ['proposal_id', 'title', 'target', 'level']
+LOG_COLUMNS = ['proposal_id', 'title', 'target', 'release', 'announce', 'mosaic']
+TFMT = '%Y-%m-%d %H:%M'
+
+
+def log(msg):
+    print(f'{dt.datetime.utcnow():%H:%M:%S}  {msg}', flush=True)
+
+
+# ---------- MAST ----------
+def mast(params, pagesize=50000):
+    rows, page = [], 1
+    while True:
+        req = {'service': 'Mast.Caom.Filtered', 'format': 'json', 'pagesize': pagesize, 'page': page, 'params': params}
+        data = urllib.parse.urlencode({'request': json.dumps(req)}).encode()
+        r = json.load(urllib.request.urlopen(MAST, data, timeout=900))
+        rows += r['data']
+        if page >= r['paging'].get('pagesFiltered', 1) or not r['data']:
+            return pd.DataFrame(rows)
+        page += 1
+
+
+def query(since_mjd):
+    """Level 2 and 3 Roman observations released after since_mjd (MJD)."""
+    cols = 'obs_id,proposal_id,proposal_pi,obs_title,target_name,calib_level,filters,t_exptime,t_obs_release,t_min,s_region'
+    parts = []
+    for lev in (3, 2):
+        df = mast({'columns': cols, 'filters': [
+            {'paramName': 'obs_collection', 'values': ['ROMAN']},
+            {'paramName': 'calib_level', 'values': [lev]},
+            {'paramName': 't_obs_release', 'values': [{'min': since_mjd + 1e-6, 'max': 99999}]}]})
+        log(f'level {lev}: {len(df)} released since {Time(since_mjd, format="mjd").iso[:16]}')
+        parts.append(df)
+    df = pd.concat(parts, ignore_index=True)
+    if len(df):
+        for c in ('proposal_id', 'obs_title', 'target_name', 'proposal_pi', 'filters'):
+            df[c] = df[c].fillna('').astype(str)
+        df['level'] = df['calib_level'].astype(int)
+    return df
+
+
+def center(region):
+    """Mean of the polygon vertices of an s_region (RA, Dec degrees), or (nan, nan)."""
+    try:
+        nums = [float(x) for x in str(region).replace('POLYGON', ' ').replace('ICRS', ' ').split()]
+        ra, dec = np.array(nums[0::2]), np.array(nums[1::2])
+        if ra.max() - ra.min() > 180:
+            ra = np.where(ra > 180, ra - 360, ra)
+        return float(np.mean(ra) % 360), float(np.mean(dec))
+    except (ValueError, IndexError):
+        return np.nan, np.nan
+
+
+def is_calib(title):
+    t = title.lower()
+    return any(k in t for k in CALIB)
+
+
+def preview_url(obs_id):
+    return DOWNLOAD + obs_id + '_preview.png'
+
+
+def downloadable(obs_id):
+    try:
+        req = urllib.request.Request(preview_url(obs_id), headers={'Range': 'bytes=0-15'})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read(8).startswith(b'\x89PNG')
+    except Exception as e:
+        log(f'preview not downloadable ({e})')
+        return False
+
+
+# ---------- csv ----------
+def summarize(df):
+    """New observations -> one row per KEY (COLUMNS)."""
+    rows = []
+    t = lambda mjd: Time(float(mjd), format='mjd').datetime.strftime(TFMT)
+    for (prop, title, target, lev), g in df.groupby(['proposal_id', 'obs_title', 'target_name', 'level']):
+        g = g.sort_values('obs_id')
+        c = np.array([center(r) for r in g['s_region']])
+        ra, dec = np.nanmedian(c[:, 0]), np.nanmedian(c[:, 1])
+        mid = g['obs_id'].iloc[int(np.nanargmin(np.hypot((c[:, 0] - ra) * np.cos(np.radians(dec)), c[:, 1] - dec)))] \
+            if np.isfinite(c).all(1).any() else g['obs_id'].iloc[len(g) // 2]
+        idx = np.unique(np.linspace(0, len(g) - 1, min(THUMBS, len(g))).round().astype(int))
+        rows.append(dict(proposal_id=prop, title=title, target=target, pi=g['proposal_pi'].iloc[0], level=int(lev),
+                         calib=int(is_calib(title)), files=len(g), filters=';'.join(sorted(set(g['filters']))),
+                         exptime_min=round(float(g['t_exptime'].min()), 1), exptime_max=round(float(g['t_exptime'].max()), 1),
+                         first_release=t(g['t_obs_release'].min()), last_release=t(g['t_obs_release'].max()),
+                         observed_min=t(g['t_min'].min()), observed_max=t(g['t_min'].max()),
+                         ra='' if np.isnan(ra) else round(ra, 5), dec='' if np.isnan(dec) else round(dec, 5),
+                         middle=mid, thumbs=';'.join(g['obs_id'].iloc[idx]), previews=0))
+    return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def merge(old, new):
+    """Add the new rows to the csv rows with the same KEY: counts add up, ranges widen, the first thumbs and middle
+    tile stay (the field's center does not move much as more tiles arrive)."""
+    if not len(old):
+        return new
+    if not len(new):
+        return old
+    old = old.copy()
+    for c in ('proposal_id', 'title', 'target'):
+        old[c] = old[c].fillna('').astype(str)
+    old['level'] = old['level'].astype(int)
+    both = pd.concat([old, new], ignore_index=True)
+    out = []
+    for _, g in both.groupby(KEY, sort=False):
+        r = g.iloc[0].to_dict()
+        if len(g) > 1:
+            r['files'] = int(g['files'].astype(int).sum())
+            r['filters'] = ';'.join(sorted(set(';'.join(g['filters'].astype(str)).split(';')) - {''}))
+            for c, f in (('exptime_min', min), ('first_release', min), ('observed_min', min),
+                         ('exptime_max', max), ('last_release', max), ('observed_max', max)):
+                r[c] = f(g[c])
+        out.append(r)
+    return pd.DataFrame(out, columns=COLUMNS)
+
+
+def read_csv():
+    if os.path.isfile(CSV) and os.path.getsize(CSV):
+        df = pd.read_csv(CSV, dtype={'proposal_id': str, 'title': str, 'target': str, 'pi': str}, keep_default_na=False)
+        if list(df.columns) == COLUMNS:
+            return df
+    return pd.DataFrame(columns=COLUMNS)
+
+
+def read_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+# ---------- coadds ----------
+def _get(url, a, b):
+    req = urllib.request.Request(url, headers={'Range': f'bytes={a}-{b}'})
+    with urllib.request.urlopen(req, timeout=600) as r:
+        if r.status != 206:
+            raise IOError('no range support')
+        return r.read()
+
+
+def read_coadd(url, path):
+    """(data float32, wcsinfo dict, bytes downloaded) of a level-3 coadd. With HTTP ranges, only the tree, the block
+    headers and the data block are fetched into a sparse local copy (the arrays are lz4-compressed, so a block is the
+    smallest piece); else the whole file."""
+    import asdf
+    warnings.simplefilter('ignore')  # Roman tags without roman_datamodels: plain dicts are enough here
+    got = 0
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'Range': 'bytes=0-0'}), timeout=120) as r:
+            size = int(r.headers['Content-Range'].split('/')[-1])
+        tail = _get(url, max(0, size - 65536), size - 1)
+        offs = [int(x) for x in re.findall(rb'^- (\d+)', tail[tail.rfind(b'#ASDF BLOCK INDEX'):], re.M)]
+        head = _get(url, 0, offs[0] - 1)
+        got = len(tail) + len(head)
+        with open(path, 'wb') as f:
+            f.truncate(size)
+            f.write(head)
+            f.seek(size - len(tail))
+            f.write(tail)
+            for o in offs:  # asdf checks the block headers against the index
+                h = _get(url, o, o + 63)
+                got += len(h)
+                f.seek(o)
+                f.write(h)
+        with asdf.open(path, lazy_load=True, memmap=False, validate_checksums=False) as af:
+            src = af['roman']['data']._source
+        end = (offs + [size - len(tail)])[src + 1]
+        blk = _get(url, offs[src], end - 1)
+        got += len(blk)
+        with open(path, 'r+b') as f:
+            f.seek(offs[src])
+            f.write(blk)
+    except (IOError, ValueError, IndexError, KeyError, AttributeError) as e:
+        log(f'  range read failed ({e}): whole file')
+        with urllib.request.urlopen(url, timeout=1800) as r, open(path, 'wb') as f:
+            while True:
+                b = r.read(1 << 24)
+                if not b:
+                    break
+                f.write(b)
+                got += len(b)
+    with asdf.open(path, lazy_load=True, memmap=False, validate_checksums=False) as af:
+        data = np.array(af['roman']['data'], np.float32)
+        info = dict(af['roman']['meta']['wcsinfo'])
+    os.remove(path)
+    return data, info, got
+
+
+def block_mean(a, f):
+    ny, nx = a.shape
+    py, px = -ny % f, -nx % f
+    a = np.pad(a, ((0, py), (0, px)), constant_values=np.nan)
+    b = a.reshape((ny + py) // f, f, (nx + px) // f, f)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        return np.nanmean(b, (1, 3)).astype(np.float32)
+
+
+def cell_of(obs_id):
+    """r01060_p_v01001001003001_052m38x59y38_f158 -> ('v01001001003001', '052m38', 59, 38, 'f158')."""
+    m = re.search(r'_(v\d+)_(\d{3}[pm]\d\d)x(\d+)y(\d+)_(f\d+)', obs_id)
+    return (m.group(1), m.group(2), int(m.group(3)), int(m.group(4)), m.group(5)) if m else None
+
+
+def choose_tiles(tiles):
+    """tiles: DataFrame obs_id, ra, dec of one program's level-3 data. -> {filter: [obs_id]}, projection region,
+    block factor. One projection region (the most common), per tile and filter one visit (the filter's most common),
+    at most MAX_TILES per filter nearest the center."""
+    c = tiles['obs_id'].map(cell_of)
+    t = tiles[c.notna()].assign(visit=c.str[0], region=c.str[1], cx=c.str[2], cy=c.str[3], filt=c.str[4])
+    region = t['region'].value_counts().index[0]
+    t = t[t['region'] == region]
+    cx, cy = t['cx'].median(), t['cy'].median()
+    out = {}
+    for filt, g in t.groupby('filt'):
+        g = g[g['visit'] == g['visit'].value_counts().index[0]]
+        g = g.assign(d=np.hypot(g['cx'] - cx, g['cy'] - cy)).sort_values('d').head(MAX_TILES)
+        out[filt] = list(g['obs_id'])
+    used = t[t['obs_id'].isin(sum(out.values(), []))]
+    span = max(used['cx'].max() - used['cx'].min(), used['cy'].max() - used['cy'].min()) + 1
+    span_px = span * TILE_STEP + 200
+    f = next(d for d in range(2, TILE_STEP + 1) if TILE_STEP % d == 0 and span_px / d <= MAX_SIDE)
+    return out, region, f
+
+
+def mosaic(obs_ids, f):
+    """Stitch level-3 coadds of one filter and projection region: each block-averaged by f and pasted at its pixel
+    offset on the region's grid (u = x - x_ref, the same for all its tiles); overlaps averaged.
+    -> data (east left, north up, FITS row order), FITS header text, MB downloaded."""
+    from astropy.wcs import WCS
+    os.makedirs(OUT, exist_ok=True)
+    tiles, mb = [], 0
+    for o in obs_ids:
+        data, info, got = read_coadd(DOWNLOAD + o + '_coadd.asdf', os.path.join(OUT, 'part.asdf'))
+        mb += got / 2 ** 20
+        data[data == 0] = np.nan
+        tiles.append((block_mean(data, f), info))
+        log(f'  {o}: {got / 2 ** 20:.0f} MB')
+        del data
+    info0 = tiles[0][1]
+    u0 = [int(round(-i['x_ref'] - 0.5)) for _, i in tiles]  # u of pixel 0 (x_ref is a half-pixel value)
+    v0 = [int(round(-i['y_ref'] - 0.5)) for _, i in tiles]
+    U, V = min(u0), min(v0)
+    nx = max((u - U) // f + b.shape[1] for (b, _), u in zip(tiles, u0))
+    ny = max((v - V) // f + b.shape[0] for (b, _), v in zip(tiles, v0))
+    acc = np.zeros((ny, nx), np.float32)
+    cnt = np.zeros((ny, nx), np.uint16)
+    for (b, _), u, v in zip(tiles, u0, v0):
+        i, j = (v - V) // f, (u - U) // f
+        ok = np.isfinite(b)
+        acc[i:i + b.shape[0], j:j + b.shape[1]][ok] += b[ok]
+        cnt[i:i + b.shape[0], j:j + b.shape[1]] += ok
+    with np.errstate(invalid='ignore'):
+        img = np.where(cnt > 0, acc / np.maximum(cnt, 1), np.nan).astype(np.float32)
+    # FITS WCS: a tile is TAN at (ra_ref, dec_ref), CRPIX = x_ref + 1, CDELT = +scale (east to the right); the mosaic
+    # pixel i covers u = U + f i ... U + f i + f - 1 (center U + f i + (f - 1) / 2, u = 0 at the reference point)
+    s = info0['pixel_scale_ref']
+    w = WCS(naxis=2)
+    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w.wcs.crval = [info0['ra_ref'], info0['dec_ref']]
+    w.wcs.crpix = [(-U - 0.5 - (f - 1) / 2) / f + 1, (-V - 0.5 - (f - 1) / 2) / f + 1]
+    w.wcs.cdelt = [s * f, s * f]
+    img = img[:, ::-1]  # east left
+    w.wcs.crpix[0] = nx + 1 - w.wcs.crpix[0]
+    w.wcs.cdelt[0] = -s * f
+    hdr = w.to_header()
+    hdr['NAXIS1'], hdr['NAXIS2'] = nx, ny
+    return img, hdr.tostring(), mb
+
+
+def color_image(row, tiles):
+    """Color mosaic of a csv row's program. tiles: DataFrame obs_id, ra, dec (level 3). -> uint8 RGB (top row first),
+    filters (R, G, B), tiles per filter, arcsec per pixel, labels."""
+    sys.path.insert(0, HERE)
+    import hst_bot as hb
+    cl = hb.cl
+    by, region, f = choose_tiles(tiles)
+    filts = sorted(by, key=lambda k: -int(k[1:]))  # long to short
+    if len(filts) > 3:
+        mid = (int(filts[0][1:]) + int(filts[-1][1:])) / 2
+        filts = [filts[0], min(filts[1:-1], key=lambda k: abs(int(k[1:]) - mid)), filts[-1]]
+    log(f'mosaic: region {region}, filters {filts}, tiles {[len(by[k]) for k in filts]}, block {f}')
+    cl.clear()
+    cl.reset_clock()
+    names = [f'roman_{k}' for k in filts]
+    cl.set_filters({n: [k, int(k[1:]) * 10.0] for n, k in zip(names, filts)})  # F213 = 2.13 um
+    total = 0
+    for n, k in zip(names, filts):
+        img, text, mb = mosaic(by[k], f)
+        total += mb
+        cl._add(n, img, text, 1, True, bg=False)
+    log(f'downloaded {total:.0f} MB')
+    if len(names) == 1:
+        red = green = blue = names
+    elif len(names) == 2:
+        red, green, blue = names[:1], [], names[1:]
+    else:
+        red, green, blue = names[:1], names[1:2], names[2:]
+    rgb = cl.compose_rgb(red, green, blue, method='rgb', factor=2.0, grey=True, mosaic=True)
+    ra, dec, rad = cl.footprint(names[0])
+    labels = pd.DataFrame()
+    try:
+        labels = hb.select_labels(hb.frame_labels(names[0], hb.named_objects(ra, dec, rad)), None)
+    except Exception as e:
+        log(f'labels failed: {e}')
+    img = hb.draw_labels(rgb[::-1], labels) if len(labels) else rgb[::-1]
+    return img, filts, {k: len(by[k]) for k in filts}, f * 0.055, list(labels['label']) if len(labels) else []
+
+
+# ---------- bot ----------
+def bsky():
+    from atproto import Client
+    c = Client()
+    c.login(os.environ.get('BNDL_ROMAN') or HANDLE, os.environ['BWORD_ROMAN'])
+    return c
+
+
+def builder(text):
+    """'news page' links to the page."""
+    from atproto import client_utils
+    tb = client_utils.TextBuilder()
+    if 'news page' in text:
+        a, b = text.split('news page', 1)
+        tb.text(a).link('news page', PAGE_URL).text(b)
+    else:
+        tb.text(text)
+    return tb
+
+
+def post(client, text, img_bytes, alt, size=None):
+    from atproto import models
+    ar = models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]) if size else None
+    p = client.send_image(text=builder(text), image=img_bytes, image_alt=alt, image_aspect_ratio=ar)
+    return f"https://bsky.app/profile/{client.me.handle}/post/{p.uri.split('/')[-1]}"
+
+
+def fit(text, limit=BSKY_LIMIT):
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+def objects_near(row):
+    """Up to 3 named objects (no LEDA / PGC) near the field center, best catalogs first."""
+    sys.path.insert(0, HERE)
+    import hst_bot as hb
+    try:
+        objs = hb.named_objects(float(row['ra']), float(row['dec']), 0.15)
+        objs = objs[~objs['label'].str.startswith(hb.FAINT)].sort_values('rank', kind='stable')
+        return list(objs['label'].head(3))
+    except Exception as e:
+        log(f'SIMBAD failed: {e}')
+        return []
+
+
+def read_log():
+    if os.path.isfile(LOG):
+        return pd.read_csv(LOG, dtype=str, keep_default_na=False)
+    return pd.DataFrame(columns=LOG_COLUMNS)
+
+
+def tiles_of(row):
+    """Level-3 obs_id, ra, dec of a csv row's program (all its tiles, from MAST)."""
+    df = mast({'columns': 'obs_id,s_region,obs_title,target_name', 'filters': [
+        {'paramName': 'obs_collection', 'values': ['ROMAN']}, {'paramName': 'calib_level', 'values': [3]},
+        {'paramName': 'proposal_id', 'values': [str(row['proposal_id'])]}]})
+    df = df[(df['obs_title'].fillna('') == row['title']) & (df['target_name'].fillna('') == row['target'])]
+    c = np.array([center(r) for r in df['s_region']]) if len(df) else np.zeros((0, 2))
+    return pd.DataFrame({'obs_id': df['obs_id'].values, 'ra': c[:, 0] if len(c) else [], 'dec': c[:, 1] if len(c) else []})
+
+
+def announce_text(row, objs):
+    filt = ', '.join(x.lower() for x in str(row['filters']).split(';'))
+    with_ = f" ({', '.join(objs)} in the field)" if objs else ''
+    return fit(f"\U0001F52D New #Roman data: {row['title']}{with_}. Program {row['proposal_id']}, PI {row['pi']}. "
+               f"{row['files']} level-3 tiles, filters {filt}. {CREDIT}\nTake a look at the news page.")
+
+
+def run_bot(csv, previews):
+    if not os.environ.get('BWORD_ROMAN'):
+        log('no BWORD_ROMAN: no posts')
+        return
+    if not previews:
+        log('previews not downloadable yet: no posts')
+        return
+    lg = read_log()
+    done = set(zip(lg['proposal_id'], lg['title'], lg['target'])) if len(lg) else set()
+    now = dt.datetime.utcnow()
+    cand = csv[(csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)]
+    cand = cand[[now - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=ANNOUNCE_DAYS) for t in cand['last_release']]]
+    cand = cand[[(p, t, g) not in done for p, t, g in zip(cand['proposal_id'], cand['title'], cand['target'])]]
+    client = None
+    for _, row in cand.sort_values('last_release').head(MAX_POSTS).iterrows():
+        rec = {'proposal_id': row['proposal_id'], 'title': row['title'], 'target': row['target'],
+               'release': row['last_release'], 'announce': '', 'mosaic': ''}
+        try:
+            client = client or bsky()
+            objs = objects_near(row)
+            img = urllib.request.urlopen(preview_url(row['middle']), timeout=300).read()
+            rec['announce'] = post(client, announce_text(row, objs), img,
+                                   f"Roman preview of tile {row['middle']}, program {row['proposal_id']}: {row['title']}")
+            log(f"announced {row['title']}: {rec['announce']}")
+        except Exception as e:
+            rec['announce'] = f'failed: {e}'[:200]
+            log(rec['announce'])
+        if rec['announce'].startswith('http'):
+            try:
+                rec['mosaic'] = post_mosaic(client, row)
+            except Exception as e:
+                rec['mosaic'] = f'failed: {e}'[:200]
+                log(rec['mosaic'])
+        lg = pd.concat([lg, pd.DataFrame([rec])], ignore_index=True)
+        lg.to_csv(LOG, index=False)
+
+
+def make_mosaic(row):
+    """-> jpg path, image size, text, alt."""
+    sys.path.insert(0, HERE)
+    import hst_bot as hb
+    img, filts, n, scale, labels = color_image(row, tiles_of(row))
+    os.makedirs(OUT, exist_ok=True)
+    path = os.path.join(OUT, re.sub(r'[^\w.+-]', '_', f"{row['proposal_id']}_{'_'.join(filts)}.jpg"))
+    size = hb.save_jpg(img, path)
+    kind = 'RGB filters' if len(filts) > 1 else 'Filter'
+    tiles = max(n.values())
+    text = fit(f"\U0001F916 Color mosaic of #Roman data: {row['title']}, stitched from {tiles} level-3 tiles"
+               f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
+               f"{CREDIT}\nMore on the news page.")
+    alt = f"Roman color mosaic, program {row['proposal_id']} ({row['title']}), filters {', '.join(filts)}" + \
+          (f", labels from SIMBAD: {', '.join(labels)}" if labels else '') + '. Automatic processing.'
+    return path, size, text, alt
+
+
+def post_mosaic(client, row):
+    path, size, text, alt = make_mosaic(row)
+    with open(path, 'rb') as fh:
+        url = post(client, text, fh.read(), alt, size)
+    log(f'mosaic posted: {url}')
+    return url
+
+
+# ---------- main ----------
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--since', help='query releases after this UTC time (ISO) instead of the state')
+    ap.add_argument('--dry', action='store_true', help='write the csv only: no posts, no state change')
+    ap.add_argument('--no-bot', action='store_true')
+    ap.add_argument('--mosaic', help='make the mosaic of the csv row "proposal_id|title" locally (no post)')
+    a = ap.parse_args()
+    if a.mosaic:
+        prop, title = a.mosaic.split('|', 1)
+        csv = read_csv()
+        row = csv[(csv['proposal_id'] == prop) & (csv['title'] == title) & (csv['level'].astype(int) == 3)].iloc[0]
+        path, size, text, alt = make_mosaic(row)
+        print(path, size, '\n', text, '\n', alt)
+        return
+    state = read_state()
+    now = Time.now()
+    since = Time(a.since).mjd if a.since else state.get('last_mjd', (now - KEEP_DAYS).mjd)
+    new = query(since)
+    csv = merge(read_csv(), summarize(new) if len(new) else pd.DataFrame(columns=COLUMNS))
+    keep = [now.datetime - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=KEEP_DAYS) for t in csv['last_release']]
+    csv = csv[keep] if len(csv) else csv
+    previews = bool(state.get('previews'))
+    if not previews and len(csv):
+        newest = csv.sort_values('last_release')
+        previews = downloadable(newest[newest['level'].astype(int) == 3]['middle'].iloc[-1]
+                                if (newest['level'].astype(int) == 3).any() else newest['middle'].iloc[-1])
+    csv = csv.assign(previews=int(previews)).sort_values(['calib', 'last_release'], ascending=[True, False])
+    csv.to_csv(CSV, index=False)
+    log(f'{CSV}: {len(csv)} rows, previews downloadable: {previews}')
+    if a.dry:
+        return
+    if len(new):
+        state['last_mjd'] = float(new['t_obs_release'].astype(float).max())
+    state.setdefault('last_mjd', since)
+    state['previews'] = previews
+    with open(STATE, 'w') as f:
+        json.dump(state, f, indent=1)
+    if not a.no_bot:
+        run_bot(csv, previews)
+
+
+if __name__ == '__main__':
+    main()
