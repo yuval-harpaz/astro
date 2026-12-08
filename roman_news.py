@@ -4,7 +4,7 @@ Runs in .github/workflows/roman_news.yml every 6 hours.
 
 CSV: MAST (CAOM, obs_collection ROMAN) level 2 (single exposures: one detector, its own orientation, hundreds of s)
 and level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s) released in the last
-KEEP_DAYS, rebuilt each run: one row per program / title / target / field / level; docs/roman/*.csv.gz: all tiles
+KEEP_DAYS, rebuilt each run: one row per program / title / target / field / level; tile lists: Hugging Face dataset HF_REPO
 of each science level-3 card (the page's tile grid and downloads). docs/roman_state.json: previews downloadable.
 
 Bot (needs BWORD_ROMAN; handle BNDL_ROMAN or astrobotroman.bsky.social), for new non-calibration programs with
@@ -65,7 +65,7 @@ TFMT = '%Y-%m-%d %H:%M'
 
 
 def log(msg):
-    print(f'{dt.datetime.utcnow():%H:%M:%S}  {msg}', flush=True)
+    print(f'{dt.datetime.now(dt.timezone.utc):%H:%M:%S}  {msg}', flush=True)
 
 
 # ---------- MAST ----------
@@ -611,7 +611,7 @@ def run_bot(csv, previews):
         return
     lg = read_log()
     done = set(zip(lg['proposal_id'], lg['title'], lg['target'], lg['field'])) if len(lg) else set()
-    now = dt.datetime.utcnow()
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     cand = csv[(csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)]
     cand = cand[[now - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=ANNOUNCE_DAYS) for t in cand['last_release']]]
     cand = cand[[k not in done for k in zip(cand['proposal_id'], cand['title'], cand['target'], cand['field'])]]
@@ -684,7 +684,7 @@ def main():
     now = Time.now()
     # the whole window every run (~3 min): MAST adds some records later with earlier release times, and a rebuild
     # needs no merging of counts
-    since = Time(a.since).mjd if a.since else (now - KEEP_DAYS).mjd
+    since = Time(a.since).mjd if a.since else now.mjd - KEEP_DAYS
     try:
         new = query(since)
     except Exception as e:  # MAST down: keep the page as it is, try again next run
