@@ -74,7 +74,16 @@ def mast(params, pagesize=50000):
     does not fit in one page is fetched by release-time ranges instead (see query)."""
     req = {'service': 'Mast.Caom.Filtered', 'format': 'json', 'pagesize': pagesize, 'page': 1, 'params': params}
     data = urllib.parse.urlencode({'request': json.dumps(req)}).encode()
-    r = json.load(urllib.request.urlopen(MAST, data, timeout=900))
+    import time
+    for wait in (60, 180, 600, None):  # MAST is slow or fails now and then: retry
+        try:
+            r = json.load(urllib.request.urlopen(MAST, data, timeout=900))
+            break
+        except Exception as e:
+            if wait is None:
+                raise
+            log(f'MAST request failed ({type(e).__name__}: {str(e)[:150]}), retry in {wait} s')
+            time.sleep(wait)
     return pd.DataFrame(r['data']), r['paging'].get('rowsFiltered', len(r['data']))
 
 
@@ -676,7 +685,11 @@ def main():
     # the whole window every run (~3 min): MAST adds some records later with earlier release times, and a rebuild
     # needs no merging of counts
     since = Time(a.since).mjd if a.since else (now - KEEP_DAYS).mjd
-    new = query(since)
+    try:
+        new = query(since)
+    except Exception as e:  # MAST down: keep the page as it is, try again next run
+        log(f'MAST query failed, nothing changed: {type(e).__name__}: {str(e)[:300]}')
+        return
     if len(new):
         new = assign_fields(new, pd.DataFrame(columns=COLUMNS))
     csv = summarize(new) if len(new) else pd.DataFrame(columns=COLUMNS)
