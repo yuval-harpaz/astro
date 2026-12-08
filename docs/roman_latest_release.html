@@ -25,6 +25,7 @@
     #lb { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.92); z-index: 10; flex-direction: column;
           align-items: center; justify-content: center; }
     #lb.on { display: flex; }
+    #lb.patch img { max-height: 56vh; }
     #lb img { max-width: 94vw; max-height: 82vh; object-fit: contain; background: #000; }
     #lb .cap { margin-top: 10px; color: #ddd; text-align: center; }
     #lb .cap a { margin: 0 8px; }
@@ -32,6 +33,20 @@
                  border: none; font-size: 2em; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
     #lb .prev { left: 12px; } #lb .next { right: 12px; }
     #lb .close { top: 30px; right: 12px; transform: none; font-size: 1.4em; }
+    .alltiles { margin-top: 10px; }
+    .alltiles > button, .tools button { background: #c0c0c0; color: #0b0c10; border: none; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+    .tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+    .tools select { background: #0b0c10; color: #fff; border: 1px solid #c0c0c0; padding: 4px; border-radius: 4px; }
+    .grid { display: grid; gap: 2px; overflow: auto; max-height: 75vh; padding: 2px; background: #000; width: max-content; max-width: 100%; }
+    .grid .cell { width: 76px; height: 76px; background: #1c2633; position: relative; cursor: pointer; font-size: 10px; color: #8899aa; }
+    .grid .cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .grid .cell span { position: absolute; left: 3px; top: 2px; }
+    .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
+    .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
+    #lb .cap table { margin: 6px auto 0; border-collapse: collapse; font-size: 0.9em; }
+    #lb .cap td, #lb .cap th { padding: 2px 8px; border-bottom: 1px solid #333; text-align: left; }
+    #lb .cap .list { max-height: 22vh; overflow: auto; }
+    #lb .cap tr.cur { background: #2a3442; }
     #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
 </head>
@@ -85,7 +100,8 @@
         <h2><span class="lvl lvl${r.level}">Level ${r.level}</span>${esc(r.title)}</h2>
         <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''}${target} · ${what} ·
         filters ${esc(r.filters.split(';').join(', '))} · exposure ${exp} s<br>Released ${r.first_release} – ${r.last_release} UTC · observed ${obs} UTC${pos}</p>
-        <div class="thumbs">${imgs}</div></div>`;
+        <div class="thumbs">${imgs}</div>${l3 && r.tiles ? `<div class="alltiles" data-tiles="${esc(r.tiles)}" data-base="${esc(base)}" data-previews="${r.previews}">
+        <button>All ${r.files} tiles: grid by position ▸</button></div>` : ''}</div>`;
     }
     let ALL = [];
     function show() {
@@ -115,6 +131,7 @@
     const lb = document.getElementById('lb');
     let lbList = [], lbIdx = 0;
     function lbShow() {
+      if (lbPatch) return patchShow();
       const t = lbList[lbIdx], id = t.dataset.id, base = t.dataset.base, l3 = t.dataset.level === '3';
       lb.querySelector('img').src = base + id + '_preview.png';
       const data = l3 ? `${id}_coadd.asdf` : `${id}_cal.asdf`;
@@ -126,10 +143,125 @@
     }
     document.getElementById('cards').addEventListener('click', e => {
       const t = e.target.closest('.thumbs img'); if (!t) return;
+      lbPatch = null; lb.classList.remove('patch');
       lbList = [...t.closest('.thumbs').querySelectorAll('img')]; lbIdx = lbList.indexOf(t);
       lbShow(); lb.classList.add('on');
     });
-    const lbMove = d => { const i = lbIdx + d; if (i >= 0 && i < lbList.length) { lbIdx = i; lbShow(); } };
+
+    // ---- all tiles of a card: grid by position (north up, east left), one filter; patches; selection; downloads
+    let lbPatch = null;  // {panel, cells: [[col,row]...], idx, view: obs_id}
+    async function loadTiles(path) {
+      const buf = await (await fetch(path + '?t=' + Date.now())).arrayBuffer();
+      const b = new Uint8Array(buf);
+      const text = b[0] === 0x1f && b[1] === 0x8b  // gzip (unless the server already unpacked it)
+        ? await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+        : new TextDecoder().decode(buf);
+      return parseCsv(text);
+    }
+    const filtNum = f => { const m = /(\d+)/.exec(f); return m ? Number(m[1]) : 9999; };
+    function panelState(div) { return div._st; }
+    async function openPanel(div) {
+      if (div._st) { const p = div.querySelector('.panel'); p.hidden = !p.hidden; return; }
+      div.querySelector('button').textContent = 'Loading the tile list…';
+      const tiles = await loadTiles(div.dataset.tiles);
+      const filters = [...new Set(tiles.map(t => t.filter))].sort((a, b) => filtNum(a) - filtNum(b));
+      const count = f => tiles.filter(t => t.filter === f).length;
+      const filt = filters.reduce((a, f) => count(f) > count(a) ? f : a, filters[0]);
+      div._st = { tiles, filt, sel: new Set(), base: div.dataset.base, previews: div.dataset.previews === '1' };
+      div.querySelector('button').textContent = `All ${tiles.length} tiles: grid by position ▾`;
+      div.insertAdjacentHTML('beforeend', `<div class="panel"><div class="tools">
+        <label>Filter <select>${filters.map(f => `<option${f === filt ? ' selected' : ''}>${f}</option>`).join('')}</select></label>
+        <button class="all" title="Select every tile of the shown filter">Select all in filter</button>
+        <button class="none">Clear</button>
+        <span class="nsel"></span>
+        <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
+        <button class="sh" title="A shell script with one curl line per file">curl script</button></div>
+        <div class="grid"></div><p class="wait">North up, east left; each box is a 4.6' tile (skycell). Click one for all its files.</p></div>`);
+      const p = div.querySelector('.panel');
+      p.querySelector('select').addEventListener('change', e => { div._st.filt = e.target.value; drawGrid(div); });
+      p.querySelector('.all').addEventListener('click', () => { div._st.tiles.filter(t => t.filter === div._st.filt).forEach(t => div._st.sel.add(t.obs_id)); drawGrid(div); });
+      p.querySelector('.none').addEventListener('click', () => { div._st.sel.clear(); drawGrid(div); });
+      p.querySelector('.dl').addEventListener('click', () => downloadSel(div));
+      p.querySelector('.sh').addEventListener('click', () => scriptSel(div));
+      p.querySelector('.grid').addEventListener('click', e => {
+        const c = e.target.closest('.cell'); if (!c) return;
+        const st = div._st, cells = st.cells;
+        lbPatch = { div, idx: cells.findIndex(x => x[0] === +c.dataset.col && x[1] === +c.dataset.row), view: null };
+        lb.classList.add('on', 'patch'); patchShow();
+      });
+      drawGrid(div);
+    }
+    function drawGrid(div) {
+      const st = div._st, f = st.tiles.filter(t => t.filter === st.filt);
+      const byCell = {};
+      f.forEach(t => { const k = t.col + ',' + t.row; (byCell[k] = byCell[k] || []).push(t); });
+      // per patch the tile with the longest exposure is shown
+      const cells = Object.keys(byCell).map(k => k.split(',').map(Number)).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+      st.cells = cells; st.byCell = byCell;
+      const g = div.querySelector('.grid');
+      const nc = Math.max(...cells.map(c => c[0])) + 1, nr = Math.max(...cells.map(c => c[1])) + 1;
+      g.style.gridTemplateColumns = `repeat(${nc}, 76px)`; g.style.gridTemplateRows = `repeat(${nr}, 76px)`;
+      g.innerHTML = cells.map(([c, r]) => {
+        const ts = byCell[c + ',' + r], t = ts.reduce((a, x) => Number(x.exptime) > Number(a.exptime) ? x : a, ts[0]);
+        const sel = ts.some(x => st.sel.has(x.obs_id));
+        const name = t.obs_id.split('_')[3] || t.obs_id;
+        return `<div class="cell${sel ? ' sel' : ''}${ts.length > 1 ? ' multi' : ''}" data-n="${ts.length}" data-col="${c}" data-row="${r}"
+          style="grid-column:${c + 1};grid-row:${r + 1}" title="${esc(name)} (${ts.length} tile${ts.length > 1 ? 's' : ''} in ${st.filt})">${st.previews
+          ? `<img loading="lazy" src="${st.base}${t.obs_id}_preview.png" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</div>`;
+      }).join('');
+      div.querySelector('.nsel').textContent = `${st.sel.size} selected`;
+    }
+    function patchShow() {
+      const { div, idx } = lbPatch, st = div._st, [c, r] = st.cells[idx];
+      const here = st.tiles.filter(t => +t.col === c && +t.row === r).sort((a, b) => filtNum(a.filter) - filtNum(b.filter) || a.visit.localeCompare(b.visit));
+      const mine = st.byCell[c + ',' + r];
+      const view = lbPatch.view && here.find(t => t.obs_id === lbPatch.view) || mine.reduce((a, x) => Number(x.exptime) > Number(a.exptime) ? x : a, mine[0]);
+      const img = lb.querySelector('img');
+      if (st.previews) { img.style.display = ''; img.src = st.base + view.obs_id + '_preview.png'; }
+      else { img.style.display = 'none'; img.removeAttribute('src'); }
+      const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}"><td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''}></td>
+        <td>${esc(t.filter)}</td><td>${esc(t.visit)}</td><td>${t.exptime ? esc(t.exptime) + ' s' : ''}</td><td>${esc(t.release || '')}</td>
+        <td>${st.previews ? `<a href="#" data-view="${esc(t.obs_id)}">view</a>` : ''}</td>
+        <td><a href="${st.base}${t.obs_id}_preview.png" download>preview</a></td><td><a href="${st.base}${t.obs_id}_coadd.asdf" download>coadd (ASDF)</a></td></tr>`).join('');
+      lb.querySelector('.cap').innerHTML = `Patch ${esc(view.obs_id.split('_')[3] || '')} (${idx + 1} of ${st.cells.length} in ${esc(st.filt)}),
+        ${here.length} tile${here.length > 1 ? 's' : ''} in all filters${st.previews ? '' : ' · previews not downloadable yet'}
+        <div class="list"><table><tr><th></th><th>filter</th><th>visit</th><th>exposure</th><th>released (UTC)</th><th></th><th colspan="2">download</th></tr>${rows}</table></div>`;
+      lb.querySelector('.prev').style.visibility = idx > 0 ? 'visible' : 'hidden';
+      lb.querySelector('.next').style.visibility = idx < st.cells.length - 1 ? 'visible' : 'hidden';
+    }
+    lb.querySelector('.cap').addEventListener('change', e => {
+      const cb = e.target.closest('input[type=checkbox]'); if (!cb || !lbPatch) return;
+      const st = lbPatch.div._st; cb.checked ? st.sel.add(cb.dataset.id) : st.sel.delete(cb.dataset.id); drawGrid(lbPatch.div);
+    });
+    lb.querySelector('.cap').addEventListener('click', e => {
+      const a = e.target.closest('a[data-view]'); if (!a || !lbPatch) return;
+      e.preventDefault(); lbPatch.view = a.dataset.view; patchShow();
+    });
+    function selFiles(div) {
+      const st = div._st;
+      return [...st.sel].flatMap(id => [[st.base + id + '_coadd.asdf', id + '_coadd.asdf']]);
+    }
+    function downloadSel(div) {
+      const files = selFiles(div); if (!files.length) return alert('Select tiles first (Select all in filter, or the boxes in a patch).');
+      if (!confirm(`Download ${files.length} coadd file${files.length > 1 ? 's' : ''} (up to ~400 MB each)?`)) return;
+      files.forEach(([url, name], i) => setTimeout(() => {
+        const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      }, i * 1500));
+    }
+    function scriptSel(div) {
+      const files = selFiles(div); if (!files.length) return alert('Select tiles first (Select all in filter, or the boxes in a patch).');
+      const sh = `#!/bin/sh\n# ${files.length} Roman level-3 coadds (ASDF), up to ~400 MB each. Credit: NASA, STScI.\n` +
+        files.map(([url, name]) => `curl -L -C - -o ${name} '${url}'`).join('\n') + '\n';
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([sh], { type: 'text/plain' }));
+      a.download = 'roman_download.sh'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+    document.getElementById('cards').addEventListener('click', e => {
+      const b = e.target.closest('.alltiles > button'); if (b) openPanel(b.parentElement);
+    });
+    const lbMove = d => {
+      if (lbPatch) { const i = lbPatch.idx + d; if (i >= 0 && i < lbPatch.div._st.cells.length) { lbPatch.idx = i; lbPatch.view = null; patchShow(); } return; }
+      const i = lbIdx + d; if (i >= 0 && i < lbList.length) { lbIdx = i; lbShow(); }
+    };
     lb.querySelector('.prev').addEventListener('click', () => lbMove(-1));
     lb.querySelector('.next').addEventListener('click', () => lbMove(1));
     lb.querySelector('.close').addEventListener('click', () => lb.classList.remove('on'));

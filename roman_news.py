@@ -3,8 +3,9 @@
 Runs in .github/workflows/roman_news.yml every 6 hours.
 
 CSV: MAST (CAOM, obs_collection ROMAN) level 2 (single exposures: one detector, its own orientation, hundreds of s)
-and level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s) released since the last run
-(docs/roman_state.json), merged into one row per program / title / target / level, rows kept for KEEP_DAYS.
+and level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s) released in the last
+KEEP_DAYS, rebuilt each run: one row per program / title / target / field / level; docs/roman/*.csv.gz: all tiles
+of each science level-3 card (the page's tile grid and downloads). docs/roman_state.json: previews downloadable.
 
 Bot (needs BWORD_ROMAN; handle BNDL_ROMAN or astrobotroman.bsky.social), for new non-calibration programs with
 level-3 data, once MAST serves the files:
@@ -35,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CSV = os.path.join(HERE, 'docs', 'roman_latest.csv')
 STATE = os.path.join(HERE, 'docs', 'roman_state.json')
 LOG = os.path.join(HERE, 'docs', 'bot_roman_posts.csv')
+TILES = os.path.join(HERE, 'docs', 'roman')  # one gzipped csv per science level-3 card: all its tiles (tile_lists)
 OUT = os.path.join(HERE, 'data', 'tmp', 'roman_bot')
 PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
 MAST = 'https://mast.stsci.edu/api/v0/invoke'
@@ -55,7 +57,7 @@ CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'g
          'background', 'flat', 'alignment', 'attenuation', 'ice charac', 'spectrophotometric', 'persistence',
          'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
 COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
-           'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews']
+           'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews', 'tiles']
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
 LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic']
 TFMT = '%Y-%m-%d %H:%M'
@@ -183,47 +185,94 @@ def summarize(df, old=None):
     """New observations -> one row per KEY (COLUMNS)."""
     rows = []
     t = lambda mjd: Time(float(mjd), format='mjd').datetime.strftime(TFMT)
-    df = assign_fields(df, old if old is not None else pd.DataFrame(columns=COLUMNS))
+    if 'field' not in df:
+        df = assign_fields(df, old if old is not None else pd.DataFrame(columns=COLUMNS))
     for (prop, title, target, field, lev), g in df.groupby(['proposal_id', 'obs_title', 'target_name', 'field', 'level']):
         g = g.sort_values('obs_id')
         c = g[['ra', 'dec']].to_numpy(float)
         ra, dec = np.nanmedian(c[:, 0]), np.nanmedian(c[:, 1])
         mid = g['obs_id'].iloc[int(np.nanargmin(np.hypot((c[:, 0] - ra) * np.cos(np.radians(dec)), c[:, 1] - dec)))] \
             if np.isfinite(c).all(1).any() else g['obs_id'].iloc[len(g) // 2]
-        idx = np.unique(np.linspace(0, len(g) - 1, min(THUMBS, len(g))).round().astype(int))
         rows.append(dict(proposal_id=prop, title=title, target=target, field=field, pi=g['proposal_pi'].iloc[0], level=int(lev),
                          calib=int(is_calib(title)), files=len(g), filters=';'.join(sorted(set(g['filters']))),
                          exptime_min=round(float(g['t_exptime'].min()), 1), exptime_max=round(float(g['t_exptime'].max()), 1),
                          first_release=t(g['t_obs_release'].min()), last_release=t(g['t_obs_release'].max()),
                          observed_min=t(g['t_min'].min()), observed_max=t(g['t_min'].max()),
                          ra='' if np.isnan(ra) else round(ra, 5), dec='' if np.isnan(dec) else round(dec, 5),
-                         middle=mid, thumbs=';'.join(g['obs_id'].iloc[idx]), previews=0))
+                         middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles=''))
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
-def merge(old, new):
-    """Add the new rows to the csv rows with the same KEY: counts add up, ranges widen, the first thumbs and middle
-    tile stay (the field's center does not move much as more tiles arrive)."""
-    if not len(old):
-        return new
-    if not len(new):
-        return old
-    old = old.copy()
-    for c in ('proposal_id', 'title', 'target', 'field'):
-        old[c] = old[c].fillna('').astype(str)
-    old['level'] = old['level'].astype(int)
-    both = pd.concat([old, new], ignore_index=True)
+def pick_thumbs(g, ra, dec, n=THUMBS):
+    """Up to n obs_ids near the field center, filters in turn (short to long wavelength): with 4 filters, the
+    central patch in each filter, then the next patch in each."""
+    g = g.assign(d=np.hypot(((g['ra'] - ra + 180) % 360 - 180) * np.cos(np.radians(dec)), g['dec'] - dec).fillna(1e9))
+    by = [list(x.sort_values('d')['obs_id']) for _, x in sorted(g.groupby('filters'), key=lambda kv: filter_wave(kv[0]))]
     out = []
-    for _, g in both.groupby(KEY, sort=False):
-        r = g.iloc[0].to_dict()
-        if len(g) > 1:
-            r['files'] = int(g['files'].astype(int).sum())
-            r['filters'] = ';'.join(sorted(set(';'.join(g['filters'].astype(str)).split(';')) - {''}))
-            for c, f in (('exptime_min', min), ('first_release', min), ('observed_min', min),
-                         ('exptime_max', max), ('last_release', max), ('observed_max', max)):
-                r[c] = f(g[c])
-        out.append(r)
-    return pd.DataFrame(out, columns=COLUMNS)
+    for i in range(max(map(len, by))):
+        out += [b[i] for b in by if i < len(b)]
+        if len(out) >= n:
+            break
+    return out[:n]
+
+
+def filter_wave(f):
+    m = re.search(r'(\d+)', str(f))
+    return int(m.group(1)) if m else 9999  # GRISM, PRISM last
+
+
+def tile_file(prop, field, title, target):
+    """docs/roman/<program>_<field>_<hash>.csv.gz (the hash tells titles / targets of a program apart)."""
+    import hashlib
+    h = hashlib.sha1(f'{title}|{target}'.encode()).hexdigest()[:6]
+    return f'roman/{prop}_{field}_{h}.csv.gz'
+
+
+TILE_COLUMNS = ['obs_id', 'filter', 'visit', 'col', 'row', 'ra', 'dec', 'exptime', 'release']
+
+
+def tile_lists(df, csv):
+    """Write / extend the tile list of each science level-3 card with new tiles (df: query rows with fields) and
+    return csv with the 'tiles' column. col / row: the tile's place on the sky grid (north up, east left), from the
+    skycell numbers (x: north, y: east, 4.4' apart) of the field's main region, from RA / Dec for other regions."""
+    import gzip
+    os.makedirs(TILES, exist_ok=True)
+    csv = csv.copy()
+    sci3 = (csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)
+    csv.loc[sci3, 'tiles'] = [tile_file(*k) for k in zip(csv.loc[sci3, 'proposal_id'], csv.loc[sci3, 'field'],
+                                                          csv.loc[sci3, 'title'], csv.loc[sci3, 'target'])]
+    t = lambda mjd: Time(float(mjd), format='mjd').datetime.strftime(TFMT)
+    new = df[df['level'] == 3] if len(df) else df
+    for (prop, title, target, field), g in (new.groupby(['proposal_id', 'obs_title', 'target_name', 'field']) if len(new) else []):
+        if is_calib(title):
+            continue
+        path = os.path.join(HERE, 'docs', tile_file(prop, field, title, target))
+        c = g['obs_id'].map(cell_of)
+        rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'filter': g['filters'].values, 'visit': c.str[0].values,
+                             'region': c.str[1].values, 'cx': c.str[2].values, 'cy': c.str[3].values,
+                             'ra': g['ra'].round(5).values, 'dec': g['dec'].round(5).values,
+                             'exptime': g['t_exptime'].astype(float).round(1).values,
+                             'release': [t(x) for x in g['t_obs_release']]})
+        main = rows['region'].value_counts().index[0]
+        m = rows['region'] == main
+        col, row = -rows['cy'].astype(float), -rows['cx'].astype(float)
+        if (~m).any() and m.any():  # other regions: through RA / Dec, from the main region's median tile
+            ref = rows[m].iloc[(rows[m]['cx'] - rows[m]['cx'].median()).abs().argsort().iloc[0]]
+            step = 4800 * 0.055 / 3600
+            col[~m] = -ref['cy'] - ((rows.loc[~m, 'ra'] - ref['ra'] + 180) % 360 - 180) * np.cos(np.radians(ref['dec'])) / step
+            row[~m] = -ref['cx'] - (rows.loc[~m, 'dec'] - ref['dec']) / step
+        rows['col'], rows['row'] = col.round().astype(int), row.round().astype(int)
+        rows['col'] -= rows['col'].min()
+        rows['row'] -= rows['row'].min()
+        text = rows.sort_values(['filter', 'row', 'col', 'visit', 'obs_id'])[TILE_COLUMNS].to_csv(index=False)
+        with open(path, 'wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', compresslevel=9, mtime=0) as f:
+            f.write(text.encode())  # no time stamp: an unchanged list stays byte-identical (no commit)
+    keep = {os.path.basename(p) for p in csv['tiles'] if p}
+    for fn in os.listdir(TILES):  # cards gone from the page
+        if fn.endswith('.csv.gz') and fn not in keep and not fn.startswith('demo_'):  # demo_: the example page
+            os.remove(os.path.join(TILES, fn))
+    csv.loc[[not os.path.isfile(os.path.join(HERE, 'docs', p)) if p else False for p in csv['tiles']], 'tiles'] = ''
+    return csv
 
 
 def read_csv():
@@ -584,10 +633,13 @@ def main():
         return
     state = read_state()
     now = Time.now()
-    since = Time(a.since).mjd if a.since else state.get('last_mjd', (now - KEEP_DAYS).mjd)
+    # the whole window every run (~3 min): MAST adds some records later with earlier release times, and a rebuild
+    # needs no merging of counts
+    since = Time(a.since).mjd if a.since else (now - KEEP_DAYS).mjd
     new = query(since)
-    old = read_csv()
-    csv = merge(old, summarize(new, old) if len(new) else pd.DataFrame(columns=COLUMNS))
+    if len(new):
+        new = assign_fields(new, pd.DataFrame(columns=COLUMNS))
+    csv = summarize(new) if len(new) else pd.DataFrame(columns=COLUMNS)
     keep = [now.datetime - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=KEEP_DAYS) for t in csv['last_release']]
     csv = csv[keep] if len(csv) else csv
     previews = bool(state.get('previews'))
@@ -596,13 +648,11 @@ def main():
         previews = downloadable(newest[newest['level'].astype(int) == 3]['middle'].iloc[-1]
                                 if (newest['level'].astype(int) == 3).any() else newest['middle'].iloc[-1])
     csv = csv.assign(previews=int(previews)).sort_values(['calib', 'last_release'], ascending=[True, False])
+    csv = tile_lists(new, csv)
     csv.to_csv(CSV, index=False)
     log(f'{CSV}: {len(csv)} rows, previews downloadable: {previews}')
     if a.dry:
         return
-    if len(new):
-        state['last_mjd'] = float(new['t_obs_release'].astype(float).max())
-    state.setdefault('last_mjd', since)
     state['previews'] = previews
     with open(STATE, 'w') as f:
         json.dump(state, f, indent=1)
