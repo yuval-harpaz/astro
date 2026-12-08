@@ -20,6 +20,7 @@
     .lvl { display: inline-block; font-size: 0.8em; padding: 1px 7px; border-radius: 4px; margin-right: 6px; vertical-align: middle; }
     .lvl3 { background: #d4a72c; color: #0b0c10; }
     .lvl2 { background: #5b7fa6; color: #fff; }
+    #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
 </head>
 <body>
@@ -27,7 +28,10 @@
   <p id="meta">Roman WFI data released in <a href="https://mast.stsci.edu/">MAST</a> in the last 30 days, one card per
   program, field and level, with up to 8 previews spread over its files. Updated every 6 hours.<br>
   Credit: NASA, STScI. Roman is a NASA mission managed by NASA Goddard; its data are processed and archived by STScI
-  (the Roman Science Operations Center, MAST).</p>
+  (the Roman Science Operations Center, MAST).
+  <a href="roman_latest_release.html?demo" id="demo-link">See an example with simulated data.</a></p>
+  <div id="demo-banner">Example page with <b>simulated</b> Roman data (Roman SOC simulation r00342, public on AWS), to show
+    how the cards look once MAST serves the previews. <a href="roman_latest_release.html">Back to the real data</a>.</div>
   <div id="levels">
     <label title="Coadds of all exposures on fixed 4.6' sky tiles (skycells), north-aligned, long total exposures (thousands of seconds); names like r01060_p_v..._052m38x59y38_f158"><input type="checkbox" id="show3" checked> Level 3: mosaic tiles</label>
     <label title="Single calibrated exposures of one detector, in its own orientation, hundreds of seconds; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2"> Level 2: single exposures</label>
@@ -54,11 +58,13 @@
     function card(r) {
       const obs = r.observed_min === r.observed_max ? r.observed_min : `${r.observed_min} – ${r.observed_max}`;
       const pos = r.ra ? `<br>Field ${esc(r.field)}, center RA ${r.ra}, Dec ${r.dec}` : '';
-      const l3 = r.level === '3', exp = r.exptime_min === r.exptime_max ? r.exptime_min : `${r.exptime_min} – ${r.exptime_max}`;
+      const l3 = r.level === '3', exp = r.exptime_min === r.exptime_max ? r.exptime_min
+        : Number(r.exptime_min) > 0 ? `${r.exptime_min} – ${r.exptime_max}` : `up to ${r.exptime_max}`;  // empty tiles: 0 s
       const what = l3 ? `${r.files} mosaic tiles (skycells)` : `${r.files} single exposures (one detector each)`;
       const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
+      const base = r.base || DL;  // the demo csv points at the simulated data on AWS
       const imgs = r.previews === '1'
-        ? r.thumbs.split(';').map(o => `<a href="${DL}${o}_preview.png" target="_blank" title="${esc(o)}"><img loading="lazy" src="${DL}${o}_preview.png" alt="${esc(o)}"></a>`).join('')
+        ? r.thumbs.split(';').map(o => `<a href="${base}${o}_preview.png" target="_blank" title="${esc(o)}"><img loading="lazy" src="${base}${o}_preview.png" alt="${esc(o)}"></a>`).join('')
         : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
       return `<div class="rcard${r.calib === '1' ? ' calib' : ''}">
         <h2><span class="lvl lvl${r.level}">Level ${r.level}</span>${esc(r.title)}</h2>
@@ -83,13 +89,15 @@
       const newest = rows.map(r => r.last_release).sort().pop();
       document.getElementById('summary').textContent = rows.length
         ? [lv['3'] ? `${n3} mosaic tiles` : '', lv['2'] ? `${n2} single exposures` : ''].filter(Boolean).join(' and ') +
-          ` in ${progs} programs, latest release ${newest} UTC.`
+          ` in ${progs} program${progs === 1 ? '' : 's'}, latest release ${newest} UTC.`
         : (ALL.length ? 'Nothing at the chosen levels.' : 'No Roman data released in MAST in the last 30 days.');
       document.getElementById('cards').innerHTML = sci.map(card).join('') + (cal.length
         ? `<details><summary>Calibration and engineering programs (${new Set(cal.map(r => r.proposal_id + '|' + r.title)).size})</summary>${cal.map(card).join('')}</details>` : '');
     }
     ['show3', 'show2'].forEach(id => document.getElementById(id).addEventListener('change', show));
-    fetch('roman_latest.csv?t=' + Date.now()).then(r => r.text()).then(text => { ALL = parseCsv(text); show(); })
+    const DEMO = new URLSearchParams(location.search).has('demo');
+    if (DEMO) { document.getElementById('demo-banner').style.display = 'block'; document.getElementById('demo-link').style.display = 'none'; }
+    fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => { ALL = parseCsv(text); show(); })
       .catch(() => { document.getElementById('summary').textContent = 'Could not load roman_latest.csv.'; });
   </script>
 </body>
