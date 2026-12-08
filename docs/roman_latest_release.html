@@ -20,6 +20,18 @@
     .lvl { display: inline-block; font-size: 0.8em; padding: 1px 7px; border-radius: 4px; margin-right: 6px; vertical-align: middle; }
     .lvl3 { background: #d4a72c; color: #0b0c10; }
     .lvl2 { background: #5b7fa6; color: #fff; }
+    .thumbs img { cursor: zoom-in; }
+    body.grey .thumbs img, body.grey #lb img { filter: grayscale(1); }
+    #lb { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.92); z-index: 10; flex-direction: column;
+          align-items: center; justify-content: center; }
+    #lb.on { display: flex; }
+    #lb img { max-width: 94vw; max-height: 82vh; object-fit: contain; background: #000; }
+    #lb .cap { margin-top: 10px; color: #ddd; text-align: center; }
+    #lb .cap a { margin: 0 8px; }
+    #lb button { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(255, 255, 255, 0.15); color: #fff;
+                 border: none; font-size: 2em; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+    #lb .prev { left: 12px; } #lb .next { right: 12px; }
+    #lb .close { top: 30px; right: 12px; transform: none; font-size: 1.4em; }
     #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
 </head>
@@ -34,10 +46,13 @@
     how the cards look once MAST serves the previews. <a href="roman_latest_release.html">Back to the real data</a>.</div>
   <div id="levels">
     <label title="Coadds of all exposures on fixed 4.6' sky tiles (skycells), north-aligned, long total exposures (thousands of seconds); names like r01060_p_v..._052m38x59y38_f158"><input type="checkbox" id="show3" checked> Level 3: mosaic tiles</label>
+    <label title="Show the previews in grey: STScI draws each single-filter preview with a heat color scale (false color, brighter = more light)"><input type="checkbox" id="grey"> Grey previews</label>
     <label title="Single calibrated exposures of one detector, in its own orientation, hundreds of seconds; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2"> Level 2: single exposures</label>
   </div>
   <p id="summary"></p>
   <div id="cards"></div>
+  <div id="lb"><button class="close" title="Close (Esc)">✕</button><button class="prev" title="Previous (←)">‹</button>
+    <img alt=""><button class="next" title="Next (→)">›</button><div class="cap"></div></div>
   <script>
     const DL = 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/';
     function parseCsv(text) {  // RFC 4180: quoted fields may hold commas, quotes ("") and newlines
@@ -64,7 +79,7 @@
       const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
       const base = r.base || DL;  // the demo csv points at the simulated data on AWS
       const imgs = r.previews === '1'
-        ? r.thumbs.split(';').map(o => `<a href="${base}${o}_preview.png" target="_blank" title="${esc(o)}"><img loading="lazy" src="${base}${o}_preview.png" alt="${esc(o)}"></a>`).join('')
+        ? r.thumbs.split(';').map((o, i) => `<img loading="lazy" src="${base}${o}_preview.png" alt="${esc(o)}" title="${esc(o)}" data-id="${esc(o)}" data-base="${esc(base)}" data-level="${r.level}">`).join('')
         : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
       return `<div class="rcard${r.calib === '1' ? ' calib' : ''}">
         <h2><span class="lvl lvl${r.level}">Level ${r.level}</span>${esc(r.title)}</h2>
@@ -95,6 +110,34 @@
         ? `<details><summary>Calibration and engineering programs (${new Set(cal.map(r => r.proposal_id + '|' + r.title)).size})</summary>${cal.map(card).join('')}</details>` : '');
     }
     ['show3', 'show2'].forEach(id => document.getElementById(id).addEventListener('change', show));
+    document.getElementById('grey').addEventListener('change', e => document.body.classList.toggle('grey', e.target.checked));
+    // viewer: a click on a preview shows it large (the files are served as downloads, so a plain link would save them)
+    const lb = document.getElementById('lb');
+    let lbList = [], lbIdx = 0;
+    function lbShow() {
+      const t = lbList[lbIdx], id = t.dataset.id, base = t.dataset.base, l3 = t.dataset.level === '3';
+      lb.querySelector('img').src = base + id + '_preview.png';
+      const data = l3 ? `${id}_coadd.asdf` : `${id}_cal.asdf`;
+      lb.querySelector('.cap').innerHTML = `${esc(id)} (${lbIdx + 1} of ${lbList.length})<br>` +
+        `<a href="${base}${id}_preview.png" download>preview (PNG)</a>` +
+        `<a href="${base}${data}" download title="${l3 ? 'Level-3 coadd: data, error, weight and variance arrays, typically 100-400 MB' : 'Level-2 calibrated exposure, about 200 MB'}">data (${l3 ? 'coadd' : 'cal'}, ASDF, ${l3 ? 'up to ~400' : '~200'} MB)</a>`;
+      lb.querySelector('.prev').style.visibility = lbIdx > 0 ? 'visible' : 'hidden';
+      lb.querySelector('.next').style.visibility = lbIdx < lbList.length - 1 ? 'visible' : 'hidden';
+    }
+    document.getElementById('cards').addEventListener('click', e => {
+      const t = e.target.closest('.thumbs img'); if (!t) return;
+      lbList = [...t.closest('.thumbs').querySelectorAll('img')]; lbIdx = lbList.indexOf(t);
+      lbShow(); lb.classList.add('on');
+    });
+    const lbMove = d => { const i = lbIdx + d; if (i >= 0 && i < lbList.length) { lbIdx = i; lbShow(); } };
+    lb.querySelector('.prev').addEventListener('click', () => lbMove(-1));
+    lb.querySelector('.next').addEventListener('click', () => lbMove(1));
+    lb.querySelector('.close').addEventListener('click', () => lb.classList.remove('on'));
+    lb.addEventListener('click', e => { if (e.target === lb) lb.classList.remove('on'); });
+    document.addEventListener('keydown', e => {
+      if (!lb.classList.contains('on')) return;
+      if (e.key === 'Escape') lb.classList.remove('on'); else if (e.key === 'ArrowLeft') lbMove(-1); else if (e.key === 'ArrowRight') lbMove(1);
+    });
     const DEMO = new URLSearchParams(location.search).has('demo');
     if (DEMO) { document.getElementById('demo-banner').style.display = 'block'; document.getElementById('demo-link').style.display = 'none'; }
     fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => { ALL = parseCsv(text); show(); })
