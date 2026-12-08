@@ -217,10 +217,18 @@ def read_coadd(url, path):
             f.write(head)
             f.seek(size - len(tail))
             f.write(tail)
-            for o in offs:  # asdf checks the block headers against the index
-                h = _get(url, o, o + 63)
+            # asdf checks the block headers against the index: fetch them in runs (a coadd has ~150 small metadata
+            # blocks next to each other, then the large arrays), one request per run of headers less than 1 MB apart
+            spans = []
+            for o in offs:
+                if spans and o - spans[-1][1] < 2 ** 20:
+                    spans[-1][1] = o + 64
+                else:
+                    spans.append([o, o + 64])
+            for a, b in spans:
+                h = _get(url, a, min(b, size) - 1)
                 got += len(h)
-                f.seek(o)
+                f.seek(a)
                 f.write(h)
         with asdf.open(path, lazy_load=True, memmap=False, validate_checksums=False) as af:
             src = af['roman']['data']._source
@@ -357,10 +365,17 @@ def color_image(row, tiles):
     else:
         red, green, blue = names[:1], names[1:2], names[2:]
     rgb = cl.compose_rgb(red, green, blue, method='rgb', factor=2.0, grey=True, mosaic=True)
+    # crop to the data (tiles at the edge of a field are often mostly empty), FITS orientation (row 0 at the bottom)
+    ys, xs = np.nonzero(rgb.max(2) > 0)
+    pad = 10
+    y0, x0 = max(ys.min() - pad, 0), max(xs.min() - pad, 0)
+    rgb = rgb[y0:ys.max() + pad + 1, x0:xs.max() + pad + 1]
     ra, dec, rad = cl.footprint(names[0])
     labels = pd.DataFrame()
     try:
         labels = hb.select_labels(hb.frame_labels(names[0], hb.named_objects(ra, dec, rad)), None)
+        labels = labels.assign(x=labels['x'] - x0, y=labels['y'] - y0)
+        labels = labels[(labels['x'] >= 0) & (labels['y'] >= 0) & (labels['x'] < rgb.shape[1]) & (labels['y'] < rgb.shape[0])]
     except Exception as e:
         log(f'labels failed: {e}')
     img = hb.draw_labels(rgb[::-1], labels) if len(labels) else rgb[::-1]
