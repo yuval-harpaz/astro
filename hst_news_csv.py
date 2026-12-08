@@ -21,6 +21,7 @@ Usage:
 """
 import argparse
 import os
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -41,22 +42,24 @@ COLUMNS = ['obsid', 'proposal_id', 'proposal_pi', 'target_name', 'instrument_nam
 INSTRUMENTS = ('ACS/WFC', 'ACS/HRC', 'ACS/SBC', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2', 'WFPC2/WFC', 'WFPC2/PC')  # no NICMOS: its files are not on the S3 mirror
 
 
-def query(start, end, retries=3):
+def query(start, end, waits=(30, 120, 300, 600)):
     """Science images (calibration level 3) released in [start, end) from CADC, as a DataFrame."""
     adql = f"""SELECT O.observationID, O.target_name, O.proposal_id, O.proposal_pi, O.proposal_title, O.instrument_name,
         P.energy_bandpassName, P.dataRelease, P.time_bounds_upper, P.position_bounds
         FROM caom2.Observation O JOIN caom2.Plane P ON O.obsID = P.obsID
         WHERE O.collection = 'HST' AND O.intent = 'science' AND P.calibrationLevel = 3 AND P.dataProductType = 'image'
         AND P.dataRelease >= '{start:%Y-%m-%dT%H:%M:%S}' AND P.dataRelease < '{end:%Y-%m-%dT%H:%M:%S}'"""
-    for attempt in range(retries):
+    for attempt, wait in enumerate(waits + (None,)):
         try:
             r = requests.get(TAP, params={'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': adql}, timeout=900)
             r.raise_for_status()
             from io import StringIO
             return pd.read_csv(StringIO(r.text), dtype=str)
         except Exception as e:
-            print(f'  CADC query {start:%Y-%m-%d}..{end:%Y-%m-%d} failed ({e}), attempt {attempt + 1}')
-            time.sleep(10)
+            msg = str(e).split(' for url:')[0]  # not the long query
+            print(f'  CADC query {start:%Y-%m-%d}..{end:%Y-%m-%d} failed ({msg}), attempt {attempt + 1}')
+            if wait is not None:
+                time.sleep(wait)
     raise RuntimeError('CADC query failed')
 
 
@@ -245,6 +248,10 @@ if __name__ == '__main__':
     if a.year:
         update(datetime(a.year, 1, 1), min(now, datetime(a.year + 1, 1, 1)), 31)
     else:
-        update(now - timedelta(days=a.days or 10), now + timedelta(hours=1), 31)
+        try:
+            update(now - timedelta(days=a.days or 10), now + timedelta(hours=1), 31)
+        except RuntimeError as e:  # CADC down: the files stay as they are, the next run covers these days again
+            print(f'{e}: nothing updated')
+            sys.exit(0)
     write_latest()
     write_targets()
