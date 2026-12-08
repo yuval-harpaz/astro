@@ -36,7 +36,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CSV = os.path.join(HERE, 'docs', 'roman_latest.csv')
 STATE = os.path.join(HERE, 'docs', 'roman_state.json')
 LOG = os.path.join(HERE, 'docs', 'bot_roman_posts.csv')
-TILES = os.path.join(HERE, 'docs', 'roman')  # one gzipped csv per science level-3 card: all its tiles (tile_lists)
+HF_REPO = 'yuvharpaz/roman-tiles'  # Hugging Face dataset: tile lists of science level-3 cards (tile_lists)
+HF_URL = f'https://huggingface.co/datasets/{HF_REPO}/resolve/main/'
 OUT = os.path.join(HERE, 'data', 'tmp', 'roman_bot')
 PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
 MAST = 'https://mast.stsci.edu/api/v0/invoke'
@@ -222,56 +223,95 @@ def filter_wave(f):
 
 
 def tile_file(prop, field, title, target):
-    """docs/roman/<program>_<field>_<hash>.csv.gz (the hash tells titles / targets of a program apart)."""
+    """Path in the Hugging Face dataset of a card's tile list (title and target: programs reuse fields)."""
     import hashlib
     h = hashlib.sha1(f'{title}|{target}'.encode()).hexdigest()[:6]
-    return f'roman/{prop}_{field}_{h}.csv.gz'
+    return f'tiles/{prop}_{field}_{h}.csv.gz'
 
 
-TILE_COLUMNS = ['obs_id', 'filter', 'visit', 'col', 'row', 'ra', 'dec', 'exptime', 'release']
+TILE_COLUMNS = ['obs_id', 'ra', 'dec']  # filter, visit and sky cell are in the name
+INDEX_COLUMNS = ['file', 'proposal_id', 'title', 'target', 'field', 'filters', 'tiles', 'ra', 'dec', 'first_release', 'last_release']
 
 
-def tile_lists(df, csv):
-    """Write / extend the tile list of each science level-3 card with new tiles (df: query rows with fields) and
-    return csv with the 'tiles' column. col / row: the tile's place on the sky grid (north up, east left), from the
-    skycell numbers (x: north, y: east, 4.4' apart) of the field's main region, from RA / Dec for other regions."""
+def gz_bytes(text):
     import gzip
-    os.makedirs(TILES, exist_ok=True)
-    csv = csv.copy()
-    sci3 = (csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)
-    csv.loc[sci3, 'tiles'] = [tile_file(*k) for k in zip(csv.loc[sci3, 'proposal_id'], csv.loc[sci3, 'field'],
-                                                          csv.loc[sci3, 'title'], csv.loc[sci3, 'target'])]
+    import io
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename='', fileobj=buf, mode='wb', compresslevel=9, mtime=0) as f:
+        f.write(text.encode())  # no time stamp: an unchanged list stays byte-identical
+    return buf.getvalue()
+
+
+def hf_get(path):
+    """A file of the dataset (bytes, gzip unpacked), None if missing."""
+    import gzip
+    import urllib.error
+    try:
+        b = urllib.request.urlopen(HF_URL + path, timeout=120).read()
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 404):
+            return None
+        raise
+    return gzip.decompress(b) if b[:2] == b'\x1f\x8b' else b
+
+
+def hf_put(files, message):
+    """Upload {path: bytes} to the dataset in one commit (token: HF_ROMAN)."""
+    from huggingface_hub import CommitOperationAdd, HfApi
+    HfApi(token=os.environ['HF_ROMAN']).create_commit(
+        repo_id=HF_REPO, repo_type='dataset', commit_message=message,
+        operations=[CommitOperationAdd(path_in_repo=k, path_or_fileobj=v) for k, v in files.items()])
+
+
+def tile_lists(df, csv, upload=True):
+    """Tile lists of science level-3 cards on Hugging Face (HF_REPO), kept for good: every tile ever seen of a card
+    (obs_id, center), and index.csv, one row per card ever listed, for Color Lab. Returns csv with the 'tiles' column
+    (path in the dataset; empty when the list is not there)."""
+    import io
+    csv = csv.assign(tiles='')
     t = lambda mjd: Time(float(mjd), format='mjd').datetime.strftime(TFMT)
+    idx = hf_get('index.csv')
+    idx0 = idx
+    idx = pd.read_csv(io.BytesIO(idx), dtype=str, keep_default_na=False) if idx else pd.DataFrame(columns=INDEX_COLUMNS)
+    files, there = {}, set()
     new = df[df['level'] == 3] if len(df) else df
     for (prop, title, target, field), g in (new.groupby(['proposal_id', 'obs_title', 'target_name', 'field']) if len(new) else []):
         if is_calib(title):
             continue
-        path = os.path.join(HERE, 'docs', tile_file(prop, field, title, target))
-        c = g['obs_id'].map(cell_of)
-        rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'filter': g['filters'].values, 'visit': c.str[0].values,
-                             'region': c.str[1].values, 'cx': c.str[2].values, 'cy': c.str[3].values,
-                             'ra': g['ra'].round(5).values, 'dec': g['dec'].round(5).values,
-                             'exptime': g['t_exptime'].astype(float).round(1).values,
-                             'release': [t(x) for x in g['t_obs_release']]})
-        main = rows['region'].value_counts().index[0]
-        m = rows['region'] == main
-        col, row = -rows['cy'].astype(float), -rows['cx'].astype(float)
-        if (~m).any() and m.any():  # other regions: through RA / Dec, from the main region's median tile
-            ref = rows[m].iloc[(rows[m]['cx'] - rows[m]['cx'].median()).abs().argsort().iloc[0]]
-            step = 4800 * 0.055 / 3600
-            col[~m] = -ref['cy'] - ((rows.loc[~m, 'ra'] - ref['ra'] + 180) % 360 - 180) * np.cos(np.radians(ref['dec'])) / step
-            row[~m] = -ref['cx'] - (rows.loc[~m, 'dec'] - ref['dec']) / step
-        rows['col'], rows['row'] = col.round().astype(int), row.round().astype(int)
-        rows['col'] -= rows['col'].min()
-        rows['row'] -= rows['row'].min()
-        text = rows.sort_values(['filter', 'row', 'col', 'visit', 'obs_id'])[TILE_COLUMNS].to_csv(index=False)
-        with open(path, 'wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', compresslevel=9, mtime=0) as f:
-            f.write(text.encode())  # no time stamp: an unchanged list stays byte-identical (no commit)
-    keep = {os.path.basename(p) for p in csv['tiles'] if p}
-    for fn in os.listdir(TILES):  # cards gone from the page
-        if fn.endswith('.csv.gz') and fn not in keep and not fn.startswith('demo_'):  # demo_: the example page
-            os.remove(os.path.join(TILES, fn))
-    csv.loc[[not os.path.isfile(os.path.join(HERE, 'docs', p)) if p else False for p in csv['tiles']], 'tiles'] = ''
+        path = tile_file(prop, field, title, target)
+        rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'ra': g['ra'].round(3).values, 'dec': g['dec'].round(3).values})
+        old = hf_get(path)
+        if old:
+            there.add(path)
+            rows = pd.concat([pd.read_csv(io.BytesIO(old)), rows]).drop_duplicates('obs_id', keep='last')
+        data = gz_bytes(rows.sort_values('obs_id')[TILE_COLUMNS].to_csv(index=False))
+        if old is None or gz_bytes(old.decode()) != data:
+            files[path] = data
+        filts = sorted({o.split('_')[-1].upper() for o in rows['obs_id']}, key=filter_wave)
+        rel = [t(x) for x in g['t_obs_release']]
+        prev = idx[idx['file'] == path]
+        first = min(rel + list(prev['first_release']))
+        last = max(rel + list(prev['last_release']))
+        rec = dict(file=path, proposal_id=prop, title=title, target=target, field=field, filters=';'.join(filts),
+                   tiles=len(rows), ra=round(float(rows['ra'].median()), 3), dec=round(float(rows['dec'].median()), 3),
+                   first_release=first, last_release=last)
+        idx = pd.concat([idx[idx['file'] != path], pd.DataFrame([rec])], ignore_index=True)
+    idx = idx.astype(str).sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
+    itext = idx.to_csv(index=False).encode()
+    if itext != idx0:
+        files['index.csv'] = itext
+    if files and upload and os.environ.get('HF_ROMAN'):
+        try:
+            hf_put(files, f'{len(files)} file(s) updated')
+            there |= set(files)
+            log(f'{len(files)} tile list file(s) uploaded to {HF_REPO}')
+        except Exception as e:
+            log(f'Hugging Face upload failed: {e}')
+    elif files:
+        log(f'{len(files)} tile list file(s) not uploaded (dry run or no HF_ROMAN)')
+    sci3 = (csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)
+    paths = [tile_file(*k) for k in zip(csv['proposal_id'], csv['field'], csv['title'], csv['target'])]
+    csv['tiles'] = [p if ok and p in there else '' for p, ok in zip(paths, sci3)]
     return csv
 
 
@@ -648,7 +688,7 @@ def main():
         previews = downloadable(newest[newest['level'].astype(int) == 3]['middle'].iloc[-1]
                                 if (newest['level'].astype(int) == 3).any() else newest['middle'].iloc[-1])
     csv = csv.assign(previews=int(previews)).sort_values(['calib', 'last_release'], ascending=[True, False])
-    csv = tile_lists(new, csv)
+    csv = tile_lists(new, csv, upload=not a.dry)
     csv.to_csv(CSV, index=False)
     log(f'{CSV}: {len(csv)} rows, previews downloadable: {previews}')
     if a.dry:

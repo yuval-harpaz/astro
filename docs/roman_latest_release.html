@@ -70,6 +70,7 @@
     <img alt=""><button class="next" title="Next (→)">›</button><div class="cap"></div></div>
   <script>
     const DL = 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/';
+    const HF = 'https://huggingface.co/datasets/yuvharpaz/roman-tiles/resolve/main/';  // tile lists of the cards
     function parseCsv(text) {  // RFC 4180: quoted fields may hold commas, quotes ("") and newlines
       const rows = []; let row = [], f = '', q = false;
       for (let i = 0; i < text.length; i++) {
@@ -151,19 +152,44 @@
     // ---- all tiles of a card: grid by position (north up, east left), one filter; patches; selection; downloads
     let lbPatch = null;  // {panel, cells: [[col,row]...], idx, view: obs_id}
     async function loadTiles(path) {
-      const buf = await (await fetch(path + '?t=' + Date.now())).arrayBuffer();
+      const res = await fetch(path, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(res.status);
+      const buf = await res.arrayBuffer();
       const b = new Uint8Array(buf);
       const text = b[0] === 0x1f && b[1] === 0x8b  // gzip (unless the server already unpacked it)
         ? await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
         : new TextDecoder().decode(buf);
       return parseCsv(text);
     }
+    // filter, visit and sky cell from the name (r01060_p_v01001001003001_052m38x59y38_f158); col / row: place on the sky,
+    // north up, east left: from the cell numbers in the field's main projection region (x north, y east), from RA / Dec in others
+    function tileInfo(tiles) {
+      tiles.forEach(t => {
+        const p = t.obs_id.split('_'), m = /^(\w{6})x(\d+)y(\d+)$/.exec(p[3] || '');
+        t.filter = (p[4] || '').toUpperCase(); t.visit = p[2] || '';
+        t.region = m ? m[1] : ''; t.cx = m ? +m[2] : 0; t.cy = m ? +m[3] : 0; t.ra = parseFloat(t.ra); t.dec = parseFloat(t.dec);
+      });
+      const n = {}; tiles.forEach(t => n[t.region] = (n[t.region] || 0) + 1);
+      const main = Object.keys(n).reduce((a, k) => n[k] > n[a] ? k : a);
+      const mt = tiles.filter(t => t.region === main), xs = mt.map(t => t.cx).sort((a, b) => a - b), med = xs[xs.length >> 1];
+      const ref = mt.find(t => t.cx === med && isFinite(t.ra)), step = 4800 * 0.055 / 3600;
+      tiles.forEach(t => {
+        if (t.region === main || !ref || !isFinite(t.ra)) { t.col = -t.cy; t.row = -t.cx; return; }
+        t.col = Math.round(-ref.cy - ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
+        t.row = Math.round(-ref.cx - (t.dec - ref.dec) / step);
+      });
+      const c0 = Math.min(...tiles.map(t => t.col)), r0 = Math.min(...tiles.map(t => t.row));
+      tiles.forEach(t => { t.col -= c0; t.row -= r0; });
+      return tiles;
+    }
     const filtNum = f => { const m = /(\d+)/.exec(f); return m ? Number(m[1]) : 9999; };
     function panelState(div) { return div._st; }
     async function openPanel(div) {
       if (div._st) { const p = div.querySelector('.panel'); p.hidden = !p.hidden; return; }
       div.querySelector('button').textContent = 'Loading the tile list…';
-      const tiles = await loadTiles(div.dataset.tiles);
+      let tiles;
+      try { tiles = tileInfo(await loadTiles(HF + div.dataset.tiles)); }
+      catch (e) { div.querySelector('button').textContent = 'The tile list could not be loaded, try again'; return; }
       const filters = [...new Set(tiles.map(t => t.filter))].sort((a, b) => filtNum(a) - filtNum(b));
       const count = f => tiles.filter(t => t.filter === f).length;
       const filt = filters.reduce((a, f) => count(f) > count(a) ? f : a, filters[0]);
@@ -195,14 +221,14 @@
       const st = div._st, f = st.tiles.filter(t => t.filter === st.filt);
       const byCell = {};
       f.forEach(t => { const k = t.col + ',' + t.row; (byCell[k] = byCell[k] || []).push(t); });
-      // per patch the tile with the longest exposure is shown
+      // per patch the latest visit is shown
       const cells = Object.keys(byCell).map(k => k.split(',').map(Number)).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
       st.cells = cells; st.byCell = byCell;
       const g = div.querySelector('.grid');
       const nc = Math.max(...cells.map(c => c[0])) + 1, nr = Math.max(...cells.map(c => c[1])) + 1;
       g.style.gridTemplateColumns = `repeat(${nc}, 76px)`; g.style.gridTemplateRows = `repeat(${nr}, 76px)`;
       g.innerHTML = cells.map(([c, r]) => {
-        const ts = byCell[c + ',' + r], t = ts.reduce((a, x) => Number(x.exptime) > Number(a.exptime) ? x : a, ts[0]);
+        const ts = byCell[c + ',' + r], t = ts.reduce((a, x) => x.visit > a.visit ? x : a, ts[0]);
         const sel = ts.some(x => st.sel.has(x.obs_id));
         const name = t.obs_id.split('_')[3] || t.obs_id;
         return `<div class="cell${sel ? ' sel' : ''}${ts.length > 1 ? ' multi' : ''}" data-n="${ts.length}" data-col="${c}" data-row="${r}"
@@ -215,17 +241,17 @@
       const { div, idx } = lbPatch, st = div._st, [c, r] = st.cells[idx];
       const here = st.tiles.filter(t => +t.col === c && +t.row === r).sort((a, b) => filtNum(a.filter) - filtNum(b.filter) || a.visit.localeCompare(b.visit));
       const mine = st.byCell[c + ',' + r];
-      const view = lbPatch.view && here.find(t => t.obs_id === lbPatch.view) || mine.reduce((a, x) => Number(x.exptime) > Number(a.exptime) ? x : a, mine[0]);
+      const view = lbPatch.view && here.find(t => t.obs_id === lbPatch.view) || mine.reduce((a, x) => x.visit > a.visit ? x : a, mine[0]);
       const img = lb.querySelector('img');
       if (st.previews) { img.style.display = ''; img.src = st.base + view.obs_id + '_preview.png'; }
       else { img.style.display = 'none'; img.removeAttribute('src'); }
       const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}"><td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''}></td>
-        <td>${esc(t.filter)}</td><td>${esc(t.visit)}</td><td>${t.exptime ? esc(t.exptime) + ' s' : ''}</td><td>${esc(t.release || '')}</td>
+        <td>${esc(t.filter)}</td><td>${esc(t.visit)}</td>
         <td>${st.previews ? `<a href="#" data-view="${esc(t.obs_id)}">view</a>` : ''}</td>
         <td><a href="${st.base}${t.obs_id}_preview.png" download>preview</a></td><td><a href="${st.base}${t.obs_id}_coadd.asdf" download>coadd (ASDF)</a></td></tr>`).join('');
       lb.querySelector('.cap').innerHTML = `Patch ${esc(view.obs_id.split('_')[3] || '')} (${idx + 1} of ${st.cells.length} in ${esc(st.filt)}),
         ${here.length} tile${here.length > 1 ? 's' : ''} in all filters${st.previews ? '' : ' · previews not downloadable yet'}
-        <div class="list"><table><tr><th></th><th>filter</th><th>visit</th><th>exposure</th><th>released (UTC)</th><th></th><th colspan="2">download</th></tr>${rows}</table></div>`;
+        <div class="list"><table><tr><th></th><th>filter</th><th>visit</th><th></th><th colspan="2">download</th></tr>${rows}</table></div>`;
       lb.querySelector('.prev').style.visibility = idx > 0 ? 'visible' : 'hidden';
       lb.querySelector('.next').style.visibility = idx < st.cells.length - 1 ? 'visible' : 'hidden';
     }

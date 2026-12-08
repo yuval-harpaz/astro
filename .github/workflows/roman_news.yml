@@ -1,5 +1,6 @@
 name: Roman news csv
 # docs/roman_latest.csv for roman_latest_release.html (MAST, Roman WFI level 2 and 3), then the astrobotroman Bluesky
+# tile lists of the science cards go to the Hugging Face dataset yuvharpaz/roman-tiles (token HF_ROMAN); the
 # bot announces new programs and posts a color mosaic of their level-3 tiles (log: docs/bot_roman_posts.csv)
 on:
   workflow_dispatch:
@@ -18,17 +19,19 @@ jobs:
         python-version: "3.12"
     - name: Install dependencies
       run: |
-        pip install pandas requests astropy scipy pillow opencv-python-headless atproto asdf lz4
+        pip install pandas requests astropy scipy pillow opencv-python-headless atproto asdf lz4 huggingface_hub
     - name: csv and bot
       env:
           BWORD_ROMAN: ${{ secrets.BWORD_ROMAN }}
+          HF_ROMAN: ${{ secrets.HF_ROMAN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: 1
       run: |
         python roman_news.py
     - name: check news
       run: |
         git config --global user.name "actions"
         git config --global user.email "actions@github"
-        if [ -n "$(git status --porcelain docs/roman_latest.csv docs/roman_state.json docs/bot_roman_posts.csv docs/roman)" ]; then
+        if [ -n "$(git status --porcelain docs/roman_latest.csv docs/roman_state.json docs/bot_roman_posts.csv)" ]; then
           echo "IS_NEW=true" >> $GITHUB_ENV
         else
           echo "no changes"
@@ -37,7 +40,6 @@ jobs:
     - name: commit files
       run: |
         git add docs/roman_latest.csv docs/roman_state.json
-        git add -A docs/roman
         [ -f docs/bot_roman_posts.csv ] && git add docs/bot_roman_posts.csv
         git commit -m "auto update roman csv"
         git pull --no-rebase --no-edit
