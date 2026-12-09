@@ -703,11 +703,10 @@ def post_intro():
     """The bot's introduction, for pinning: links, not whole URLs."""
     from atproto import client_utils
     client = bsky()
-    me = client.resolve_handle('yuvharpaz.bsky.social').did
     tb = client_utils.TextBuilder()
-    tb.text('A \U0001F916 by ').mention('@yuvharpaz.bsky.social', me).text(' for updates on ').tag('#Roman', 'Roman')
-    tb.text(' data. The NASA / STScI archive is checked every 6h, and new releases are announced here with '
-            'previews and color mosaics. Every release, with previews, tile maps and download links (ASDF and FITS), '
+    tb.text('A \U0001F916 by ').link('Yuval Harpaz', 'https://bsky.app/profile/yuvharpaz.bsky.social')
+    tb.text(' for updates on ').tag('#Roman', 'Roman')
+    tb.text(' data. The NASA / STScI archive is checked every 6h, and new releases are announced here. Every release, with previews, tile maps and download links (ASDF and FITS), '
             'is on the ').link('web page', PAGE_URL).text('.')
     p = client.send_post(text=tb)
     return f"https://bsky.app/profile/{client.me.handle}/post/{p.uri.split('/')[-1]}"
