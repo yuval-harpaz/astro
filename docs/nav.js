@@ -14,18 +14,16 @@
   document.head.appendChild(css);
   const nav = document.createElement('nav');
   nav.id = 'site-nav';
-  const back = document.createElement('a');
-  back.href = HOME; back.textContent = '\u2190 Back'; back.title = 'Previous page';
-  back.addEventListener('click', e => {
-    let same = false;
-    try { same = document.referrer && new URL(document.referrer).origin === location.origin; } catch (_) {}
-    if (same && history.length > 1) { e.preventDefault(); history.back(); }  // else: Home
-  });
-  nav.appendChild(back);
+  if (history.length > 1) {  // Back: the page you came from, on this site or another; none in a fresh tab
+    const back = document.createElement('a');
+    back.href = '#'; back.textContent = '\u2190 Back'; back.title = 'Previous page';
+    back.addEventListener('click', e => { e.preventDefault(); history.back(); });
+    nav.appendChild(back);
+  }
   if (here !== HOME) {
     const home = document.createElement('a');
     home.href = HOME; home.textContent = '\u2302 Home'; home.title = 'JWST news page';
     nav.appendChild(home);
   }
-  document.body.appendChild(nav);
+  if (nav.children.length) document.body.appendChild(nav);
 })();
