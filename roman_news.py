@@ -748,8 +748,11 @@ def run_bot(csv, previews):
     done = set(zip(lg['proposal_id'], lg['title'], lg['target'], lg['field'])) if len(lg) else set()
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     cand = csv[(csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)]
-    cand = cand[[now - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=ANNOUNCE_DAYS) for t in cand['last_release']]]
-    cand = cand[[k not in done for k in zip(cand['proposal_id'], cand['title'], cand['target'], cand['field'])]]
+    cand = cand[np.array([now - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=ANNOUNCE_DAYS) for t in cand['last_release']], bool)]
+    cand = cand[np.array([k not in done for k in zip(cand['proposal_id'], cand['title'], cand['target'], cand['field'])], bool)]
+    if cand.empty:
+        log('nothing new to announce')
+        return
     client = None
     for _, row in cand.sort_values('last_release').head(MAX_POSTS).iterrows():
         rec = {'proposal_id': row['proposal_id'], 'title': row['title'], 'target': row['target'], 'field': row['field'],
