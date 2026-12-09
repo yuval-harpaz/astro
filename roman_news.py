@@ -41,7 +41,7 @@ HF_URL = f'https://huggingface.co/datasets/{HF_REPO}/resolve/main/'
 OUT = os.path.join(HERE, 'data', 'tmp', 'roman_bot')
 PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
 MAST = 'https://mast.stsci.edu/api/v0/invoke'
-DOWNLOAD = os.environ.get('ROMAN_DOWNLOAD', 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/')
+S3 = os.environ.get('ROMAN_S3', 'https://stpubdata.s3.amazonaws.com/roman/public/')  # {program}/L2 or L3/{name}_{suffix}
 HANDLE = 'astrobotroman.bsky.social'
 CREDIT = 'Credit: NASA, STScI.'
 KEEP_DAYS = 30
@@ -133,8 +133,14 @@ def is_calib(title):
     return any(k in t for k in CALIB)
 
 
+def file_url(obs_id, suffix):
+    """Public S3 copy (level 3 names start with a 6-character part: r01060_p_..., level 2: r0106001001001001001_0001_...)."""
+    level = 3 if len(obs_id.split('_')[0]) == 6 else 2
+    return f'{S3}{int(obs_id[1:6])}/L{level}/{obs_id}_{suffix}'
+
+
 def preview_url(obs_id):
-    return DOWNLOAD + obs_id + '_preview.png'
+    return file_url(obs_id, 'preview.png')
 
 
 def downloadable(obs_id):
@@ -450,7 +456,7 @@ def mosaic(obs_ids, f):
     os.makedirs(OUT, exist_ok=True)
     tiles, mb = [], 0
     for o in obs_ids:
-        data, info, got = read_coadd(DOWNLOAD + o + '_coadd.asdf', os.path.join(OUT, 'part.asdf'))
+        data, info, got = read_coadd(file_url(o, 'coadd.asdf'), os.path.join(OUT, 'part.asdf'))
         mb += got / 2 ** 20
         data[data == 0] = np.nan
         tiles.append((block_mean(data, f), info))

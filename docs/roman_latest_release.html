@@ -70,7 +70,9 @@
   <div id="lb"><button class="close" title="Close (Esc)">✕</button><button class="prev" title="Previous (←)">‹</button>
     <img alt=""><button class="next" title="Next (→)">›</button><div class="cap"></div></div>
   <script>
-    const DL = 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/';
+    // files: public S3 bucket, roman/public/{program}/L2 or L3/{name}_{suffix} (level 3 names start with a 6-character part)
+    const S3 = 'https://stpubdata.s3.amazonaws.com/roman/public/';
+    const fileUrl = (base, id, suf) => (base || `${S3}${Number(id.slice(1, 6))}/L${id.split('_')[0].length === 6 ? 3 : 2}/`) + id + '_' + suf;
     const HF = 'https://huggingface.co/datasets/yuvharpaz/roman-tiles/resolve/main/';  // tile lists of the cards
     function parseCsv(text) {  // RFC 4180: quoted fields may hold commas, quotes ("") and newlines
       const rows = []; let row = [], f = '', q = false;
@@ -94,9 +96,9 @@
         : Number(r.exptime_min) > 0 ? `${r.exptime_min} – ${r.exptime_max}` : `up to ${r.exptime_max}`;  // empty tiles: 0 s
       const what = l3 ? `${r.files} mosaic tiles (skycells)` : `${r.files} single exposures (one detector each)`;
       const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
-      const base = r.base || DL;  // the demo csv points at the simulated data on AWS
+      const base = r.base || '';  // the demo csv points at the simulated data on AWS
       const imgs = r.previews === '1'
-        ? r.thumbs.split(';').map((o, i) => `<img loading="lazy" src="${base}${o}_preview.png" alt="${esc(o)}" title="${esc(o)}" data-id="${esc(o)}" data-base="${esc(base)}" data-level="${r.level}">`).join('')
+        ? r.thumbs.split(';').map((o, i) => `<img loading="lazy" src="${fileUrl(base, o, 'thumb.png')}" alt="${esc(o)}" title="${esc(o)}" data-id="${esc(o)}" data-base="${esc(base)}" data-level="${r.level}">`).join('')
         : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
       return `<div class="rcard${r.calib === '1' ? ' calib' : ''}">
         <h2><span class="lvl lvl${r.level}">Level ${r.level}</span>${esc(r.title)}</h2>
@@ -135,11 +137,11 @@
     function lbShow() {
       if (lbPatch) return patchShow();
       const t = lbList[lbIdx], id = t.dataset.id, base = t.dataset.base, l3 = t.dataset.level === '3';
-      lb.querySelector('img').src = base + id + '_preview.png';
-      const data = l3 ? `${id}_coadd.asdf` : `${id}_cal.asdf`;
+      lb.querySelector('img').src = fileUrl(base, id, 'preview.png');
+      const data = l3 ? 'coadd.asdf' : 'cal.asdf';
       lb.querySelector('.cap').innerHTML = `${esc(id)} (${lbIdx + 1} of ${lbList.length})<br>` +
-        `<a href="${base}${id}_preview.png" download>preview (PNG)</a>` +
-        `<a href="${base}${data}" download title="${l3 ? 'Level-3 coadd: data, error, weight and variance arrays, typically 100-400 MB' : 'Level-2 calibrated exposure, about 200 MB'}">data (${l3 ? 'coadd' : 'cal'}, ASDF, ${l3 ? 'up to ~400' : '~200'} MB)</a>`;
+        `<a href="${fileUrl(base, id, 'preview.png')}" download>preview (PNG)</a>` +
+        `<a href="${fileUrl(base, id, data)}" download title="${l3 ? 'Level-3 coadd: data, error, weight and variance arrays, typically 100-400 MB' : 'Level-2 calibrated exposure, about 200 MB'}">data (${l3 ? 'coadd' : 'cal'}, ASDF, ${l3 ? 'up to ~400' : '~200'} MB)</a>`;
       lb.querySelector('.prev').style.visibility = lbIdx > 0 ? 'visible' : 'hidden';
       lb.querySelector('.next').style.visibility = lbIdx < lbList.length - 1 ? 'visible' : 'hidden';
     }
@@ -234,7 +236,7 @@
         const name = t.obs_id.split('_')[3] || t.obs_id;
         return `<div class="cell${sel ? ' sel' : ''}${ts.length > 1 ? ' multi' : ''}" data-n="${ts.length}" data-col="${c}" data-row="${r}"
           style="grid-column:${c + 1};grid-row:${r + 1}" title="${esc(name)} (${ts.length} tile${ts.length > 1 ? 's' : ''} in ${st.filt})">${st.previews
-          ? `<img loading="lazy" src="${st.base}${t.obs_id}_preview.png" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</div>`;
+          ? `<img loading="lazy" src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</div>`;
       }).join('');
       div.querySelector('.nsel').textContent = `${st.sel.size} selected`;
     }
@@ -244,12 +246,12 @@
       const mine = st.byCell[c + ',' + r];
       const view = lbPatch.view && here.find(t => t.obs_id === lbPatch.view) || mine.reduce((a, x) => x.visit > a.visit ? x : a, mine[0]);
       const img = lb.querySelector('img');
-      if (st.previews) { img.style.display = ''; img.src = st.base + view.obs_id + '_preview.png'; }
+      if (st.previews) { img.style.display = ''; img.src = fileUrl(st.base, view.obs_id, 'preview.png'); }
       else { img.style.display = 'none'; img.removeAttribute('src'); }
       const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}"><td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''}></td>
         <td>${esc(t.filter)}</td><td>${esc(t.visit)}</td>
         <td>${st.previews ? `<a href="#" data-view="${esc(t.obs_id)}">view</a>` : ''}</td>
-        <td><a href="${st.base}${t.obs_id}_preview.png" download>preview</a></td><td><a href="${st.base}${t.obs_id}_coadd.asdf" download>coadd (ASDF)</a></td></tr>`).join('');
+        <td><a href="${fileUrl(st.base, t.obs_id, 'preview.png')}" download>preview</a></td><td><a href="${fileUrl(st.base, t.obs_id, 'coadd.asdf')}" download>coadd (ASDF)</a></td></tr>`).join('');
       lb.querySelector('.cap').innerHTML = `Patch ${esc(view.obs_id.split('_')[3] || '')} (${idx + 1} of ${st.cells.length} in ${esc(st.filt)}),
         ${here.length} tile${here.length > 1 ? 's' : ''} in all filters${st.previews ? '' : ' · previews not downloadable yet'}
         <div class="list"><table><tr><th></th><th>filter</th><th>visit</th><th></th><th colspan="2">download</th></tr>${rows}</table></div>`;
@@ -266,7 +268,7 @@
     });
     function selFiles(div) {
       const st = div._st;
-      return [...st.sel].flatMap(id => [[st.base + id + '_coadd.asdf', id + '_coadd.asdf']]);
+      return [...st.sel].flatMap(id => [[fileUrl(st.base, id, 'coadd.asdf'), id + '_coadd.asdf']]);
     }
     function downloadSel(div) {
       const files = selFiles(div); if (!files.length) return alert('Select tiles first (Select all in filter, or the boxes in a patch).');
