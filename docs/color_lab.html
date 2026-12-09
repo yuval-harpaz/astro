@@ -236,7 +236,7 @@
     #intro b.b { color: var(--b); }
     #intro p { margin: 0; font-size: 12px; color: #999; }
 
-    #credit { font-size: 12px; line-height: 1.5; white-space: pre-line; min-height: 3em; }
+    #credit { font-size: 12px; line-height: 1.5; white-space: pre-line; height: 4.5em; flex: none; overflow-y: auto; }  /* fixed: a longer credit must not shrink the image area */
     #about { font-size: 12px; color: #999; }
 
     /* side: control panel above the log */
@@ -422,6 +422,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <div id="area-box"></div><div id="drag-box"></div>
           <div id="viewbar">
             <button id="zoom-out" class="ghost" title="Zoom out">−</button><span id="zoom-pct"></span><button id="zoom-in" class="ghost" title="Zoom in (or mouse wheel)">+</button>
+            <button id="zoom-1" class="ghost" title="100%: one image pixel per screen pixel, centred. Images on the same reference grid then overlay pixel by pixel in screenshots">1:1</button>
             <button id="zoom-fit" class="ghost" title="Fit the image to the window (or double-click)">Fit</button>
             <button id="area-btn" class="ghost" title="Drag a rectangle (or Shift+drag at any time) to compute the limits from that area only, e.g. a galaxy nucleus. They are applied to the whole image.">▭ Limits from area</button>
             <span id="area-info"></span><button id="area-clear" class="ghost" title="Back to limits from the whole image" style="display:none">×</button>
@@ -1070,9 +1071,11 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     function fitScale() { const c = $('canvas'); return c.width ? Math.min(wrap.clientWidth / c.width, wrap.clientHeight / c.height) : 1; }
     function applyView() {
       const c = $('canvas');
+      const dpr = window.devicePixelRatio || 1, snap = v => Math.round(v * dpr) / dpr;  // whole screen pixels: crisp, same place every time
+      view.tx = snap(view.tx); view.ty = snap(view.ty);
       c.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.s})`;
-      c.style.imageRendering = view.s >= 2 ? 'pixelated' : 'auto';
-      $('zoom-pct').textContent = Math.round(view.s * 100) + '%';
+      c.style.imageRendering = view.s * dpr >= 2 ? 'pixelated' : 'auto';
+      $('zoom-pct').textContent = Math.round(view.s * dpr * 100) + '%';  // image pixels per screen pixel
       drawAnnot();
     }
     function fitView() {
@@ -1111,8 +1114,20 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     }
     function clearArea() { area = null; areaRef = null; showArea(); }
 
-    $('zoom-in').onclick = () => zoomAt(1.25, wrap.clientWidth / 2, wrap.clientHeight / 2);
-    $('zoom-out').onclick = () => zoomAt(0.8, wrap.clientWidth / 2, wrap.clientHeight / 2);
+    // + / − step through fixed levels (in screen pixels per image pixel), so 100% is always reachable
+    const ZOOMS = [0.05, 0.1, 0.125, 0.167, 0.25, 0.333, 0.5, 0.667, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+    function zoomStep(dir) {
+      const dpr = window.devicePixelRatio || 1, z = view.s * dpr;
+      const t = dir > 0 ? ZOOMS.find(v => v > z * 1.01) : [...ZOOMS].reverse().find(v => v < z / 1.01);
+      if (t) zoomAt(t / dpr / view.s, wrap.clientWidth / 2, wrap.clientHeight / 2);
+    }
+    $('zoom-in').onclick = () => zoomStep(1);
+    $('zoom-out').onclick = () => zoomStep(-1);
+    $('zoom-1').onclick = () => {  // 100%, image centred
+      const c = $('canvas'), s = 1 / (window.devicePixelRatio || 1);
+      Object.assign(view, { s, tx: (wrap.clientWidth - c.width * s) / 2, ty: (wrap.clientHeight - c.height * s) / 2, fitted: false });
+      applyView();
+    };
     $('zoom-fit').onclick = fitView;
     $('area-btn').onclick = () => setAreaMode(!areaMode);
     $('area-clear').onclick = () => { clearArea(); if (hasImage) compose(); };

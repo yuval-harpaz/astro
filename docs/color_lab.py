@@ -2308,7 +2308,9 @@ def compose_rgb(red, green, blue, **opts):
     if o['method'] == 'euclid' and not o['ref']:  # Jackie blend: the VIS grid, its finer pixels
         ref = next((n for n in allnames if euclid_band(n) == 'VIS'), ref)
     align = o['align'] if o['align'] in ('sky', 'pixels') else ('pixels' if any(MOVING.get(n) for n in allnames) else 'sky')
-    set_grid(ref, allnames, align, o['mosaic'])
+    # a reference in no channel (e.g. a Euclid image to compare HST with) is a fixed frame: tiles never extend it,
+    # so every image made on it has the same size and overlays it pixel by pixel
+    set_grid(ref, allnames, align, o['mosaic'] and ref in allnames)
     ny, nx = grid(ref)[0]
     shifts = o['shifts'] or {}
     sample = area_mask(o['area'], (ny, nx)) if o['area'] else None
