@@ -352,6 +352,18 @@ def tile_lists(df, csv, upload=True):
     keys = ['proposal_id', 'obs_title', 'target_name', 'field', 'level']
     mast = {k: g for k, g in df.groupby(keys)} if len(df) else {}
     sci = csv[csv['calib'].astype(int) == 0]
+
+    def flush(what):  # upload after each program, so a stopped run keeps what it did
+        if files and upload and os.environ.get('HF_ROMAN'):
+            try:
+                hf_put(files, f'{what}: {len(files)} file(s) updated')
+                there.update(files)
+                log(f'{what}: {len(files)} tile list file(s) uploaded to {HF_REPO}')
+            except Exception as e:
+                log(f'{what}: Hugging Face upload failed: {e}')
+        elif files:
+            log(f'{what}: {len(files)} tile list file(s) not uploaded (dry run or no HF_ROMAN)')
+        files.clear()
     for (prop, lev), cards in sci.groupby(['proposal_id', 'level']):
         lev = int(lev)
         lists = {}  # csv index -> [path, old bytes, rows]
@@ -419,21 +431,14 @@ def tile_lists(df, csv, upload=True):
                        dec='' if np.isnan(dec) else round(dec, 3), radius=cover_radius(c, ra, dec, lev),
                        first_release=first, last_release=last)
             idx = pd.concat([idx[idx['file'] != path], pd.DataFrame([rec])], ignore_index=True)
+        flush(f'program {prop} level {lev}')
     idx = idx.reindex(columns=INDEX_COLUMNS).fillna('').astype(str)
     idx.loc[idx['level'] == '', 'level'] = '3'  # lists before level 2 was added
     idx = idx.sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
     itext = idx.to_csv(index=False).encode()
     if itext != idx0:
         files['index.csv'] = itext
-    if files and upload and os.environ.get('HF_ROMAN'):
-        try:
-            hf_put(files, f'{len(files)} file(s) updated')
-            there |= set(files)
-            log(f'{len(files)} tile list file(s) uploaded to {HF_REPO}')
-        except Exception as e:
-            log(f'Hugging Face upload failed: {e}')
-    elif files:
-        log(f'{len(files)} tile list file(s) not uploaded (dry run or no HF_ROMAN)')
+    flush('index')
     sci = csv['calib'].astype(int) == 0
     paths = [tile_file(*k) for k in zip(csv['proposal_id'], csv['field'], csv['title'], csv['target'], csv['level'])]
     csv['tiles'] = [p if ok and p in there else '' for p, ok in zip(paths, sci)]
