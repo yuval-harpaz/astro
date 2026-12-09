@@ -15,6 +15,8 @@
     .rcard .cid { font-size: 0.75em; color: #8899aa; margin-left: 8px; font-weight: normal; }
     .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
     .thumbs img { height: 160px; max-width: 100%; object-fit: contain; background: #000; cursor: zoom-in; display: block; }
+    .thumbs a { position: relative; display: block; }
+    .thumbs .lab { position: absolute; left: 0; bottom: 0; background: rgba(0,0,0,.65); color: #fff; font-size: 11px; padding: 1px 5px; }
     .wait { font-style: italic; color: #c0c0c0; }
     summary { cursor: pointer; font-size: 1.1em; margin: 20px 0 8px; }
     #meta { color: #c0c0c0; font-style: italic; }
@@ -184,7 +186,7 @@
       const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
       const base = r.base || '';  // the demo csv points at the simulated data on AWS
       const imgs = r.previews === '1'
-        ? r.thumbs.split(';').map(o => `<a class="go" href="${href({ ...s, img: o })}"><img loading="lazy" src="${fileUrl(base, o, 'thumb.png')}" alt="${esc(o)}" title="${esc(o)}"></a>`).join('')
+        ? r.thumbs.split(';').map(o => `<a class="go" href="${href({ ...s, img: o })}"><img loading="lazy" src="${fileUrl(base, o, 'thumb.png')}" alt="${esc(o)}" title="${esc(o)}"><span class="lab">${esc(thumbLabel(o))}</span></a>`).join('')
         : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
       const open = s.card === r.id && s.tiles;
       const all = r.tiles ? `<div class="alltiles" data-card="${esc(r.id)}"><a class="btn go" href="${open ? href({ card: r.id, level: s.level, q: s.q }) : href({ card: r.id, level: s.level, q: s.q, tiles: 1 })}">
@@ -492,6 +494,10 @@
     }
 
     // ---------- FITS from ASDF in the browser: byte ranges of the S3 file (the header text, then only the image block) ----------
+    function thumbLabel(o) {  // filter (spectra named), and the detector of a level-2 file
+      const p = o.split('_'), f = p[p.length - 1].toUpperCase(), spec = /PRISM|GRISM/.test(f) ? ' spectrum' : '';
+      return isL3(o) ? f + spec : `${f}${spec} · ${(p[2] || '').toUpperCase()}`;
+    }
     const toast = t => { const el = document.getElementById('toast'); el.textContent = t; el.style.display = t ? 'block' : 'none'; };
     async function bytes(url, a, b) {
       const r = await fetch(url, { headers: { Range: `bytes=${a}-${b}` } });
