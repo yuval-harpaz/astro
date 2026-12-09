@@ -51,6 +51,7 @@
     .grid { display: grid; gap: 2px; overflow: auto; max-height: 75vh; padding: 2px; background: #000; width: max-content; max-width: 100%; }
     .grid .cell { width: 76px; height: 76px; background: #1c2633; position: relative; cursor: pointer; font-size: 10px; color: #8899aa; display: block; }
     .grid .cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    img.flip { transform: scaleX(-1); }
     .grid .cell span { position: absolute; left: 3px; top: 2px; }
     .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
     .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
@@ -282,8 +283,10 @@
     }
     const LISTS = {};
     const fileList = path => LISTS[path] || (LISTS[path] = loadList(HF + path).catch(e => { delete LISTS[path]; throw e; }));
-    // Level 3 (r01060_p_v01001001003001_052m38x59y38_f158): place on the sky, north up, east RIGHT like STScI's previews,
-    // from the cell numbers in the field's main projection region (x north, y east), from RA / Dec in others; a patch: one cell.
+    // Level 3 (r01060_p_v01001001003001_052m38x59y38_f158): place on the sky, north up, east left, from the cell numbers in
+    // the field's main projection region, from RA / Dec in others; a patch: one cell. Two namings: pipeline 1.0.3 (x north,
+    // y east, previews east right: shown mirrored) and 1.2.0 (STScI's reprocessing, the sky cell table: x' = 100 - y, y' = x;
+    // previews east left), so the same sky cell can have files of both.
     // Level 2 (r0101902009001010001_0001_wfi13_f106): a row per exposure, a column per detector; a patch: one exposure.
     function fileInfo(list) {
       const files = list.map(t => ({ ...t }));
@@ -295,6 +298,9 @@
           const m = /^(\w{6})x(\d+)y(\d+)$/.exec(p[3] || '');
           t.filter = (p[4] || '').toUpperCase(); t.visit = p[2] || ''; t.cell = p[3] || t.obs_id;
           t.region = m ? m[1] : ''; t.cx = m ? +m[2] : 0; t.cy = m ? +m[3] : 0;
+          t.v = t.v || ''; t.sky = t.v >= '1.1';  // 1.2.0 naming -> 1.0.3 cell numbers
+          if (t.sky) [t.cx, t.cy] = [t.cy, 100 - t.cx];
+          t.flip = !t.sky;
         } else {
           t.filter = (p[3] || '').toUpperCase(); t.visit = p[0] + '_' + p[1]; t.cell = p[0] + '_' + p[1] + '_' + p[2];
           t.det = Number((p[2] || '').replace(/\D/g, '')) || 0; t.col = t.det - 1;
@@ -306,8 +312,8 @@
         const mt = files.filter(t => t.region === main), xs = mt.map(t => t.cx).sort((a, b) => a - b), med = xs[xs.length >> 1];
         const ref = mt.find(t => t.cx === med && isFinite(t.ra)), step = 4800 * 0.055 / 3600;
         files.forEach(t => {
-          if (t.region === main || !ref || !isFinite(t.ra)) { t.col = t.cy; t.row = -t.cx; return; }
-          t.col = Math.round(ref.cy + ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
+          if (t.region === main || !ref || !isFinite(t.ra)) { t.col = -t.cy; t.row = -t.cx; return; }
+          t.col = Math.round(-ref.cy - ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
           t.row = Math.round(-ref.cx - (t.dec - ref.dec) / step);
         });
         const c0 = Math.min(...files.map(t => t.col)), r0 = Math.min(...files.map(t => t.row));
@@ -333,7 +339,7 @@
       }
       const by = {};
       f.forEach(t => { const k = t.col + ',' + t.row; (by[k] = by[k] || []).push(t); });
-      return Object.values(by).map(ts => ({ col: ts[0].col, row: ts[0].row, files: ts, shown: ts.reduce((a, x) => x.visit > a.visit ? x : a, ts[0]) }))
+      return Object.values(by).map(ts => ({ col: ts[0].col, row: ts[0].row, files: ts, shown: ts.reduce((a, x) => (x.v + x.visit) > (a.v + a.visit) ? x : a, ts[0]) }))
         .sort((a, b) => a.row - b.row || a.col - b.col);
     }
     async function renderGrid(s, r) {
@@ -358,7 +364,7 @@
           <span class="nsel"></span>
           <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
           <button class="sh" title="A shell script with one curl line per file (always the whole ASDF files: curl cannot cut out the image)">curl script (ASDF)</button></div>
-          <div class="grid"></div><p class="wait">${st.l3 ? "North up, east right, as in the previews; each box is a 4.6' tile (skycell)."
+          <div class="grid"></div><p class="wait">${st.l3 ? "North up, east left, as on the sky; each box is a 4.6' tile (skycell). Where STScI reprocessed a tile (pipeline 1.2.0), that version is shown; older previews (east right) are mirrored to match."
             : 'A row per exposure (in time order), a column per detector (WFI01-18).'} Click one for all its files.</p></div>`);
         p = div.querySelector('.panel');
         p.querySelector('select.filt').innerHTML = st.filters.map(f => `<option>${f}</option>`).join('');
@@ -391,7 +397,7 @@
         return `<a class="cell go${sel ? ' sel' : ''}${c.files.length > 1 ? ' multi' : ''}" data-n="${c.files.length}" data-cell="${esc(t.cell)}"
           href="${href({ ...s, tile: t.cell, view: '', at: '' })}"
           style="grid-column:${c.col + 1 + (st.l3 ? 0 : 1)};grid-row:${c.row + 1}" title="${esc(t.cell)} (${c.files.length} file${c.files.length > 1 ? 's' : ''} in ${s.filter})">${st.previews
-          ? `<img loading="lazy" src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</a>`;
+          ? `<img loading="lazy"${t.flip ? ' class="flip"' : ''} src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</a>`;
       }).join('');
       div.querySelector('.nsel').textContent = `${st.sel.size} selected`;
     }
@@ -408,19 +414,19 @@
         .sort((a, b) => st.l3 ? filtNum(a.filter) - filtNum(b.filter) || a.visit.localeCompare(b.visit) : a.det - b.det);
       const view = here.find(t => t.obs_id === s.view) || (i >= 0 ? (st.l3 ? st.cells[i].shown : anyCell) : anyCell);
       const img = lb.querySelector('img');
-      if (st.previews) { img.style.display = ''; img.src = fileUrl(st.base, view.obs_id, 'preview.png'); }
+      if (st.previews) { img.style.display = ''; img.src = fileUrl(st.base, view.obs_id, 'preview.png'); img.classList.toggle('flip', !!view.flip); }
       else { img.style.display = 'none'; img.removeAttribute('src'); }
       const d = DATA[st.level];
       // a click on a row shows its file; the checkbox selects it for download
       const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}" data-view="${esc(href({ ...s, view: t.obs_id }))}" title="Show this file">
         <td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''} title="Select for download"></td>
-        <td>${esc(t.filter)}</td><td>${esc(st.l3 ? t.visit : t.cell.split('_').pop())}</td>
+        <td>${esc(t.filter)}</td><td>${esc(st.l3 ? t.visit : t.cell.split('_').pop())}</td>${st.l3 ? `<td title="${t.sky ? "STScI's reprocessing" : 'first processing; preview shown mirrored, east left'}">${esc(t.v || '?')}</td>` : ''}
         <td>${dataLink(st.base, t.obs_id, st.level, s.fmt)}</td></tr>`).join('');
       lb.querySelector('.cap').innerHTML = (st.l3
         ? `Tile ${esc(anyCell.cell)}${i >= 0 ? ` (${i + 1} of ${st.cells.length} in ${esc(s.filter)})` : ''}, ${here.length} file${here.length > 1 ? 's' : ''} in all filters`
         : `Exposure ${esc(anyCell.visit)} (${esc(anyCell.filter)}), detector ${esc(view.cell.split('_').pop())}: ${here.length} detector file${here.length > 1 ? 's' : ''}`) +
         `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>
-        <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit' : 'detector'}</th><th>download (${s.fmt === 'fits' ? 'FITS, ' + d.fits : 'ASDF, ' + d.size} each)</th></tr>${rows}</table></div>`;
+        <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit</th><th title="Pipeline version: 1.2.0 is STScI\'s reprocessing, often with more exposures">pipeline' : 'detector'}</th><th>download (${s.fmt === 'fits' ? 'FITS, ' + d.fits : 'ASDF, ' + d.size} each)</th></tr>${rows}</table></div>`;
       const nb = k => { const c = st.cells[i + k]; return i >= 0 && c ? href({ ...s, tile: c.shown.cell, view: '' }) : ''; };
       setNav(lb.querySelector('.prev'), nb(-1)); setNav(lb.querySelector('.next'), nb(1));
       lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
@@ -439,6 +445,7 @@
       setNav(lb.querySelector('.next'), i < list.length - 1 ? href({ ...s, img: list[i + 1] }) : '');
       lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
       lb.querySelector('.close').setAttribute('href', href({ ...s, img: '' }));
+      lb.querySelector('img').classList.remove('flip');
       lb.classList.remove('patch'); lb.classList.add('on'); lb._st = null;
     }
     function closeLb() { lb.classList.remove('on', 'patch'); lb.querySelector('img').removeAttribute('src'); }
@@ -556,8 +563,11 @@
         if (l3) {
           const w = meta.slice(meta.lastIndexOf('\n    wcsinfo:'));
           const ps = yamlNum(w, 'pixel_scale_ref'), xr = yamlNum(w, 'x_ref'), yr = yamlNum(w, 'y_ref'), rr = yamlNum(w, 'ra_ref'), dr = yamlNum(w, 'dec_ref');
+          const rm = /rotation_matrix:\s*\n\s*- \[([-\d.eE+]+),\s*([-\d.eE+]+)\]\s*\n\s*- \[([-\d.eE+]+),\s*([-\d.eE+]+)\]/.exec(w);
+          const pc = rm ? rm.slice(1, 5).map(Number) : [1, 0, 0, 1];  // 1.0.3: identity (east right); 1.2.0: x mirrored (east left)
           cards.push(fitsCard('CTYPE1', 'RA---TAN'), fitsCard('CTYPE2', 'DEC--TAN'), fitsCard('CRVAL1', rr), fitsCard('CRVAL2', dr),
             fitsCard('CRPIX1', xr + 1), fitsCard('CRPIX2', yr + 1), fitsCard('CDELT1', ps), fitsCard('CDELT2', ps),
+            fitsCard('PC1_1', pc[0] + 0), fitsCard('PC1_2', pc[1] + 0), fitsCard('PC2_1', pc[2] + 0), fitsCard('PC2_2', pc[3] + 0),
             fitsCard('CUNIT1', 'deg'), fitsCard('CUNIT2', 'deg'), fitsCard('RADESYS', 'ICRS'), fitsCard('SKYCELL', p[3]));
           const et = /coadd_info:[^}]*?exposure_time:\s*([\d.]+)/.exec(meta);
           if (et) cards.push(fitsCard('EXPTIME', Number(et[1]), 's, coadd exposure time'));

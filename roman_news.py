@@ -260,7 +260,7 @@ def tile_file(prop, field, title, target, level=3):
     return f'tiles/{prop}_{field}_{h}{"_L2" if int(level) == 2 else ""}.csv.gz'
 
 
-TILE_COLUMNS = ['obs_id', 'ra', 'dec']  # filter, visit and sky cell are in the name
+TILE_COLUMNS = ['obs_id', 'ra', 'dec', 'v']  # filter, visit and sky cell are in the name; v: pipeline version (level 3)
 INDEX_COLUMNS = ['file', 'proposal_id', 'title', 'target', 'field', 'level', 'filters', 'tiles', 'ra', 'dec', 'radius', 'first_release',
                  'last_release']
 
@@ -295,6 +295,49 @@ def hf_put(files, message):
         operations=[CommitOperationAdd(path_in_repo=k, path_or_fileobj=v) for k, v in files.items()])
 
 
+def s3_obs_ids(prop, level):
+    """Names of the public level-3 coadds / level-2 cal files of a program on S3 (roman/public/{program}/L{level}/)."""
+    pre, suf = f'roman/public/{int(prop)}/L{level}/', '_coadd.asdf' if int(level) == 3 else '_cal.asdf'
+    out, tok = [], ''
+    while True:
+        u = 'https://stpubdata.s3.amazonaws.com/?list-type=2&prefix=' + urllib.parse.quote(pre) + \
+            (f'&continuation-token={urllib.parse.quote(tok)}' if tok else '')
+        for k in range(3):
+            try:
+                x = urllib.request.urlopen(u, timeout=300).read().decode()
+                break
+            except Exception:
+                if k == 2:
+                    raise
+        out += [key[len(pre):-len(suf)] for key in re.findall(r'<Key>([^<]*)</Key>', x) if key.endswith(suf)]
+        m = re.search(r'<NextContinuationToken>([^<]*)', x)
+        if not m:
+            return out
+        tok = m.group(1)
+
+
+def asn_info(prop, obs_ids):
+    """Level-3 tiles: {obs_id: (ra, dec, code version)} from their association files on S3 (1-2 KB each): the exact sky cell
+    center, and the pipeline version, which matters: 1.0.3 tiles are named on a grid with east right, 1.2.0 ones (STScI
+    reprocessed them, with more exposures) on the sky cell table's grid, x and y swapped (east left)."""
+    from concurrent.futures import ThreadPoolExecutor
+    import requests
+    ses = requests.Session()
+    ses.mount('https://', requests.adapters.HTTPAdapter(pool_maxsize=32))
+
+    def one(o):
+        for _ in range(3):
+            try:
+                j = ses.get(f'{S3}{int(prop)}/L3/{o}_asn.json', timeout=30).json()
+                w = j['skycell_wcs_info']
+                return o, (round(w['ra_center'], 4), round(w['dec_center'], 4), j.get('code_version', ''))
+            except Exception:
+                pass
+        return o, None
+    with ThreadPoolExecutor(32) as ex:
+        return {o: v for o, v in ex.map(one, obs_ids) if v}
+
+
 def tile_lists(df, csv, upload=True):
     """File lists of science cards (level 3 tiles, level 2 exposures) on Hugging Face (HF_REPO), kept for good: every file ever seen of a card
     (obs_id, center), and index.csv, one row per card ever listed, for Color Lab. Returns csv with the 'tiles' column
@@ -307,29 +350,74 @@ def tile_lists(df, csv, upload=True):
     idx = pd.read_csv(io.BytesIO(idx), dtype=str, keep_default_na=False) if idx else pd.DataFrame(columns=INDEX_COLUMNS)
     files, there = {}, set()
     keys = ['proposal_id', 'obs_title', 'target_name', 'field', 'level']
-    for (prop, title, target, field, lev), g in (df.groupby(keys) if len(df) else []):
-        if is_calib(title):
-            continue
-        path = tile_file(prop, field, title, target, lev)
-        rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'ra': g['ra'].round(3).values, 'dec': g['dec'].round(3).values})
-        old = hf_get(path)
-        if old:
-            there.add(path)
-            rows = pd.concat([pd.read_csv(io.BytesIO(old)), rows]).drop_duplicates('obs_id', keep='last')
-        data = gz_bytes(rows.sort_values('obs_id')[TILE_COLUMNS].to_csv(index=False))
-        if old is None or gz_bytes(old.decode()) != data:
-            files[path] = data
-        filts = sorted({o.split('_')[-1].upper() for o in rows['obs_id']}, key=filter_wave)
-        rel = [t(x) for x in g['t_obs_release']]
-        prev = idx[idx['file'] == path]
-        first = min(rel + list(prev['first_release']))
-        last = max(rel + list(prev['last_release']))
-        c = rows[['ra', 'dec']].dropna().to_numpy(float)
-        rec = dict(file=path, proposal_id=prop, title=title, target=target, field=field, level=int(lev), filters=';'.join(filts),
-                   tiles=len(rows), ra=round(float(rows['ra'].median()), 3), dec=round(float(rows['dec'].median()), 3),
-                   radius=cover_radius(c, float(rows['ra'].median()), float(rows['dec'].median()), lev),
-                   first_release=first, last_release=last)
-        idx = pd.concat([idx[idx['file'] != path], pd.DataFrame([rec])], ignore_index=True)
+    mast = {k: g for k, g in df.groupby(keys)} if len(df) else {}
+    sci = csv[csv['calib'].astype(int) == 0]
+    for (prop, lev), cards in sci.groupby(['proposal_id', 'level']):
+        lev = int(lev)
+        lists = {}  # csv index -> [path, old bytes, rows]
+        for i, r in cards.iterrows():
+            path = tile_file(prop, r['field'], r['title'], r['target'], lev)
+            g = mast.get((prop, r['title'], r['target'], r['field'], lev))
+            rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'ra': g['ra'].round(3).values, 'dec': g['dec'].round(3).values}) \
+                if g is not None else pd.DataFrame(columns=TILE_COLUMNS)
+            old = hf_get(path)
+            if old:
+                there.add(path)
+                rows = pd.concat([rows, pd.read_csv(io.BytesIO(old), dtype={'v': str})]).drop_duplicates('obs_id', keep='last')
+            lists[i] = [path, old, rows]
+        # the public S3 copy is the full inventory (MAST lists only part of it): its files join the card of their visit,
+        # else of their sky region (level 3), else the program's only card
+        try:
+            s3 = s3_obs_ids(prop, lev)
+        except Exception as e:
+            log(f'S3 listing of program {prop} level {lev} failed: {e}')
+            s3 = []
+        known = {o for _, _, rows in lists.values() for o in rows['obs_id']}
+        extra = [o for o in s3 if o not in known]
+        if extra:
+            vis = (lambda o: o.split('_')[0]) if lev == 2 else (lambda o: o.split('_')[2])
+            reg = lambda o: o.split('_')[3][:6] if lev == 3 and len(o.split('_')) > 3 else None
+            by_vis = {vis(o): i for i, (_, _, rows) in lists.items() for o in rows['obs_id']}
+            by_reg = {reg(o): i for i, (_, _, rows) in lists.items() for o in rows['obs_id'] if reg(o)}
+            add = {i: [] for i in lists}
+            for o in extra:
+                i = by_vis.get(vis(o), by_reg.get(reg(o), next(iter(lists)) if len(lists) == 1 else None))
+                if i is not None:
+                    add[i].append(o)
+            for i, obs in add.items():
+                if obs:
+                    lists[i][2] = pd.concat([lists[i][2], pd.DataFrame({'obs_id': obs, 'ra': np.nan, 'dec': np.nan})], ignore_index=True)
+            log(f'program {prop} level {lev}: {sum(map(len, add.values()))} of {len(extra)} files only on S3 added')
+        for i, (path, old, rows) in lists.items():
+            r = csv.loc[i]
+            if not len(rows):
+                continue
+            rows = rows.reindex(columns=TILE_COLUMNS).reset_index(drop=True).astype({'v': object})
+            if lev == 3:  # center and version of new tiles from their association files
+                need = rows.index[rows['v'].isna() | (rows['v'].astype(str) == '')]
+                info = asn_info(prop, rows.loc[need, 'obs_id'].tolist()) if len(need) else {}
+                for j in need:
+                    if rows.at[j, 'obs_id'] in info:
+                        rows.loc[j, ['ra', 'dec', 'v']] = info[rows.at[j, 'obs_id']]
+                if len(need):
+                    log(f'{path}: {len(info)} of {len(need)} association files read')
+            else:
+                rows['v'] = ''
+            data = gz_bytes(rows.sort_values('obs_id')[TILE_COLUMNS].to_csv(index=False))
+            if old is None or gz_bytes(old.decode()) != data:
+                files[path] = data
+            filts = sorted({o.split('_')[-1].upper() for o in rows['obs_id']}, key=filter_wave)
+            csv.at[i, 'files'], csv.at[i, 'filters'] = len(rows), ';'.join(filts)
+            prev = idx[idx['file'] == path]
+            first = min([r['first_release']] + list(prev['first_release']))
+            last = max([r['last_release']] + list(prev['last_release']))
+            c = rows[['ra', 'dec']].dropna().to_numpy(float)
+            ra, dec = (float(np.median(c[:, 0])), float(np.median(c[:, 1]))) if len(c) else (np.nan, np.nan)
+            rec = dict(file=path, proposal_id=prop, title=r['title'], target=r['target'], field=r['field'], level=lev,
+                       filters=';'.join(filts), tiles=len(rows), ra='' if np.isnan(ra) else round(ra, 3),
+                       dec='' if np.isnan(dec) else round(dec, 3), radius=cover_radius(c, ra, dec, lev),
+                       first_release=first, last_release=last)
+            idx = pd.concat([idx[idx['file'] != path], pd.DataFrame([rec])], ignore_index=True)
     idx = idx.reindex(columns=INDEX_COLUMNS).fillna('').astype(str)
     idx.loc[idx['level'] == '', 'level'] = '3'  # lists before level 2 was added
     idx = idx.sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
@@ -714,8 +802,12 @@ def main():
     since = Time(a.since).mjd if a.since else now.mjd - KEEP_DAYS
     try:
         new = query(since)
-    except Exception as e:  # MAST down: keep the page as it is, try again next run
-        log(f'MAST query failed, nothing changed: {type(e).__name__}: {str(e)[:300]}')
+    except Exception as e:  # MAST down: keep the cards as they are, but bring the file lists up to date from S3
+        log(f'MAST query failed: {type(e).__name__}: {str(e)[:300]}; file lists from S3 only')
+        csv = read_csv()
+        if len(csv):
+            csv = tile_lists(pd.DataFrame(), csv, upload=not a.dry)
+            csv.to_csv(CSV, index=False)
         return
     if len(new):
         new = assign_fields(new, pd.DataFrame(columns=COLUMNS))
