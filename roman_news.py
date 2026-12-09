@@ -394,7 +394,8 @@ def tile_lists(df, csv, upload=True):
                 continue
             rows = rows.reindex(columns=TILE_COLUMNS).reset_index(drop=True).astype({'v': object})
             if lev == 3:  # center and version of new tiles from their association files
-                need = rows.index[rows['v'].isna() | (rows['v'].astype(str) == '')]
+                on_s3 = set(s3)
+                need = rows.index[(rows['v'].isna() | (rows['v'].astype(str) == '')) & rows['obs_id'].isin(on_s3)]
                 info = asn_info(prop, rows.loc[need, 'obs_id'].tolist()) if len(need) else {}
                 for j in need:
                     if rows.at[j, 'obs_id'] in info:
