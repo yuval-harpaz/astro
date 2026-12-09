@@ -47,9 +47,17 @@
     #lb .cap td, #lb .cap th { padding: 2px 8px; border-bottom: 1px solid #333; text-align: left; }
     #lb .cap .list { max-height: 22vh; overflow: auto; }
     #lb .cap tr.cur { background: #2a3442; }
+    #search { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+    #search input { flex: 1; min-width: 260px; max-width: 520px; background: #0b0c10; color: #fff; border: 1px solid #c0c0c0; padding: 6px 8px; border-radius: 4px; }
+    #search button { background: #c0c0c0; color: #0b0c10; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+    #qinfo { color: #d4a72c; }
+    .hit { background: #2a3442; border-left: 3px solid #d4a72c; padding: 6px 10px; margin: 8px 0; }
+    .hit button { background: #d4a72c; color: #0b0c10; border: none; padding: 3px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; margin-left: 8px; }
+    .grid .cell.focus { outline: 3px solid #45e0ff; outline-offset: -3px; z-index: 1; }
     #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
   <script src="nav.js" defer></script>
+  <script src="sky.js"></script>
 </head>
 <body>
   <h1>Latest Nancy Grace Roman Space Telescope Data</h1>
@@ -65,6 +73,8 @@
     <label title="Show the previews in grey: STScI draws each single-filter preview with a heat color scale (false color, brighter = more light)"><input type="checkbox" id="grey"> Grey previews</label>
     <label title="Single calibrated exposures of one detector, in its own orientation, hundreds of seconds; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2"> Level 2: single exposures</label>
   </div>
+  <div id="search"><input id="q" placeholder="Object (Fornax A, NGC 1316, Carina), program, title, PI, or RA, Dec">
+    <button id="qgo">Search</button><button id="qclear">Clear</button><span id="qinfo"></span></div>
   <p id="summary"></p>
   <div id="cards"></div>
   <div id="lb"><button class="close" title="Close (Esc)">✕</button><button class="prev" title="Previous (←)">‹</button>
@@ -104,7 +114,7 @@
         <h2><span class="lvl lvl${r.level}">Level ${r.level}</span>${esc(r.title)}</h2>
         <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''}${target} · ${what} ·
         filters ${esc(r.filters.split(';').join(', '))} · exposure ${exp} s<br>Released ${r.first_release} – ${r.last_release} UTC · observed ${obs} UTC${pos}</p>
-        <div class="thumbs">${imgs}</div>${l3 && r.tiles ? `<div class="alltiles" data-tiles="${esc(r.tiles)}" data-base="${esc(base)}" data-previews="${r.previews}">
+        ${hitLine(r)}<div class="thumbs">${imgs}</div>${l3 && r.tiles ? `<div class="alltiles" data-tiles="${esc(r.tiles)}" data-base="${esc(base)}" data-previews="${r.previews}">
         <button>All ${r.files} tiles: grid by position ▸</button></div>` : ''}</div>`;
     }
     let ALL = [];
@@ -113,7 +123,7 @@
       // a program's level 3 card above its level 2 card; programs by latest release
       const last = {};
       ALL.forEach(r => { const k = r.proposal_id + '|' + r.title + '|' + r.field; if (!last[k] || r.last_release > last[k]) last[k] = r.last_release; });
-      const rows = ALL.filter(r => lv[r.level]).sort((a, b) => {
+      const rows = ALL.filter(r => lv[r.level] && (!SEARCH || r._match)).sort((a, b) => {
         const ka = a.proposal_id + '|' + a.title + '|' + a.field, kb = b.proposal_id + '|' + b.title + '|' + b.field;
         return last[kb].localeCompare(last[ka]) || ka.localeCompare(kb) || b.level.localeCompare(a.level);
       });
@@ -125,7 +135,7 @@
       document.getElementById('summary').textContent = rows.length
         ? [lv['3'] ? `${n3} mosaic tiles` : '', lv['2'] ? `${n2} single exposures` : ''].filter(Boolean).join(' and ') +
           ` in ${progs} program${progs === 1 ? '' : 's'}, latest release ${newest} UTC.`
-        : (ALL.length ? 'Nothing at the chosen levels.' : 'No Roman data released in MAST in the last 30 days.');
+        : (SEARCH ? 'No card covers the search.' : ALL.length ? 'Nothing at the chosen levels.' : 'No Roman data released in MAST in the last 30 days.');
       document.getElementById('cards').innerHTML = sci.map(card).join('') + (cal.length
         ? `<details><summary>Calibration and engineering programs (${new Set(cal.map(r => r.proposal_id + '|' + r.title)).size})</summary>${cal.map(card).join('')}</details>` : '');
     }
@@ -185,13 +195,71 @@
       tiles.forEach(t => { t.col -= c0; t.row -= r0; });
       return tiles;
     }
+    const TILES = {};  // path -> promise of the parsed list (search and grid share it)
+    const tileList = path => TILES[path] || (TILES[path] = loadTiles(HF + path).catch(e => { delete TILES[path]; throw e; }));
+
+    // ---- search: card text, or a position (typed, or a name SIMBAD resolves); level-3 cards: the tile that holds it
+    let SEARCH = null;  // {text} or {ra, dec, label}
+    const HIT = 0.045;  // degrees from a tile center: inside the 4.6' tile
+    const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const qinfo = t => document.getElementById('qinfo').textContent = t;
+    async function runSearch() {
+      ALL.forEach(r => { r._match = false; r._hit = null; });
+      if (!SEARCH) { qinfo(''); return show(); }
+      if (SEARCH.text) {
+        const n = norm(SEARCH.text);
+        ALL.forEach(r => r._match = [r.title, r.target, r.proposal_id, r.pi, r.field, r.filters].some(x => norm(x).includes(n)));
+        if (!ALL.some(r => r._match)) {  // not in the cards: an object name?
+          qinfo('Looking up ' + SEARCH.text + ' in SIMBAD…');
+          const s = await Sky.resolve(SEARCH.text).catch(() => null) || await Sky.resolveLoose(SEARCH.text).catch(() => null);
+          if (!s) { qinfo('Not in the cards, and SIMBAD does not know the name.'); return show(); }
+          SEARCH = { ra: s.ra, dec: s.dec, label: s.name };
+          return runSearch();
+        }
+        qinfo(`Cards that mention “${SEARCH.text}”`);
+        return show();
+      }
+      const { ra, dec, label } = SEARCH;
+      qinfo(`Searching the tiles for ${label} (${Sky.fmt(ra, dec, 4)})…`);
+      const cand = ALL.filter(r => r.ra !== '' && Sky.sep(+r.ra, +r.dec, ra, dec) <= (Number(r.radius) || 1.5));
+      await Promise.all(cand.map(async r => {
+        if (r.level === '3' && r.tiles) {
+          try {
+            const hits = (await tileList(r.tiles)).filter(t => t.ra !== '' && Sky.sep(+t.ra, +t.dec, ra, dec) <= HIT)
+              .map(t => ({ ...t, sep: Sky.sep(+t.ra, +t.dec, ra, dec) })).sort((a, b) => a.sep - b.sep);
+            r._match = hits.length > 0; r._hit = hits.length ? { label, ra, dec, tiles: hits } : null;
+          } catch (e) { r._match = true; r._hit = { label, near: true }; }
+        } else { r._match = true; r._hit = { label, near: true }; }
+      }));
+      qinfo(`${label} (${Sky.fmt(ra, dec, 4)})`);
+      show();
+    }
+    function hitLine(r) {
+      const h = r._hit; if (!h) return '';
+      if (h.near) return `<p class="hit">${esc(h.label)} is within the area of these files (roughly: no tile list to check).</p>`;
+      const t = h.tiles[0], cell = t.obs_id.split('_')[3] || t.obs_id;
+      const filts = [...new Set(h.tiles.map(x => x.obs_id.split('_').pop().toUpperCase()))].sort((a, b) => filtNum(a) - filtNum(b));
+      return `<p class="hit">${esc(h.label)} is in tile ${esc(cell)}: ${h.tiles.length} file${h.tiles.length > 1 ? 's' : ''} (${filts.join(', ')})
+        <button class="goto" data-id="${esc(t.obs_id)}">Show it in the grid</button></p>`;
+    }
+    async function gotoTile(div, id) {
+      await openPanel(div, true);
+      const st = div._st; if (!st) return;
+      const t = st.tiles.find(x => x.obs_id === id); if (!t) return;
+      if (!st.tiles.some(x => x.filter === st.filt && x.col === t.col && x.row === t.row)) {
+        st.filt = t.filter; div.querySelector('.panel select').value = t.filter;
+      }
+      drawGrid(div);
+      const c = div.querySelector(`.grid .cell[data-col="${t.col}"][data-row="${t.row}"]`);
+      if (c) { c.classList.add('focus'); c.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); }
+    }
     const filtNum = f => { const m = /(\d+)/.exec(f); return m ? Number(m[1]) : 9999; };
     function panelState(div) { return div._st; }
-    async function openPanel(div) {
-      if (div._st) { const p = div.querySelector('.panel'); p.hidden = !p.hidden; return; }
+    async function openPanel(div, keepOpen) {
+      if (div._st) { const p = div.querySelector('.panel'); p.hidden = keepOpen ? false : !p.hidden; return; }
       div.querySelector('button').textContent = 'Loading the tile list…';
       let tiles;
-      try { tiles = tileInfo(await loadTiles(HF + div.dataset.tiles)); }
+      try { tiles = tileInfo((await tileList(div.dataset.tiles)).map(t => ({ ...t }))); }
       catch (e) { div.querySelector('button').textContent = 'The tile list could not be loaded, try again'; return; }
       const filters = [...new Set(tiles.map(t => t.filter))].sort((a, b) => filtNum(a) - filtNum(b));
       const count = f => tiles.filter(t => t.filter === f).length;
@@ -286,6 +354,8 @@
     }
     document.getElementById('cards').addEventListener('click', e => {
       const b = e.target.closest('.alltiles > button'); if (b) openPanel(b.parentElement);
+      const g = e.target.closest('.hit .goto');
+      if (g) gotoTile(g.closest('.hit').parentElement.querySelector('.alltiles'), g.dataset.id);
     });
     const lbMove = d => {
       if (lbPatch) { const i = lbPatch.idx + d; if (i >= 0 && i < lbPatch.div._st.cells.length) { lbPatch.idx = i; lbPatch.view = null; patchShow(); } return; }
@@ -301,7 +371,17 @@
     });
     const DEMO = new URLSearchParams(location.search).has('demo');
     if (DEMO) { document.getElementById('demo-banner').style.display = 'block'; document.getElementById('demo-link').style.display = 'none'; }
-    fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => { ALL = parseCsv(text); show(); })
+    fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => {
+      ALL = parseCsv(text); show();
+      const q = document.getElementById('q');
+      Sky.searchBox({
+        input: q, button: document.getElementById('qgo'),
+        localNames: async t => { const n = norm(t); return [...new Set(ALL.flatMap(r => [r.title, r.target]).filter(x => x && x !== 'FIELD' && norm(x).includes(n)))]; },
+        onText: t => { SEARCH = { text: t }; runSearch(); },
+        onPos: p => { SEARCH = p; runSearch(); },
+      });
+      document.getElementById('qclear').onclick = () => { q.value = ''; SEARCH = null; runSearch(); };
+    })
       .catch(() => { document.getElementById('summary').textContent = 'Could not load roman_latest.csv.'; });
   </script>
 </body>

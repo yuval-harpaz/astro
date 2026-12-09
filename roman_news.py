@@ -60,7 +60,8 @@ CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'g
          'background', 'flat', 'alignment', 'attenuation', 'ice charac', 'spectrophotometric', 'persistence',
          'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
 COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
-           'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews', 'tiles']
+           'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews', 'tiles',
+           'radius']  # radius: degrees around ra, dec that the files cover (the page's search by position)
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
 LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic']
 TFMT = '%Y-%m-%d %H:%M'
@@ -199,6 +200,17 @@ def assign_fields(df, old):
     return df
 
 
+def cover_radius(c, ra, dec, level):
+    """Degrees from (ra, dec) to the farthest file center, plus half a file diagonal (level-3 tile 4.6',
+    level-2 detector 7.5')."""
+    c = c[np.isfinite(c).all(1)]
+    if not len(c) or not np.isfinite(ra):
+        return ''
+    r = np.degrees(np.arccos(np.clip(np.sin(np.radians(c[:, 1])) * np.sin(np.radians(dec)) + np.cos(np.radians(c[:, 1]))
+                                     * np.cos(np.radians(dec)) * np.cos(np.radians(c[:, 0] - ra)), -1, 1))).max()
+    return round(float(r) + (0.055 if int(level) == 3 else 0.09), 3)
+
+
 def summarize(df, old=None):
     """New observations -> one row per KEY (COLUMNS)."""
     rows = []
@@ -217,7 +229,7 @@ def summarize(df, old=None):
                          first_release=t(g['t_obs_release'].min()), last_release=t(g['t_obs_release'].max()),
                          observed_min=t(g['t_min'].min()), observed_max=t(g['t_min'].max()),
                          ra='' if np.isnan(ra) else round(ra, 5), dec='' if np.isnan(dec) else round(dec, 5),
-                         middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles=''))
+                         middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles='', radius=cover_radius(c, ra, dec, lev)))
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
@@ -247,7 +259,8 @@ def tile_file(prop, field, title, target):
 
 
 TILE_COLUMNS = ['obs_id', 'ra', 'dec']  # filter, visit and sky cell are in the name
-INDEX_COLUMNS = ['file', 'proposal_id', 'title', 'target', 'field', 'filters', 'tiles', 'ra', 'dec', 'first_release', 'last_release']
+INDEX_COLUMNS = ['file', 'proposal_id', 'title', 'target', 'field', 'filters', 'tiles', 'ra', 'dec', 'radius', 'first_release',
+                 'last_release']
 
 
 def gz_bytes(text):
@@ -309,11 +322,13 @@ def tile_lists(df, csv, upload=True):
         prev = idx[idx['file'] == path]
         first = min(rel + list(prev['first_release']))
         last = max(rel + list(prev['last_release']))
+        c = rows[['ra', 'dec']].dropna().to_numpy(float)
         rec = dict(file=path, proposal_id=prop, title=title, target=target, field=field, filters=';'.join(filts),
                    tiles=len(rows), ra=round(float(rows['ra'].median()), 3), dec=round(float(rows['dec'].median()), 3),
+                   radius=cover_radius(c, float(rows['ra'].median()), float(rows['dec'].median()), 3),
                    first_release=first, last_release=last)
         idx = pd.concat([idx[idx['file'] != path], pd.DataFrame([rec])], ignore_index=True)
-    idx = idx.astype(str).sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
+    idx = idx.reindex(columns=INDEX_COLUMNS).fillna('').astype(str).sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
     itext = idx.to_csv(index=False).encode()
     if itext != idx0:
         files['index.csv'] = itext
@@ -335,8 +350,8 @@ def tile_lists(df, csv, upload=True):
 def read_csv():
     if os.path.isfile(CSV) and os.path.getsize(CSV):
         df = pd.read_csv(CSV, dtype={'proposal_id': str, 'title': str, 'target': str, 'field': str, 'pi': str}, keep_default_na=False)
-        if list(df.columns) == COLUMNS:
-            return df
+        if {'proposal_id', 'title', 'target', 'field', 'level'} <= set(df.columns):  # older csv: missing columns empty
+            return df.reindex(columns=COLUMNS, fill_value='')
     return pd.DataFrame(columns=COLUMNS)
 
 
