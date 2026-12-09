@@ -339,7 +339,7 @@
           <div class="tel-row" data-tel="JWST"><label class="tel"><input type="checkbox" data-tel="JWST">JWST</label></div>
           <div class="tel-row" data-tel="HST"><label class="tel"><input type="checkbox" data-tel="HST">HST</label></div>
           <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1, and Data Release 1: wide survey and deep fields, about 2,400 square degrees): a square cutout around the searched position, twice r wide (r up to 10′)."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
-          <div class="tel-row" data-tel="Roman" title="NASA's Nancy Grace Roman Space Telescope (WFI): only in lists by position, like Euclid. Its cards are the released mosaic tiles (4.6′ square) that hold the searched position, one per filter; only the science image is downloaded (about 100 MB per tile, from STScI's ASDF files)."><label class="tel"><input type="checkbox" data-tel="Roman">Roman</label></div>
+          <div class="tel-row" data-tel="Roman" title="NASA's Nancy Grace Roman Space Telescope (WFI): only in lists by position, like Euclid. Its cards are the released mosaic tiles (4.6′ square) within r of the searched position, one card per tile and filter; choose neighbouring tiles of a filter together and they become one mosaic layer; only the science image is downloaded (about 100 MB per tile, from STScI's ASDF files)."><label class="tel"><input type="checkbox" data-tel="Roman">Roman</label></div>
         </div>
         <div class="row">
           <input type="text" id="search-input" placeholder="Target, title, filter, or RA, Dec..." title="A name or words in the title, a filter, or a position: RA, Dec in degrees (13.6477, -37.6539) or RA in hours (00:54:35.4 -37:39:14). Names not in the list are looked up in SIMBAD.">
@@ -404,7 +404,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <div id="intro">
             <h2>How to make a color image</h2>
             <ol>
-              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (Early Release Observations, Q1, Data Release 1; VIS and NISP Y, J, H): each is a cutout of the Euclid map around the searched position, twice <b>r</b> wide. They also offer <b>Roman</b> mosaic tiles (WFI, 4.6′ square) that hold the position, one per filter; only the science image of each tile is downloaded (about 100 MB). The <b>ref</b> box on a card shows everything on that image's grid, even when it is in no color, e.g. to compare JWST and Euclid on the same view.
+              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (Early Release Observations, Q1, Data Release 1; VIS and NISP Y, J, H): each is a cutout of the Euclid map around the searched position, twice <b>r</b> wide. They also offer <b>Roman</b> mosaic tiles (WFI, 4.6′ square) that reach within <b>r</b> of the position, one card per tile and filter: choose neighbouring tiles of a filter together and they are joined into one layer (<b>mosaic same filter</b>); only the science image of each tile is downloaded (about 100 MB). The <b>ref</b> box on a card shows everything on that image's grid, even when it is in no color, e.g. to compare JWST and Euclid on the same view.
                 Each object's images are sorted by release date, newest first (<b>by freq</b>: from long to short wavelength). <b>Selected</b> (next to <b>All</b>) shows only the checked images.</li>
               <li>Check <b class="r">R</b> for the long wavelength image(s), <b class="g">G</b> for the middle and <b class="b">B</b> for the short ones.
                 One or more per color; without G, green is the average of R and B. <b>Auto RGB</b> next to an object name chooses for you: the reddest image as R, the bluest as B and the middle one as G, from images of the same pointing. In a list of images near a position, <b>Select all</b> checks every image, split into thirds by wavelength.</li>
@@ -2417,6 +2417,7 @@ if __name__ == '__main__':
     const ROMAN_HF = 'https://huggingface.co/datasets/yuvharpaz/roman-tiles/resolve/main/';
     const ROMAN_S3 = 'https://stpubdata.s3.amazonaws.com/roman/public/';
     const ROMAN_TILE_R = 0.045;  // a tile is 4.6' square: its centre is within this of any point it holds (half-diagonal 3.2')
+    const ROMAN_TILE_H = 0.038;  // half its width
     const romanFiles = {}, romanCache = {};
     async function romanCsv(path) {
       if (!romanFiles[path]) romanFiles[path] = (async () => {
@@ -2439,19 +2440,26 @@ if __name__ == '__main__':
         for (const c of idx) {
           if (c.level !== '3' || !(+c.radius) || Sky.sep(pos.ra, pos.dec, +c.ra, +c.dec) > +c.radius + rad) continue;
           const list = await romanCsv(c.file);
-          const best = {};  // filter -> tile nearest the position; pipeline 1.2.0 and the latest visit first among equals
+          // every tile whose square (4.6', about north up) reaches the circle of radius r: neighbouring tiles of a filter
+          // are separate cards, and chosen together they become one mosaic layer ("mosaic same filter"). The same tile
+          // (same centre) from both pipelines or several visits: one card, pipeline 1.2.0 and the latest visit first
+          const best = {};
+          const cosd = Math.cos(pos.dec * Math.PI / 180);
           for (const t of list) {
             const d = Sky.sep(pos.ra, pos.dec, +t.ra, +t.dec);
-            if (!(d <= Math.max(ROMAN_TILE_R, rad))) continue;
-            const p = t.obs_id.split('_'), filt = p[p.length - 1], b = best[filt], dd = Math.round(d / 0.01);
-            const rank = [dd, t.v >= '1.1' ? 0 : 1, p[2]];
-            if (!b || rank[0] < b.rank[0] || (rank[0] === b.rank[0] && (rank[1] < b.rank[1] || (rank[1] === b.rank[1] && rank[2] > b.rank[2]))))
-              best[filt] = { t, d, rank };
+            if (!(d <= ROMAN_TILE_R + rad)) continue;
+            let dx = ((+t.ra - pos.ra + 540) % 360 - 180) * cosd, dy = +t.dec - pos.dec;
+            const out = Math.hypot(Math.max(Math.abs(dx) - ROMAN_TILE_H, 0), Math.max(Math.abs(dy) - ROMAN_TILE_H, 0));
+            if (out > rad && d > ROMAN_TILE_R) continue;  // the tile holding the position is always offered
+            const p = t.obs_id.split('_'), filt = p[p.length - 1], k = `${filt} ${(+t.ra).toFixed(3)} ${(+t.dec).toFixed(3)}`, b = best[k];
+            const rank = [t.v >= '1.1' ? 0 : 1, p[2]];
+            if (!b || rank[0] < b.rank[0] || (rank[0] === b.rank[0] && rank[1] > b.rank[1])) best[k] = { t, d, filt, rank, dx, dy };
           }
-          for (const [filt, { t, d }] of Object.entries(best)) {
+          for (const { t, d, filt, dx, dy } of Object.values(best)) {
             const prog = String(+c.proposal_id), when = (c.last_release || '').slice(0, 16) + ':00';
+            const off = d < 0.004 ? 'at the position' : `${(d * 60).toFixed(1)}′ ${dy > Math.abs(dx) / 2 ? 'N' : dy < -Math.abs(dx) / 2 ? 'S' : ''}${dx > Math.abs(dy) / 2 ? 'E' : dx < -Math.abs(dy) / 2 ? 'W' : ''} of the position`;
             rows.push({ tel: 'Roman', inst: 'WFI', instrument_name: 'WFI', filt, wave: parseInt(filt.slice(1)) * 10, target_name: `Roman ${c.title}`,
-              obs_title: `${c.title} · tile ${t.obs_id.split('_')[3]}${t.v ? ` (pipeline ${t.v})` : ''}`, proposal_id: c.proposal_id, proposal_pi: pi[c.proposal_id] || '',
+              obs_title: `${c.title} · tile ${t.obs_id.split('_')[3]}, centre ${off}${t.v ? ` (pipeline ${t.v})` : ''}`, proposal_id: c.proposal_id, proposal_pi: pi[c.proposal_id] || '',
               t_obs_release: when, t_max: when, jpegURL: `${ROMAN_S3}${prog}/L3/${t.obs_id}_thumb.png`, dataURL: t.obs_id + '_coadd.asdf',
               flip: !(t.v >= '1.1'), s_ra: +t.ra, s_dec: +t.dec, s_rad: ROMAN_TILE_R, _sep: d });
           }
