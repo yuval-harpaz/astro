@@ -10,18 +10,22 @@
     .rcard { box-shadow: 0 0 10px #d4a72c; border-radius: 8px; padding: 12px 16px; margin: 16px 0; background: rgba(31, 40, 51, 0.8); }
     .rcard.calib { opacity: 0.8; box-shadow: 0 0 6px #777; }
     .rcard h2 { margin: 0 0 6px; font-size: 1.2em; }
+    .rcard h2 a { color: inherit; text-decoration: none; }
+    .rcard h2 a:hover { text-decoration: underline; }
+    .rcard .cid { font-size: 0.75em; color: #8899aa; margin-left: 8px; font-weight: normal; }
     .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
-    .thumbs img { height: 160px; max-width: 100%; object-fit: contain; background: #000; }
+    .thumbs img { height: 160px; max-width: 100%; object-fit: contain; background: #000; cursor: zoom-in; display: block; }
     .wait { font-style: italic; color: #c0c0c0; }
     summary { cursor: pointer; font-size: 1.1em; margin: 20px 0 8px; }
     #meta { color: #c0c0c0; font-style: italic; }
+    .social { font-size: 1em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 12px; }
+    .social img { height: 26px; width: 26px; object-fit: contain; vertical-align: middle; border-radius: 4px; }
+    .social a.txt { color: #66fcf1; }
     #levels { background: rgba(31, 40, 51, 0.8); padding: 10px 15px; border-radius: 8px; display: flex; gap: 20px; flex-wrap: wrap; }
     #levels label { cursor: pointer; }
     .lvl { display: inline-block; font-size: 0.8em; padding: 1px 7px; border-radius: 4px; margin-right: 6px; vertical-align: middle; }
     .lvl3 { background: #d4a72c; color: #0b0c10; }
     .lvl2 { background: #5b7fa6; color: #fff; }
-    .thumbs img { cursor: zoom-in; }
-    body.grey .thumbs img, body.grey #lb img { filter: grayscale(1); }
     #lb { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.92); z-index: 10; flex-direction: column;
           align-items: center; justify-content: center; }
     #lb.on { display: flex; }
@@ -29,61 +33,75 @@
     #lb img { max-width: 94vw; max-height: 82vh; object-fit: contain; background: #000; }
     #lb .cap { margin-top: 10px; color: #ddd; text-align: center; }
     #lb .cap a { margin: 0 8px; }
-    #lb button { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(255, 255, 255, 0.15); color: #fff;
-                 border: none; font-size: 2em; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+    #lb .navb { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(255, 255, 255, 0.15); color: #fff;
+                border: none; font-size: 2em; padding: 6px 14px; border-radius: 6px; cursor: pointer; text-decoration: none; }
     #lb .prev { left: 12px; } #lb .next { right: 12px; }
     #lb .close { top: 30px; right: 12px; transform: none; font-size: 1.4em; }
-    .alltiles { margin-top: 10px; }
-    .alltiles > button, .tools button { background: #c0c0c0; color: #0b0c10; border: none; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; }
-    .tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
-    .tools select { background: #0b0c10; color: #fff; border: 1px solid #c0c0c0; padding: 4px; border-radius: 4px; }
-    .grid { display: grid; gap: 2px; overflow: auto; max-height: 75vh; padding: 2px; background: #000; width: max-content; max-width: 100%; }
-    .grid .cell { width: 76px; height: 76px; background: #1c2633; position: relative; cursor: pointer; font-size: 10px; color: #8899aa; }
-    .grid .cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .grid .cell span { position: absolute; left: 3px; top: 2px; }
-    .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
-    .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
     #lb .cap table { margin: 6px auto 0; border-collapse: collapse; font-size: 0.9em; }
     #lb .cap td, #lb .cap th { padding: 2px 8px; border-bottom: 1px solid #333; text-align: left; }
     #lb .cap .list { max-height: 22vh; overflow: auto; }
     #lb .cap tr.cur { background: #2a3442; }
+    .alltiles { margin-top: 10px; }
+    a.btn, .tools button { display: inline-block; background: #c0c0c0; color: #0b0c10; border: none; padding: 5px 12px; border-radius: 4px;
+                           cursor: pointer; font-weight: bold; text-decoration: none; font-size: 0.9em; }
+    .tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+    .tools select { background: #0b0c10; color: #fff; border: 1px solid #c0c0c0; padding: 4px; border-radius: 4px; }
+    .grid { display: grid; gap: 2px; overflow: auto; max-height: 75vh; padding: 2px; background: #000; width: max-content; max-width: 100%; }
+    .grid .cell { width: 76px; height: 76px; background: #1c2633; position: relative; cursor: pointer; font-size: 10px; color: #8899aa; display: block; }
+    .grid .cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .grid .cell span { position: absolute; left: 3px; top: 2px; }
+    .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
+    .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
+    .grid .cell.focus { outline: 3px solid #45e0ff; outline-offset: -3px; z-index: 1; }
+    .grid .rowlab { font-size: 10px; color: #8899aa; align-self: center; padding-right: 4px; white-space: nowrap; }
     #search { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
     #search input { flex: 1; min-width: 260px; max-width: 520px; background: #0b0c10; color: #fff; border: 1px solid #c0c0c0; padding: 6px 8px; border-radius: 4px; }
     #search button { background: #c0c0c0; color: #0b0c10; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; }
     #qinfo { color: #d4a72c; }
     .hit { background: #2a3442; border-left: 3px solid #d4a72c; padding: 6px 10px; margin: 8px 0; }
-    .hit button { background: #d4a72c; color: #0b0c10; border: none; padding: 3px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; margin-left: 8px; }
-    .grid .cell.focus { outline: 3px solid #45e0ff; outline-offset: -3px; z-index: 1; }
+    .hit a.btn { background: #d4a72c; margin-left: 8px; }
     #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
-  <script src="nav.js" defer></script>
+  <script src="nav.js" data-home="roman_latest_release.html" defer></script>
   <script src="sky.js"></script>
 </head>
 <body>
   <h1>Latest Nancy Grace Roman Space Telescope Data</h1>
-  <p id="meta">Roman WFI data released in <a href="https://mast.stsci.edu/">MAST</a> in the last 30 days, one card per
-  program, field and level, with up to 8 previews spread over its files. Updated every 6 hours.<br>
-  Credit: NASA, STScI. Roman is a NASA mission managed by NASA Goddard; its data are processed and archived by STScI
-  (the Roman Science Operations Center, MAST).
-  <a href="roman_latest_release.html?demo" id="demo-link">See an example with simulated data.</a></p>
-  <div id="demo-banner">Example page with <b>simulated</b> Roman data (Roman SOC simulation r00342, public on AWS), to show
-    how the cards look once MAST serves the previews. <a href="roman_latest_release.html">Back to the real data</a>.</div>
-  <div id="levels">
-    <label title="Coadds of all exposures on fixed 4.6' sky tiles (skycells), north-aligned, long total exposures (thousands of seconds); names like r01060_p_v..._052m38x59y38_f158"><input type="checkbox" id="show3" checked> Level 3: mosaic tiles</label>
-    <label title="Show the previews in grey: STScI draws each single-filter preview with a heat color scale (false color, brighter = more light)"><input type="checkbox" id="grey"> Grey previews</label>
-    <label title="Single calibrated exposures of one detector, in its own orientation, hundreds of seconds; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2"> Level 2: single exposures</label>
+  <div class="social">By Yuval Harpaz
+    <a href="https://bsky.app/profile/yuvharpaz.bsky.social" title="yuvharpaz.bsky.social"><img
+      src="https://upload.wikimedia.org/wikipedia/commons/thumb/7/7a/Bluesky_Logo.svg/960px-Bluesky_Logo.svg.png?_=20240211144739" alt="Bluesky"></a>
+    <a href="https://github.com/yuval-harpaz/astro/blob/main/README.md" title="github.com/yuval-harpaz/astro"><img src="github-mark.png" alt="GitHub"></a>
+    <a href="https://github.com/yuval-harpaz/astro/blob/main/docs/roman_latest.csv" title="The data of this page (csv)"><img src="csv1.png" alt="csv"></a>
+    · Bot: <a href="https://bsky.app/profile/astrobotroman.bsky.social" title="astrobotroman.bsky.social"><img src="roman_icon.jpeg" alt="Roman bot"></a>
+    · <a class="txt" href="jwst_latest_release.html">JWST releases</a>
+    · <a class="txt" href="hst_latest_release.html">HST releases</a>
+    · <a class="txt" href="color_lab.html">Color Lab</a>
   </div>
-  <div id="search"><input id="q" placeholder="Object (Fornax A, NGC 1316, Carina), program, title, PI, or RA, Dec">
+  <p id="meta">Roman WFI data released in <a href="https://mast.stsci.edu/">MAST</a> in the last 30 days, one card per
+  program, field and level, with up to 8 previews spread over its files. Updated every 6 hours. Every view has its own
+  address: copy it from the address bar to share a card, a tile grid or a tile.<br>
+  Credit: NASA, STScI. Roman is a NASA mission managed by NASA Goddard; its data are processed and archived by STScI
+  (the Roman Science Operations Center, MAST).</p>
+  <div id="demo-banner">Example page with <b>simulated</b> Roman data (Roman SOC simulation r00342, public on AWS).
+    <a href="roman_latest_release.html">Back to the real data</a>.</div>
+  <div id="levels">
+    <label title="Coadds of all exposures on fixed 4.6' sky tiles (skycells), north-aligned; names like r01060_p_v..._052m38x59y38_f158"><input type="checkbox" id="show3" autocomplete="off"> Level 3: mosaic tiles</label>
+    <label title="Single calibrated exposures of one detector, in its own orientation; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2" autocomplete="off"> Level 2: single exposures</label>
+  </div>
+  <div id="search"><input id="q" autocomplete="off" placeholder="Object (Fornax A, NGC 1316), program, title, PI, or RA, Dec">
     <button id="qgo">Search</button><button id="qclear">Clear</button><span id="qinfo"></span></div>
   <p id="summary"></p>
   <div id="cards"></div>
-  <div id="lb"><button class="close" title="Close (Esc)">✕</button><button class="prev" title="Previous (←)">‹</button>
-    <img alt=""><button class="next" title="Next (→)">›</button><div class="cap"></div></div>
+  <div id="lb"><a class="navb close go" title="Close (Esc)">✕</a><a class="navb prev go" title="Previous (←)">‹</a>
+    <img alt=""><a class="navb next go" title="Next (→)">›</a><div class="cap"></div></div>
   <script>
+    // ---------- data ----------
     // files: public S3 bucket, roman/public/{program}/L2 or L3/{name}_{suffix} (level 3 names start with a 6-character part)
     const S3 = 'https://stpubdata.s3.amazonaws.com/roman/public/';
-    const fileUrl = (base, id, suf) => (base || `${S3}${Number(id.slice(1, 6))}/L${id.split('_')[0].length === 6 ? 3 : 2}/`) + id + '_' + suf;
-    const HF = 'https://huggingface.co/datasets/yuvharpaz/roman-tiles/resolve/main/';  // tile lists of the cards
+    const isL3 = id => id.split('_')[0].length === 6;
+    const fileUrl = (base, id, suf) => (base || `${S3}${Number(id.slice(1, 6))}/L${isL3(id) ? 3 : 2}/`) + id + '_' + suf;
+    const HF = 'https://huggingface.co/datasets/yuvharpaz/roman-tiles/resolve/main/';  // file lists of the cards
+    const DATA = { 3: { file: 'coadd.asdf', what: 'coadd', size: 'up to ~400 MB' }, 2: { file: 'cal.asdf', what: 'cal', size: '~200 MB' } };
     function parseCsv(text) {  // RFC 4180: quoted fields may hold commas, quotes ("") and newlines
       const rows = []; let row = [], f = '', q = false;
       for (let i = 0; i < text.length; i++) {
@@ -99,7 +117,57 @@
       return rows.filter(r => r.length === head.length).map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])));
     }
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    function card(r) {
+    const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const filtNum = f => { const m = /(\d+)/.exec(f); return m ? Number(m[1]) : 9999; };
+    let ALL = [];
+    const DEMO = new URLSearchParams(location.search).has('demo');
+
+    // card ids for addresses: CAR166, CAR169.2, else P + program; -field when a name has several fields; -L2 for level 2
+    function assignIds() {
+      const base = r => { const m = /CAR[\s-]*(\d+(?:\.\d+)?)/i.exec(r.title); return m ? 'CAR' + m[1] : 'P' + r.proposal_id; };
+      const fields = {};
+      ALL.forEach(r => { r._b = base(r); (fields[r._b] = fields[r._b] || new Set()).add(r.proposal_id + '|' + r.title + '|' + r.field); });
+      const seen = {};
+      ALL.forEach(r => {
+        let id = r._b + (fields[r._b].size > 1 ? '-' + r.field : '') + (r.level === '2' ? '-L2' : '');
+        if (seen[id]) id += '-' + norm(r.target);
+        seen[id] = 1; r.id = id;
+      });
+    }
+
+    // ---------- the address is the state ----------
+    // ?CAR166 (card) &tiles (its file grid) &filter=F146 &tile=052m38x60y36 (a patch) &view=obs_id &at=cell (highlight)
+    // ?q=Fornax%20A (search) ?level=2 / all ?img=obs_id (a preview of the first 8)
+    const KEYS = ['level', 'q', 'tiles', 'filter', 'tile', 'view', 'at', 'img'];
+    function state() {
+      const p = new URLSearchParams(location.search);
+      let card = p.get('card') || '';
+      for (const [k, v] of p) if (!card && v === '' && !KEYS.includes(k) && k !== 'demo') card = k;
+      const s = { card, tiles: p.has('tiles') };
+      KEYS.filter(k => k !== 'tiles').forEach(k => s[k] = p.get(k) || '');
+      if (!['2', 'all'].includes(s.level)) s.level = '3';
+      return s;
+    }
+    function href(o) {
+      const parts = DEMO ? ['demo'] : [];
+      if (o.card) parts.push(encodeURIComponent(o.card));
+      if (o.level && o.level !== '3') parts.push('level=' + o.level);
+      if (o.q) parts.push('q=' + encodeURIComponent(o.q));
+      if (o.card && o.tiles) parts.push('tiles');
+      ['filter', 'tile', 'view', 'at', 'img'].forEach(k => { if (o[k]) parts.push(k + '=' + encodeURIComponent(o[k])); });
+      return location.pathname + (parts.length ? '?' + parts.join('&') : '');
+    }
+    const with_ = (o) => ({ ...state(), ...o });
+    function go(o, replace) { history[replace ? 'replaceState' : 'pushState'](null, '', href(o)); render(); }
+    document.addEventListener('click', e => {  // links inside the page change the address without reloading
+      const a = e.target.closest('a.go'); if (!a || !a.getAttribute('href')) return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;  // new tab / window: let the browser do it
+      e.preventDefault(); history[a.dataset.replace ? 'replaceState' : 'pushState'](null, '', a.getAttribute('href')); render();
+    });
+    window.addEventListener('popstate', render);
+
+    // ---------- cards ----------
+    function card(r, s, hit) {
       const obs = r.observed_min === r.observed_max ? r.observed_min : `${r.observed_min} – ${r.observed_max}`;
       const pos = r.ra ? `<br>Field ${esc(r.field)}, center RA ${r.ra}, Dec ${r.dec}` : '';
       const l3 = r.level === '3', exp = r.exptime_min === r.exptime_max ? r.exptime_min
@@ -108,63 +176,94 @@
       const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
       const base = r.base || '';  // the demo csv points at the simulated data on AWS
       const imgs = r.previews === '1'
-        ? r.thumbs.split(';').map((o, i) => `<img loading="lazy" src="${fileUrl(base, o, 'thumb.png')}" alt="${esc(o)}" title="${esc(o)}" data-id="${esc(o)}" data-base="${esc(base)}" data-level="${r.level}">`).join('')
+        ? r.thumbs.split(';').map(o => `<a class="go" href="${href({ ...s, img: o })}"><img loading="lazy" src="${fileUrl(base, o, 'thumb.png')}" alt="${esc(o)}" title="${esc(o)}"></a>`).join('')
         : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
-      return `<div class="rcard${r.calib === '1' ? ' calib' : ''}">
-        <h2><span class="lvl lvl${r.level}">Level ${r.level}</span>${esc(r.title)}</h2>
+      const open = s.card === r.id && s.tiles;
+      const all = r.tiles ? `<div class="alltiles" data-card="${esc(r.id)}"><a class="btn go" href="${open ? href({ card: r.id, level: s.level, q: s.q }) : href({ card: r.id, level: s.level, q: s.q, tiles: 1 })}">
+        All ${r.files} ${l3 ? 'tiles: grid by position' : 'exposures: grid by exposure and detector'} ${open ? '▾' : '▸'}</a></div>` : '';
+      return `<div class="rcard${r.calib === '1' ? ' calib' : ''}" id="card-${esc(r.id)}">
+        <h2><span class="lvl lvl${r.level}">Level ${r.level}</span><a class="go" href="${href({ card: r.id, level: s.level, q: s.q })}" title="This card alone (an address to share)">${esc(r.title)}</a><span class="cid">?${esc(r.id)}</span></h2>
         <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''}${target} · ${what} ·
         filters ${esc(r.filters.split(';').join(', '))} · exposure ${exp} s<br>Released ${r.first_release} – ${r.last_release} UTC · observed ${obs} UTC${pos}</p>
-        ${hitLine(r)}<div class="thumbs">${imgs}</div>${l3 && r.tiles ? `<div class="alltiles" data-tiles="${esc(r.tiles)}" data-base="${esc(base)}" data-previews="${r.previews}">
-        <button>All ${r.files} tiles: grid by position ▸</button></div>` : ''}</div>`;
+        ${hitLine(r, s, hit)}<div class="thumbs">${imgs}</div>${all}</div>`;
     }
-    let ALL = [];
-    function show() {
-      const lv = { '3': document.getElementById('show3').checked, '2': document.getElementById('show2').checked };
-      // a program's level 3 card above its level 2 card; programs by latest release
-      const last = {};
-      ALL.forEach(r => { const k = r.proposal_id + '|' + r.title + '|' + r.field; if (!last[k] || r.last_release > last[k]) last[k] = r.last_release; });
-      const rows = ALL.filter(r => lv[r.level] && (!SEARCH || r._match)).sort((a, b) => {
-        const ka = a.proposal_id + '|' + a.title + '|' + a.field, kb = b.proposal_id + '|' + b.title + '|' + b.field;
-        return last[kb].localeCompare(last[ka]) || ka.localeCompare(kb) || b.level.localeCompare(a.level);
-      });
+    function hitLine(r, s, h) {
+      if (!h) return '';
+      if (h.near) return `<p class="hit">${esc(h.label)} is within the area of these files (roughly: no file list to check).</p>`;
+      const t = h.tiles[0], cell = t.obs_id.split('_')[3] || t.obs_id;
+      const filts = [...new Set(h.tiles.map(x => x.obs_id.split('_').pop().toUpperCase()))].sort((a, b) => filtNum(a) - filtNum(b));
+      return `<p class="hit">${esc(h.label)} is in tile ${esc(cell)}: ${h.tiles.length} file${h.tiles.length > 1 ? 's' : ''} (${filts.join(', ')})
+        <a class="btn go" href="${href({ card: r.id, level: s.level, q: s.q, tiles: 1, filter: filts[0], at: cell })}">Show it in the grid</a></p>`;
+    }
+    let LISTKEY = null;
+    async function renderList(s) {
+      const sum = document.getElementById('summary');
+      let rows, hits = {};
+      if (s.card) {
+        rows = ALL.filter(r => r.id === s.card);
+        if (s.q) hits = (await search(s.q)).hits;
+        sum.innerHTML = rows.length ? `One card · <a class="go" href="${href({ level: s.level, q: s.q })}">all cards${s.q ? ' found' : ''}</a>`
+          : `No card ${esc(s.card)} in the last 30 days. <a class="go" href="${href({})}">All cards</a>`;
+      } else {
+        const lv = { '3': s.level !== '2', '2': s.level !== '3' };
+        rows = ALL.filter(r => lv[r.level]);
+        if (s.q) { const res = await search(s.q); hits = res.hits; rows = rows.filter(r => res.match.has(r.id)); }
+        // a program's level 3 card above its level 2 card; programs by latest release
+        const last = {};
+        ALL.forEach(r => { const k = r.proposal_id + '|' + r.title + '|' + r.field; if (!last[k] || r.last_release > last[k]) last[k] = r.last_release; });
+        rows.sort((a, b) => {
+          const ka = a.proposal_id + '|' + a.title + '|' + a.field, kb = b.proposal_id + '|' + b.title + '|' + b.field;
+          return last[kb].localeCompare(last[ka]) || ka.localeCompare(kb) || b.level.localeCompare(a.level);
+        });
+        const progs = new Set(rows.map(r => r.proposal_id + '|' + r.title)).size;
+        const n3 = rows.filter(r => r.level === '3').reduce((a, r) => a + Number(r.files), 0);
+        const n2 = rows.filter(r => r.level === '2').reduce((a, r) => a + Number(r.files), 0);
+        const newest = rows.map(r => r.last_release).sort().pop();
+        sum.textContent = rows.length
+          ? [lv['3'] ? `${n3} mosaic tiles` : '', lv['2'] ? `${n2} single exposures` : ''].filter(Boolean).join(' and ') +
+            ` in ${progs} program${progs === 1 ? '' : 's'}, latest release ${newest} UTC.`
+          : (s.q ? 'No card covers the search.' : ALL.length ? 'Nothing at the chosen levels.' : 'No Roman data released in MAST in the last 30 days.');
+      }
       const sci = rows.filter(r => r.calib !== '1'), cal = rows.filter(r => r.calib === '1');
-      const progs = new Set(rows.map(r => r.proposal_id + '|' + r.title)).size;
-      const n3 = rows.filter(r => r.level === '3').reduce((a, r) => a + Number(r.files), 0);
-      const n2 = rows.filter(r => r.level === '2').reduce((a, r) => a + Number(r.files), 0);
-      const newest = rows.map(r => r.last_release).sort().pop();
-      document.getElementById('summary').textContent = rows.length
-        ? [lv['3'] ? `${n3} mosaic tiles` : '', lv['2'] ? `${n2} single exposures` : ''].filter(Boolean).join(' and ') +
-          ` in ${progs} program${progs === 1 ? '' : 's'}, latest release ${newest} UTC.`
-        : (SEARCH ? 'No card covers the search.' : ALL.length ? 'Nothing at the chosen levels.' : 'No Roman data released in MAST in the last 30 days.');
-      document.getElementById('cards').innerHTML = sci.map(card).join('') + (cal.length
-        ? `<details><summary>Calibration and engineering programs (${new Set(cal.map(r => r.proposal_id + '|' + r.title)).size})</summary>${cal.map(card).join('')}</details>` : '');
+      document.getElementById('cards').innerHTML = sci.map(r => card(r, s, hits[r.id])).join('') + (cal.length
+        ? `<details${s.card ? ' open' : ''}><summary>Calibration and engineering programs (${new Set(cal.map(r => r.proposal_id + '|' + r.title)).size})</summary>${cal.map(r => card(r, s, hits[r.id])).join('')}</details>` : '');
     }
-    ['show3', 'show2'].forEach(id => document.getElementById(id).addEventListener('change', show));
-    document.getElementById('grey').addEventListener('change', e => document.body.classList.toggle('grey', e.target.checked));
-    // viewer: a click on a preview shows it large (the files are served as downloads, so a plain link would save them)
-    const lb = document.getElementById('lb');
-    let lbList = [], lbIdx = 0;
-    function lbShow() {
-      if (lbPatch) return patchShow();
-      const t = lbList[lbIdx], id = t.dataset.id, base = t.dataset.base, l3 = t.dataset.level === '3';
-      lb.querySelector('img').src = fileUrl(base, id, 'preview.png');
-      const data = l3 ? 'coadd.asdf' : 'cal.asdf';
-      lb.querySelector('.cap').innerHTML = `${esc(id)} (${lbIdx + 1} of ${lbList.length})<br>` +
-        `<a href="${fileUrl(base, id, 'preview.png')}" download>preview (PNG)</a>` +
-        `<a href="${fileUrl(base, id, data)}" download title="${l3 ? 'Level-3 coadd: data, error, weight and variance arrays, typically 100-400 MB' : 'Level-2 calibrated exposure, about 200 MB'}">data (${l3 ? 'coadd' : 'cal'}, ASDF, ${l3 ? 'up to ~400' : '~200'} MB)</a>`;
-      lb.querySelector('.prev').style.visibility = lbIdx > 0 ? 'visible' : 'hidden';
-      lb.querySelector('.next').style.visibility = lbIdx < lbList.length - 1 ? 'visible' : 'hidden';
-    }
-    document.getElementById('cards').addEventListener('click', e => {
-      const t = e.target.closest('.thumbs img'); if (!t) return;
-      lbPatch = null; lb.classList.remove('patch');
-      lbList = [...t.closest('.thumbs').querySelectorAll('img')]; lbIdx = lbList.indexOf(t);
-      lbShow(); lb.classList.add('on');
-    });
 
-    // ---- all tiles of a card: grid by position (north up, east right as in the previews), one filter; patches; selection; downloads
-    let lbPatch = null;  // {panel, cells: [[col,row]...], idx, view: obs_id}
-    async function loadTiles(path) {
+    // ---------- search: card text, or a position (typed, or a name SIMBAD resolves); level-3 cards: the tile that holds it ----------
+    const HIT = 0.045;  // degrees from a tile center: inside the 4.6' tile
+    const SEARCHES = {};
+    const qinfo = t => document.getElementById('qinfo').textContent = t;
+    function search(q) { return SEARCHES[q] || (SEARCHES[q] = doSearch(q)); }
+    async function doSearch(q) {
+      const match = new Set(), hits = {};
+      let pos = Sky.parse(q), label = q;
+      if (!pos) {
+        const n = norm(q);
+        ALL.forEach(r => { if ([r.title, r.target, r.proposal_id, r.pi, r.field, r.filters, r.id].some(x => norm(x).includes(n))) match.add(r.id); });
+        if (match.size) { qinfo(`Cards that mention “${q}”`); return { match, hits }; }
+        qinfo('Looking up ' + q + ' in SIMBAD…');
+        const o = await Sky.resolve(q).catch(() => null) || await Sky.resolveLoose(q).catch(() => null);
+        if (!o) { qinfo('Not in the cards, and SIMBAD does not know the name (or does not answer).'); return { match, hits }; }
+        pos = o; label = o.name;
+      } else label = Sky.fmt(pos.ra, pos.dec, 4);
+      const { ra, dec } = pos;
+      qinfo(`Searching the files for ${label}…`);
+      const cand = ALL.filter(r => r.ra !== '' && Sky.sep(+r.ra, +r.dec, ra, dec) <= (Number(r.radius) || 1.5));
+      await Promise.all(cand.map(async r => {
+        if (r.level === '3' && r.tiles) {
+          try {
+            const t = (await fileList(r.tiles)).filter(t => t.ra !== '' && Sky.sep(+t.ra, +t.dec, ra, dec) <= HIT)
+              .map(t => ({ ...t, sep: Sky.sep(+t.ra, +t.dec, ra, dec) })).sort((a, b) => a.sep - b.sep);
+            if (t.length) { match.add(r.id); hits[r.id] = { label, tiles: t }; }
+          } catch (e) { match.add(r.id); hits[r.id] = { label, near: true }; }
+        } else { match.add(r.id); hits[r.id] = { label, near: true }; }
+      }));
+      qinfo(label === Sky.fmt(ra, dec, 4) ? label : `${label} (${Sky.fmt(ra, dec, 4)})`);
+      return { match, hits };
+    }
+
+    // ---------- file lists (Hugging Face) ----------
+    async function loadList(path) {
       const res = await fetch(path, { cache: 'no-cache' });
       if (!res.ok) throw new Error(res.status);
       const buf = await res.arrayBuffer();
@@ -174,213 +273,230 @@
         : new TextDecoder().decode(buf);
       return parseCsv(text);
     }
-    // filter, visit and sky cell from the name (r01060_p_v01001001003001_052m38x59y38_f158); col / row: place on the sky,
-    // north up, east RIGHT like STScI's previews (pixel grid, not flipped): from the cell numbers in the field's main projection region (x north, y east), from RA / Dec in others
-    function tileInfo(tiles) {
-      tiles.forEach(t => {
-        const p = t.obs_id.split('_'), m = /^(\w{6})x(\d+)y(\d+)$/.exec(p[3] || '');
-        t.filter = (p[4] || '').toUpperCase(); t.visit = p[2] || '';
-        t.region = m ? m[1] : ''; t.cx = m ? +m[2] : 0; t.cy = m ? +m[3] : 0; t.ra = parseFloat(t.ra); t.dec = parseFloat(t.dec);
-      });
-      const n = {}; tiles.forEach(t => n[t.region] = (n[t.region] || 0) + 1);
-      const main = Object.keys(n).reduce((a, k) => n[k] > n[a] ? k : a);
-      const mt = tiles.filter(t => t.region === main), xs = mt.map(t => t.cx).sort((a, b) => a - b), med = xs[xs.length >> 1];
-      const ref = mt.find(t => t.cx === med && isFinite(t.ra)), step = 4800 * 0.055 / 3600;
-      tiles.forEach(t => {
-        if (t.region === main || !ref || !isFinite(t.ra)) { t.col = t.cy; t.row = -t.cx; return; }
-        t.col = Math.round(ref.cy + ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
-        t.row = Math.round(-ref.cx - (t.dec - ref.dec) / step);
-      });
-      const c0 = Math.min(...tiles.map(t => t.col)), r0 = Math.min(...tiles.map(t => t.row));
-      tiles.forEach(t => { t.col -= c0; t.row -= r0; });
-      return tiles;
-    }
-    const TILES = {};  // path -> promise of the parsed list (search and grid share it)
-    const tileList = path => TILES[path] || (TILES[path] = loadTiles(HF + path).catch(e => { delete TILES[path]; throw e; }));
-
-    // ---- search: card text, or a position (typed, or a name SIMBAD resolves); level-3 cards: the tile that holds it
-    let SEARCH = null;  // {text} or {ra, dec, label}
-    const HIT = 0.045;  // degrees from a tile center: inside the 4.6' tile
-    const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const qinfo = t => document.getElementById('qinfo').textContent = t;
-    async function runSearch() {
-      ALL.forEach(r => { r._match = false; r._hit = null; });
-      if (!SEARCH) { qinfo(''); return show(); }
-      if (SEARCH.text) {
-        const n = norm(SEARCH.text);
-        ALL.forEach(r => r._match = [r.title, r.target, r.proposal_id, r.pi, r.field, r.filters].some(x => norm(x).includes(n)));
-        if (!ALL.some(r => r._match)) {  // not in the cards: an object name?
-          qinfo('Looking up ' + SEARCH.text + ' in SIMBAD…');
-          const s = await Sky.resolve(SEARCH.text).catch(() => null) || await Sky.resolveLoose(SEARCH.text).catch(() => null);
-          if (!s) { qinfo('Not in the cards, and SIMBAD does not know the name.'); return show(); }
-          SEARCH = { ra: s.ra, dec: s.dec, label: s.name };
-          return runSearch();
+    const LISTS = {};
+    const fileList = path => LISTS[path] || (LISTS[path] = loadList(HF + path).catch(e => { delete LISTS[path]; throw e; }));
+    // Level 3 (r01060_p_v01001001003001_052m38x59y38_f158): place on the sky, north up, east RIGHT like STScI's previews,
+    // from the cell numbers in the field's main projection region (x north, y east), from RA / Dec in others; a patch: one cell.
+    // Level 2 (r0101902009001010001_0001_wfi13_f106): a row per exposure, a column per detector; a patch: one exposure.
+    function fileInfo(list) {
+      const files = list.map(t => ({ ...t }));
+      const l3 = files.length && isL3(files[0].obs_id);
+      files.forEach(t => {
+        const p = t.obs_id.split('_');
+        t.ra = parseFloat(t.ra); t.dec = parseFloat(t.dec);
+        if (l3) {
+          const m = /^(\w{6})x(\d+)y(\d+)$/.exec(p[3] || '');
+          t.filter = (p[4] || '').toUpperCase(); t.visit = p[2] || ''; t.cell = p[3] || t.obs_id;
+          t.region = m ? m[1] : ''; t.cx = m ? +m[2] : 0; t.cy = m ? +m[3] : 0;
+        } else {
+          t.filter = (p[3] || '').toUpperCase(); t.visit = p[0] + '_' + p[1]; t.cell = p[0] + '_' + p[1] + '_' + p[2];
+          t.det = Number((p[2] || '').replace(/\D/g, '')) || 0; t.col = t.det - 1;
         }
-        qinfo(`Cards that mention “${SEARCH.text}”`);
-        return show();
-      }
-      const { ra, dec, label } = SEARCH;
-      qinfo(`Searching the tiles for ${label} (${Sky.fmt(ra, dec, 4)})…`);
-      const cand = ALL.filter(r => r.ra !== '' && Sky.sep(+r.ra, +r.dec, ra, dec) <= (Number(r.radius) || 1.5));
-      await Promise.all(cand.map(async r => {
-        if (r.level === '3' && r.tiles) {
-          try {
-            const hits = (await tileList(r.tiles)).filter(t => t.ra !== '' && Sky.sep(+t.ra, +t.dec, ra, dec) <= HIT)
-              .map(t => ({ ...t, sep: Sky.sep(+t.ra, +t.dec, ra, dec) })).sort((a, b) => a.sep - b.sep);
-            r._match = hits.length > 0; r._hit = hits.length ? { label, ra, dec, tiles: hits } : null;
-          } catch (e) { r._match = true; r._hit = { label, near: true }; }
-        } else { r._match = true; r._hit = { label, near: true }; }
-      }));
-      qinfo(`${label} (${Sky.fmt(ra, dec, 4)})`);
-      show();
-    }
-    function hitLine(r) {
-      const h = r._hit; if (!h) return '';
-      if (h.near) return `<p class="hit">${esc(h.label)} is within the area of these files (roughly: no tile list to check).</p>`;
-      const t = h.tiles[0], cell = t.obs_id.split('_')[3] || t.obs_id;
-      const filts = [...new Set(h.tiles.map(x => x.obs_id.split('_').pop().toUpperCase()))].sort((a, b) => filtNum(a) - filtNum(b));
-      return `<p class="hit">${esc(h.label)} is in tile ${esc(cell)}: ${h.tiles.length} file${h.tiles.length > 1 ? 's' : ''} (${filts.join(', ')})
-        <button class="goto" data-id="${esc(t.obs_id)}">Show it in the grid</button></p>`;
-    }
-    async function gotoTile(div, id) {
-      await openPanel(div, true);
-      const st = div._st; if (!st) return;
-      const t = st.tiles.find(x => x.obs_id === id); if (!t) return;
-      if (!st.tiles.some(x => x.filter === st.filt && x.col === t.col && x.row === t.row)) {
-        st.filt = t.filter; div.querySelector('.panel select').value = t.filter;
-      }
-      drawGrid(div);
-      const c = div.querySelector(`.grid .cell[data-col="${t.col}"][data-row="${t.row}"]`);
-      if (c) { c.classList.add('focus'); c.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); }
-    }
-    const filtNum = f => { const m = /(\d+)/.exec(f); return m ? Number(m[1]) : 9999; };
-    function panelState(div) { return div._st; }
-    async function openPanel(div, keepOpen) {
-      if (div._st) { const p = div.querySelector('.panel'); p.hidden = keepOpen ? false : !p.hidden; return; }
-      div.querySelector('button').textContent = 'Loading the tile list…';
-      let tiles;
-      try { tiles = tileInfo((await tileList(div.dataset.tiles)).map(t => ({ ...t }))); }
-      catch (e) { div.querySelector('button').textContent = 'The tile list could not be loaded, try again'; return; }
-      const filters = [...new Set(tiles.map(t => t.filter))].sort((a, b) => filtNum(a) - filtNum(b));
-      const count = f => tiles.filter(t => t.filter === f).length;
-      const filt = filters.reduce((a, f) => count(f) > count(a) ? f : a, filters[0]);
-      div._st = { tiles, filt, sel: new Set(), base: div.dataset.base, previews: div.dataset.previews === '1' };
-      div.querySelector('button').textContent = `All ${tiles.length} tiles: grid by position ▾`;
-      div.insertAdjacentHTML('beforeend', `<div class="panel"><div class="tools">
-        <label>Filter <select>${filters.map(f => `<option${f === filt ? ' selected' : ''}>${f}</option>`).join('')}</select></label>
-        <button class="all" title="Select every tile of the shown filter">Select all in filter</button>
-        <button class="none">Clear</button>
-        <span class="nsel"></span>
-        <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
-        <button class="sh" title="A shell script with one curl line per file">curl script</button></div>
-        <div class="grid"></div><p class="wait">North up, east right, as in the previews; each box is a 4.6' tile (skycell). Click one for all its files.</p></div>`);
-      const p = div.querySelector('.panel');
-      p.querySelector('select').addEventListener('change', e => { div._st.filt = e.target.value; drawGrid(div); });
-      p.querySelector('.all').addEventListener('click', () => { div._st.tiles.filter(t => t.filter === div._st.filt).forEach(t => div._st.sel.add(t.obs_id)); drawGrid(div); });
-      p.querySelector('.none').addEventListener('click', () => { div._st.sel.clear(); drawGrid(div); });
-      p.querySelector('.dl').addEventListener('click', () => downloadSel(div));
-      p.querySelector('.sh').addEventListener('click', () => scriptSel(div));
-      p.querySelector('.grid').addEventListener('click', e => {
-        const c = e.target.closest('.cell'); if (!c) return;
-        const st = div._st, cells = st.cells;
-        lbPatch = { div, idx: cells.findIndex(x => x[0] === +c.dataset.col && x[1] === +c.dataset.row), view: null };
-        lb.classList.add('on', 'patch'); patchShow();
       });
-      drawGrid(div);
+      if (l3) {
+        const n = {}; files.forEach(t => n[t.region] = (n[t.region] || 0) + 1);
+        const main = Object.keys(n).reduce((a, k) => n[k] > n[a] ? k : a);
+        const mt = files.filter(t => t.region === main), xs = mt.map(t => t.cx).sort((a, b) => a - b), med = xs[xs.length >> 1];
+        const ref = mt.find(t => t.cx === med && isFinite(t.ra)), step = 4800 * 0.055 / 3600;
+        files.forEach(t => {
+          if (t.region === main || !ref || !isFinite(t.ra)) { t.col = t.cy; t.row = -t.cx; return; }
+          t.col = Math.round(ref.cy + ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
+          t.row = Math.round(-ref.cx - (t.dec - ref.dec) / step);
+        });
+        const c0 = Math.min(...files.map(t => t.col)), r0 = Math.min(...files.map(t => t.row));
+        files.forEach(t => { t.col -= c0; t.row -= r0; });
+      }
+      return { l3, files };
     }
-    function drawGrid(div) {
-      const st = div._st, f = st.tiles.filter(t => t.filter === st.filt);
-      const byCell = {};
-      f.forEach(t => { const k = t.col + ',' + t.row; (byCell[k] = byCell[k] || []).push(t); });
-      // per patch the latest visit is shown
-      const cells = Object.keys(byCell).map(k => k.split(',').map(Number)).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-      st.cells = cells; st.byCell = byCell;
-      const g = div.querySelector('.grid');
-      const nc = Math.max(...cells.map(c => c[0])) + 1, nr = Math.max(...cells.map(c => c[1])) + 1;
-      g.style.gridTemplateColumns = `repeat(${nc}, 76px)`; g.style.gridTemplateRows = `repeat(${nr}, 76px)`;
-      g.innerHTML = cells.map(([c, r]) => {
-        const ts = byCell[c + ',' + r], t = ts.reduce((a, x) => x.visit > a.visit ? x : a, ts[0]);
-        const sel = ts.some(x => st.sel.has(x.obs_id));
-        const name = t.obs_id.split('_')[3] || t.obs_id;
-        return `<div class="cell${sel ? ' sel' : ''}${ts.length > 1 ? ' multi' : ''}" data-n="${ts.length}" data-col="${c}" data-row="${r}"
-          style="grid-column:${c + 1};grid-row:${r + 1}" title="${esc(name)} (${ts.length} tile${ts.length > 1 ? 's' : ''} in ${st.filt})">${st.previews
-          ? `<img loading="lazy" src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</div>`;
+
+    // ---------- the grid of a card's files ----------
+    const GRID = {};  // card id -> {l3, files, filters, sel: Set, base, previews}
+    async function gridState(r) {
+      if (GRID[r.id]) return GRID[r.id];
+      const { l3, files } = fileInfo(await fileList(r.tiles));
+      const filters = [...new Set(files.map(t => t.filter))].sort((a, b) => filtNum(a) - filtNum(b));
+      return GRID[r.id] = { l3, files, filters, sel: new Set(), base: r.base || '', previews: r.previews === '1', level: l3 ? 3 : 2 };
+    }
+    function cellsOf(st, filt) {  // [{key, col, row, files, shown}] in reading order
+      const f = st.files.filter(t => t.filter === filt);
+      if (!st.l3) {  // rows: the exposures of this filter in time order
+        const ex = [...new Set(f.map(t => t.visit))].sort();
+        const ri = Object.fromEntries(ex.map((e, i) => [e, i]));
+        f.forEach(t => t.row = ri[t.visit]);
+      }
+      const by = {};
+      f.forEach(t => { const k = t.col + ',' + t.row; (by[k] = by[k] || []).push(t); });
+      return Object.values(by).map(ts => ({ col: ts[0].col, row: ts[0].row, files: ts, shown: ts.reduce((a, x) => x.visit > a.visit ? x : a, ts[0]) }))
+        .sort((a, b) => a.row - b.row || a.col - b.col);
+    }
+    async function renderGrid(s, r) {
+      const div = document.querySelector(`.alltiles[data-card="${CSS.escape(r.id)}"]`); if (!div) return null;
+      let st;
+      try { st = await gridState(r); }
+      catch (e) { div.insertAdjacentHTML('beforeend', '<p class="wait">The file list could not be loaded; reload to try again.</p>'); return null; }
+      const count = f => st.files.filter(t => t.filter === f).length;
+      const filt = st.filters.includes(s.filter) ? s.filter : st.filters.reduce((a, f) => count(f) > count(a) ? f : a, st.filters[0]);
+      if (s.filter !== filt) history.replaceState(null, '', href({ ...s, filter: filt }));  // the address names the filter shown
+      s = state();
+      const cells = cellsOf(st, filt);
+      const unit = st.l3 ? 'tile' : 'file';
+      let p = div.querySelector('.panel');
+      if (!p) {
+        div.insertAdjacentHTML('beforeend', `<div class="panel"><div class="tools">
+          <label>Filter <select></select></label>
+          <button class="all" title="Select every ${unit} of the shown filter">Select all in filter</button>
+          <button class="none">Clear</button>
+          <span class="nsel"></span>
+          <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
+          <button class="sh" title="A shell script with one curl line per file">curl script</button></div>
+          <div class="grid"></div><p class="wait">${st.l3 ? "North up, east right, as in the previews; each box is a 4.6' tile (skycell)."
+            : 'A row per exposure (in time order), a column per detector (WFI01-18).'} Click one for all its files.</p></div>`);
+        p = div.querySelector('.panel');
+        p.querySelector('select').innerHTML = st.filters.map(f => `<option>${f}</option>`).join('');
+        p.querySelector('select').addEventListener('change', e => go({ ...state(), filter: e.target.value, tile: '', view: '', at: '' }));
+        p.querySelector('.all').addEventListener('click', () => { const f = state().filter; st.files.filter(t => t.filter === f).forEach(t => st.sel.add(t.obs_id)); drawCells(div, st, state()); });
+        p.querySelector('.none').addEventListener('click', () => { st.sel.clear(); drawCells(div, st, state()); });
+        p.querySelector('.dl').addEventListener('click', () => downloadSel(st));
+        p.querySelector('.sh').addEventListener('click', () => scriptSel(st));
+      }
+      p.querySelector('select').value = filt;
+      st.cells = cells;
+      drawCells(div, st, s);
+      if (s.at) {
+        const c = p.querySelector(`.cell[data-cell="${CSS.escape(s.at)}"]`);
+        if (c) { c.classList.add('focus'); c.scrollIntoView({ block: 'center', inline: 'center' }); }
+      }
+      return st;
+    }
+    function drawCells(div, st, s) {
+      const g = div.querySelector('.grid'), cells = st.cells;
+      const nc = st.l3 ? Math.max(...cells.map(c => c.col)) + 1 : 18, nr = Math.max(...cells.map(c => c.row)) + 1;
+      g.style.gridTemplateColumns = `${st.l3 ? '' : 'auto '}repeat(${nc}, 76px)`; g.style.gridTemplateRows = `repeat(${nr}, 76px)`;
+      const labels = st.l3 ? '' : [...new Map(cells.map(c => [c.row, c.shown.visit]))].map(([r, v]) =>
+        `<span class="rowlab" style="grid-column:1;grid-row:${r + 1}" title="visit ${esc(v)}">…${esc(v.slice(-11))}</span>`).join('');
+      g.innerHTML = labels + cells.map(c => {
+        const t = c.shown, sel = c.files.some(x => st.sel.has(x.obs_id));
+        const name = st.l3 ? t.cell : t.cell.split('_').pop();
+        return `<a class="cell go${sel ? ' sel' : ''}${c.files.length > 1 ? ' multi' : ''}" data-n="${c.files.length}" data-cell="${esc(t.cell)}"
+          href="${href({ ...s, tile: t.cell, view: '', at: '' })}"
+          style="grid-column:${c.col + 1 + (st.l3 ? 0 : 1)};grid-row:${c.row + 1}" title="${esc(t.cell)} (${c.files.length} file${c.files.length > 1 ? 's' : ''} in ${s.filter})">${st.previews
+          ? `<img loading="lazy" src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</a>`;
       }).join('');
       div.querySelector('.nsel').textContent = `${st.sel.size} selected`;
     }
-    function patchShow() {
-      const { div, idx } = lbPatch, st = div._st, [c, r] = st.cells[idx];
-      const here = st.tiles.filter(t => +t.col === c && +t.row === r).sort((a, b) => filtNum(a.filter) - filtNum(b.filter) || a.visit.localeCompare(b.visit));
-      const mine = st.byCell[c + ',' + r];
-      const view = lbPatch.view && here.find(t => t.obs_id === lbPatch.view) || mine.reduce((a, x) => x.visit > a.visit ? x : a, mine[0]);
+
+    // ---------- viewer: a patch of the grid, or one of a card's first 8 previews ----------
+    const lb = document.getElementById('lb');
+    const setNav = (el, h) => { if (h) { el.setAttribute('href', h); el.style.visibility = 'visible'; } else { el.removeAttribute('href'); el.style.visibility = 'hidden'; } };
+    function showPatch(s, st) {
+      const i = st.cells.findIndex(c => c.files.some(t => t.cell === s.tile) ||
+        (st.l3 && c.files.some(t => st.files.some(x => x.cell === s.tile && x.col === c.col && x.row === c.row))));
+      const anyCell = st.files.find(t => t.cell === s.tile);
+      if (!anyCell) return closeLb();
+      const here = st.files.filter(t => st.l3 ? t.col === anyCell.col && t.row === anyCell.row : t.visit === anyCell.visit)
+        .sort((a, b) => st.l3 ? filtNum(a.filter) - filtNum(b.filter) || a.visit.localeCompare(b.visit) : a.det - b.det);
+      const view = here.find(t => t.obs_id === s.view) || (i >= 0 ? (st.l3 ? st.cells[i].shown : anyCell) : anyCell);
       const img = lb.querySelector('img');
       if (st.previews) { img.style.display = ''; img.src = fileUrl(st.base, view.obs_id, 'preview.png'); }
       else { img.style.display = 'none'; img.removeAttribute('src'); }
+      const d = DATA[st.level];
       const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}"><td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''}></td>
-        <td>${esc(t.filter)}</td><td>${esc(t.visit)}</td>
-        <td>${st.previews ? `<a href="#" data-view="${esc(t.obs_id)}">view</a>` : ''}</td>
-        <td><a href="${fileUrl(st.base, t.obs_id, 'preview.png')}" download>preview</a></td><td><a href="${fileUrl(st.base, t.obs_id, 'coadd.asdf')}" download>coadd (ASDF)</a></td></tr>`).join('');
-      lb.querySelector('.cap').innerHTML = `Patch ${esc(view.obs_id.split('_')[3] || '')} (${idx + 1} of ${st.cells.length} in ${esc(st.filt)}),
-        ${here.length} tile${here.length > 1 ? 's' : ''} in all filters${st.previews ? '' : ' · previews not downloadable yet'}
-        <div class="list"><table><tr><th></th><th>filter</th><th>visit</th><th></th><th colspan="2">download</th></tr>${rows}</table></div>`;
-      lb.querySelector('.prev').style.visibility = idx > 0 ? 'visible' : 'hidden';
-      lb.querySelector('.next').style.visibility = idx < st.cells.length - 1 ? 'visible' : 'hidden';
+        <td>${esc(t.filter)}</td><td>${esc(st.l3 ? t.visit : t.cell.split('_').pop())}</td>
+        <td>${st.previews ? `<a class="go" data-replace="1" href="${href({ ...s, view: t.obs_id })}">view</a>` : ''}</td>
+        <td><a href="${fileUrl(st.base, t.obs_id, 'preview.png')}" download>preview</a></td><td><a href="${fileUrl(st.base, t.obs_id, d.file)}" download>${d.what} (ASDF)</a></td></tr>`).join('');
+      lb.querySelector('.cap').innerHTML = (st.l3
+        ? `Tile ${esc(anyCell.cell)}${i >= 0 ? ` (${i + 1} of ${st.cells.length} in ${esc(s.filter)})` : ''}, ${here.length} file${here.length > 1 ? 's' : ''} in all filters`
+        : `Exposure ${esc(anyCell.visit)} (${esc(anyCell.filter)}), detector ${esc(view.cell.split('_').pop())}: ${here.length} detector file${here.length > 1 ? 's' : ''}`) +
+        `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>
+        <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit' : 'detector'}</th><th></th><th colspan="2">download (${d.size} each)</th></tr>${rows}</table></div>`;
+      const nb = k => { const c = st.cells[i + k]; return i >= 0 && c ? href({ ...s, tile: c.shown.cell, view: '' }) : ''; };
+      setNav(lb.querySelector('.prev'), nb(-1)); setNav(lb.querySelector('.next'), nb(1));
+      lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
+      lb.querySelector('.close').setAttribute('href', href({ ...s, tile: '', view: '' }));
+      lb.classList.add('on', 'patch'); lb._st = st;
     }
+    function showImg(s) {
+      const r = ALL.find(r => r.thumbs.split(';').includes(s.img));
+      if (!r) return closeLb();
+      const list = r.thumbs.split(';'), i = list.indexOf(s.img), id = s.img, base = r.base || '', l3 = isL3(id), d = DATA[l3 ? 3 : 2];
+      lb.querySelector('img').style.display = '';
+      lb.querySelector('img').src = fileUrl(base, id, 'preview.png');
+      lb.querySelector('.cap').innerHTML = `${esc(id)} (${i + 1} of ${list.length}) · <a href="${href(s)}">link</a><br>` +
+        `<a href="${fileUrl(base, id, 'preview.png')}" download>preview (PNG)</a>` +
+        `<a href="${fileUrl(base, id, d.file)}" download>data (${d.what}, ASDF, ${d.size})</a>`;
+      setNav(lb.querySelector('.prev'), i > 0 ? href({ ...s, img: list[i - 1] }) : '');
+      setNav(lb.querySelector('.next'), i < list.length - 1 ? href({ ...s, img: list[i + 1] }) : '');
+      lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
+      lb.querySelector('.close').setAttribute('href', href({ ...s, img: '' }));
+      lb.classList.remove('patch'); lb.classList.add('on'); lb._st = null;
+    }
+    function closeLb() { lb.classList.remove('on', 'patch'); lb.querySelector('img').removeAttribute('src'); }
     lb.querySelector('.cap').addEventListener('change', e => {
-      const cb = e.target.closest('input[type=checkbox]'); if (!cb || !lbPatch) return;
-      const st = lbPatch.div._st; cb.checked ? st.sel.add(cb.dataset.id) : st.sel.delete(cb.dataset.id); drawGrid(lbPatch.div);
+      const cb = e.target.closest('input[type=checkbox]'); const st = lb._st; if (!cb || !st) return;
+      cb.checked ? st.sel.add(cb.dataset.id) : st.sel.delete(cb.dataset.id);
+      const div = document.querySelector(`.alltiles[data-card="${CSS.escape(state().card)}"]`); if (div) drawCells(div, st, state());
     });
-    lb.querySelector('.cap').addEventListener('click', e => {
-      const a = e.target.closest('a[data-view]'); if (!a || !lbPatch) return;
-      e.preventDefault(); lbPatch.view = a.dataset.view; patchShow();
+    lb.addEventListener('click', e => { if (e.target === lb) lb.querySelector('.close').click(); });
+    document.addEventListener('keydown', e => {
+      if (!lb.classList.contains('on') || e.target.tagName === 'INPUT') return;
+      const k = { Escape: '.close', ArrowLeft: '.prev', ArrowRight: '.next' }[e.key];
+      if (k && lb.querySelector(k).getAttribute('href')) lb.querySelector(k).click();
     });
-    function selFiles(div) {
-      const st = div._st;
-      return [...st.sel].flatMap(id => [[fileUrl(st.base, id, 'coadd.asdf'), id + '_coadd.asdf']]);
-    }
-    function downloadSel(div) {
-      const files = selFiles(div); if (!files.length) return alert('Select tiles first (Select all in filter, or the boxes in a patch).');
-      if (!confirm(`Download ${files.length} coadd file${files.length > 1 ? 's' : ''} (up to ~400 MB each)?`)) return;
+
+    // ---------- downloads ----------
+    function selFiles(st) { const d = DATA[st.level]; return [...st.sel].map(id => [fileUrl(st.base, id, d.file), id + '_' + d.file]); }
+    function downloadSel(st) {
+      const files = selFiles(st), d = DATA[st.level];
+      if (!files.length) return alert('Select files first (Select all in filter, or the boxes in a patch).');
+      if (!confirm(`Download ${files.length} ${d.what} file${files.length > 1 ? 's' : ''} (${d.size} each)?`)) return;
       files.forEach(([url, name], i) => setTimeout(() => {
         const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       }, i * 1500));
     }
-    function scriptSel(div) {
-      const files = selFiles(div); if (!files.length) return alert('Select tiles first (Select all in filter, or the boxes in a patch).');
-      const sh = `#!/bin/sh\n# ${files.length} Roman level-3 coadds (ASDF), up to ~400 MB each. Credit: NASA, STScI.\n` +
+    function scriptSel(st) {
+      const files = selFiles(st), d = DATA[st.level];
+      if (!files.length) return alert('Select files first (Select all in filter, or the boxes in a patch).');
+      const sh = `#!/bin/sh\n# ${files.length} Roman level-${st.level} ${d.what} files (ASDF), ${d.size} each. Credit: NASA, STScI.\n` +
         files.map(([url, name]) => `curl -L -C - -o ${name} '${url}'`).join('\n') + '\n';
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([sh], { type: 'text/plain' }));
       a.download = 'roman_download.sh'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
-    document.getElementById('cards').addEventListener('click', e => {
-      const b = e.target.closest('.alltiles > button'); if (b) openPanel(b.parentElement);
-      const g = e.target.closest('.hit .goto');
-      if (g) gotoTile(g.closest('.hit').parentElement.querySelector('.alltiles'), g.dataset.id);
-    });
-    const lbMove = d => {
-      if (lbPatch) { const i = lbPatch.idx + d; if (i >= 0 && i < lbPatch.div._st.cells.length) { lbPatch.idx = i; lbPatch.view = null; patchShow(); } return; }
-      const i = lbIdx + d; if (i >= 0 && i < lbList.length) { lbIdx = i; lbShow(); }
-    };
-    lb.querySelector('.prev').addEventListener('click', () => lbMove(-1));
-    lb.querySelector('.next').addEventListener('click', () => lbMove(1));
-    lb.querySelector('.close').addEventListener('click', () => lb.classList.remove('on'));
-    lb.addEventListener('click', e => { if (e.target === lb) lb.classList.remove('on'); });
-    document.addEventListener('keydown', e => {
-      if (!lb.classList.contains('on')) return;
-      if (e.key === 'Escape') lb.classList.remove('on'); else if (e.key === 'ArrowLeft') lbMove(-1); else if (e.key === 'ArrowRight') lbMove(1);
-    });
-    const DEMO = new URLSearchParams(location.search).has('demo');
-    if (DEMO) { document.getElementById('demo-banner').style.display = 'block'; document.getElementById('demo-link').style.display = 'none'; }
-    fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => {
-      ALL = parseCsv(text); show();
+
+    // ---------- render the page from the address ----------
+    let RENDER = 0;
+    async function render() {
+      const my = ++RENDER, s = state();
+      document.getElementById('show3').checked = s.level !== '2';
+      document.getElementById('show2').checked = s.level === '2' || s.level === 'all';
       const q = document.getElementById('q');
+      if (document.activeElement !== q) q.value = s.q;
+      if (!s.q) qinfo('');
+      const key = [s.card, s.level, s.q, s.card && s.tiles].join('|');
+      if (key !== LISTKEY) { LISTKEY = key; await renderList(s); if (my !== RENDER) return; }
+      let st = null;
+      const r = s.card && ALL.find(r => r.id === s.card);
+      if (r && s.tiles && r.tiles) { st = await renderGrid(s, r); if (my !== RENDER) return; }
+      const s2 = state();  // renderGrid may have named the filter
+      if (st && s2.tile) showPatch(s2, st);
+      else if (s2.img) showImg(s2);
+      else closeLb();
+    }
+    ['show3', 'show2'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+      const a = document.getElementById('show3').checked, b = document.getElementById('show2').checked;
+      go({ ...state(), level: a && b ? 'all' : b ? '2' : '3', tiles: false, filter: '', tile: '', view: '', at: '', img: '' });
+    }));
+    if (DEMO) document.getElementById('demo-banner').style.display = 'block';
+    fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => {
+      ALL = parseCsv(text); assignIds(); render();
+      const q = document.getElementById('q');
+      const searchFor = t => go({ level: state().level, q: t });
       Sky.searchBox({
         input: q, button: document.getElementById('qgo'),
         localNames: async t => { const n = norm(t); return [...new Set(ALL.flatMap(r => [r.title, r.target]).filter(x => x && x !== 'FIELD' && norm(x).includes(n)))]; },
-        onText: t => { SEARCH = { text: t }; runSearch(); },
-        onPos: p => { SEARCH = p; runSearch(); },
+        onText: searchFor,
+        onPos: p => searchFor(/\d/.test(p.label) && !/\(/.test(p.label) ? Sky.fmt(p.ra, p.dec, 5) : p.label.replace(/\s*\(.*\)$/, '')),
       });
-      document.getElementById('qclear').onclick = () => { q.value = ''; SEARCH = null; runSearch(); };
+      document.getElementById('qclear').onclick = () => { q.value = ''; go({ level: state().level }); };
     })
       .catch(() => { document.getElementById('summary').textContent = 'Could not load roman_latest.csv.'; });
   </script>

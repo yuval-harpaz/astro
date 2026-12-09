@@ -81,6 +81,8 @@ def mast(params, pagesize=50000):
     for wait in (60, 180, 600, None):  # MAST is slow or fails now and then: retry
         try:
             r = json.load(urllib.request.urlopen(MAST, data, timeout=900))
+            if 'data' not in r:  # an error answer (status ERROR, msg)
+                raise RuntimeError(f"MAST: {r.get('status')} {str(r.get('msg'))[:200]}")
             break
         except Exception as e:
             if wait is None:
@@ -251,15 +253,15 @@ def filter_wave(f):
     return int(m.group(1)) if m else 9999  # GRISM, PRISM last
 
 
-def tile_file(prop, field, title, target):
-    """Path in the Hugging Face dataset of a card's tile list (title and target: programs reuse fields)."""
+def tile_file(prop, field, title, target, level=3):
+    """Path in the Hugging Face dataset of a card's file list (title and target: programs reuse fields; level 2: _L2)."""
     import hashlib
     h = hashlib.sha1(f'{title}|{target}'.encode()).hexdigest()[:6]
-    return f'tiles/{prop}_{field}_{h}.csv.gz'
+    return f'tiles/{prop}_{field}_{h}{"_L2" if int(level) == 2 else ""}.csv.gz'
 
 
 TILE_COLUMNS = ['obs_id', 'ra', 'dec']  # filter, visit and sky cell are in the name
-INDEX_COLUMNS = ['file', 'proposal_id', 'title', 'target', 'field', 'filters', 'tiles', 'ra', 'dec', 'radius', 'first_release',
+INDEX_COLUMNS = ['file', 'proposal_id', 'title', 'target', 'field', 'level', 'filters', 'tiles', 'ra', 'dec', 'radius', 'first_release',
                  'last_release']
 
 
@@ -294,7 +296,7 @@ def hf_put(files, message):
 
 
 def tile_lists(df, csv, upload=True):
-    """Tile lists of science level-3 cards on Hugging Face (HF_REPO), kept for good: every tile ever seen of a card
+    """File lists of science cards (level 3 tiles, level 2 exposures) on Hugging Face (HF_REPO), kept for good: every file ever seen of a card
     (obs_id, center), and index.csv, one row per card ever listed, for Color Lab. Returns csv with the 'tiles' column
     (path in the dataset; empty when the list is not there)."""
     import io
@@ -304,11 +306,11 @@ def tile_lists(df, csv, upload=True):
     idx0 = idx
     idx = pd.read_csv(io.BytesIO(idx), dtype=str, keep_default_na=False) if idx else pd.DataFrame(columns=INDEX_COLUMNS)
     files, there = {}, set()
-    new = df[df['level'] == 3] if len(df) else df
-    for (prop, title, target, field), g in (new.groupby(['proposal_id', 'obs_title', 'target_name', 'field']) if len(new) else []):
+    keys = ['proposal_id', 'obs_title', 'target_name', 'field', 'level']
+    for (prop, title, target, field, lev), g in (df.groupby(keys) if len(df) else []):
         if is_calib(title):
             continue
-        path = tile_file(prop, field, title, target)
+        path = tile_file(prop, field, title, target, lev)
         rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'ra': g['ra'].round(3).values, 'dec': g['dec'].round(3).values})
         old = hf_get(path)
         if old:
@@ -323,12 +325,14 @@ def tile_lists(df, csv, upload=True):
         first = min(rel + list(prev['first_release']))
         last = max(rel + list(prev['last_release']))
         c = rows[['ra', 'dec']].dropna().to_numpy(float)
-        rec = dict(file=path, proposal_id=prop, title=title, target=target, field=field, filters=';'.join(filts),
+        rec = dict(file=path, proposal_id=prop, title=title, target=target, field=field, level=int(lev), filters=';'.join(filts),
                    tiles=len(rows), ra=round(float(rows['ra'].median()), 3), dec=round(float(rows['dec'].median()), 3),
-                   radius=cover_radius(c, float(rows['ra'].median()), float(rows['dec'].median()), 3),
+                   radius=cover_radius(c, float(rows['ra'].median()), float(rows['dec'].median()), lev),
                    first_release=first, last_release=last)
         idx = pd.concat([idx[idx['file'] != path], pd.DataFrame([rec])], ignore_index=True)
-    idx = idx.reindex(columns=INDEX_COLUMNS).fillna('').astype(str).sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
+    idx = idx.reindex(columns=INDEX_COLUMNS).fillna('').astype(str)
+    idx.loc[idx['level'] == '', 'level'] = '3'  # lists before level 2 was added
+    idx = idx.sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
     itext = idx.to_csv(index=False).encode()
     if itext != idx0:
         files['index.csv'] = itext
@@ -341,9 +345,9 @@ def tile_lists(df, csv, upload=True):
             log(f'Hugging Face upload failed: {e}')
     elif files:
         log(f'{len(files)} tile list file(s) not uploaded (dry run or no HF_ROMAN)')
-    sci3 = (csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)
-    paths = [tile_file(*k) for k in zip(csv['proposal_id'], csv['field'], csv['title'], csv['target'])]
-    csv['tiles'] = [p if ok and p in there else '' for p, ok in zip(paths, sci3)]
+    sci = csv['calib'].astype(int) == 0
+    paths = [tile_file(*k) for k in zip(csv['proposal_id'], csv['field'], csv['title'], csv['target'], csv['level'])]
+    csv['tiles'] = [p if ok and p in there else '' for p, ok in zip(paths, sci)]
     return csv
 
 
