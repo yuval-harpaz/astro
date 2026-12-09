@@ -422,15 +422,15 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <div id="area-box"></div><div id="drag-box"></div>
           <div id="viewbar">
             <button id="zoom-out" class="ghost" title="Zoom out">−</button><span id="zoom-pct"></span><button id="zoom-in" class="ghost" title="Zoom in (or mouse wheel)">+</button>
-            <button id="zoom-1" class="ghost" title="100%: one image pixel per screen pixel, centred. Images on the same reference grid then overlay pixel by pixel in screenshots">1:1</button>
+            <button id="zoom-1" class="ghost" title="100%: one image pixel per screen pixel, at the left. Images on the same reference grid then overlay pixel by pixel in screenshots">1:1</button>
             <button id="zoom-fit" class="ghost" title="Fit the image to the window (or double-click)">Fit</button>
             <button id="area-btn" class="ghost" title="Drag a rectangle (or Shift+drag at any time) to compute the limits from that area only, e.g. a galaxy nucleus. They are applied to the whole image.">▭ Limits from area</button>
             <span id="area-info"></span><button id="area-clear" class="ghost" title="Back to limits from the whole image" style="display:none">×</button>
             <label class="simbad" title="Show the spectrum bar: the wavelengths of the composed filters, labelled in the color each one got. UV and IR are shown in symbolic colors (violet, dark red)."><input type="checkbox" id="spec-on" checked> Spectrum</label>
-            <label class="simbad" title="Label objects from the SIMBAD database. Labels are included in Save."><input type="checkbox" id="simbad"> SIMBAD</label>
+            <span id="simbad-info"></span>
             <input type="text" id="simbad-filter" placeholder="filter: NGC, PN, G…" style="display:none"
               title="Comma-separated. A SIMBAD object type shows that type (G = any galaxy, PN, HII, SNR, *, V*, X…); any other term matches names (NGC, IC, 2MASS…)">
-            <span id="simbad-info"></span>
+            <label class="simbad" title="Label objects from the SIMBAD database. Labels are included in Save."><input type="checkbox" id="simbad"> SIMBAD</label>
           </div>
         </div>
         <div id="credit"></div>
@@ -1068,7 +1068,6 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     function effectiveRef() { const n = allChosen(), r = $('ref').value; return r && (n.includes(r) || itemOf[r]) ? r : jackieRef() || n[0]; }
     // layers to load: the chosen ones and the reference, which may be in no channel (only its grid is used)
     const withRef = (names = allChosen()) => { const r = $('ref').value; return r && itemOf[r] && !names.includes(r) ? [...names, r] : names; };
-    function fitScale() { const c = $('canvas'); return c.width ? Math.min(wrap.clientWidth / c.width, wrap.clientHeight / c.height) : 1; }
     function applyView() {
       const c = $('canvas');
       const dpr = window.devicePixelRatio || 1, snap = v => Math.round(v * dpr) / dpr;  // whole screen pixels: crisp, same place every time
@@ -1078,9 +1077,14 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       $('zoom-pct').textContent = Math.round(view.s * dpr * 100) + '%';  // image pixels per screen pixel
       drawAnnot();
     }
+    // the image sits at the left, just right of the spectrum column when that is shown: a fixed width (not the labels'),
+    // so images on the same grid land on the same screen pixels and a screenshot has little black
+    const SPEC_COL = 160;
+    const leftCol = () => $('spec-on').checked ? SPEC_COL : 0;
+    function fitScale() { const c = $('canvas'); return c.width ? Math.min((wrap.clientWidth - leftCol()) / c.width, wrap.clientHeight / c.height) : 1; }
     function fitView() {
       const c = $('canvas'), s = fitScale();
-      Object.assign(view, { s, tx: (wrap.clientWidth - c.width * s) / 2, ty: (wrap.clientHeight - c.height * s) / 2, fitted: true });
+      Object.assign(view, { s, tx: leftCol(), ty: (wrap.clientHeight - c.height * s) / 2, fitted: true });
       applyView();
     }
     function zoomAt(f, px, py) {
@@ -1123,9 +1127,9 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     }
     $('zoom-in').onclick = () => zoomStep(1);
     $('zoom-out').onclick = () => zoomStep(-1);
-    $('zoom-1').onclick = () => {  // 100%, image centred
+    $('zoom-1').onclick = () => {  // 100%, at the left like Fit
       const c = $('canvas'), s = 1 / (window.devicePixelRatio || 1);
-      Object.assign(view, { s, tx: (wrap.clientWidth - c.width * s) / 2, ty: (wrap.clientHeight - c.height * s) / 2, fitted: false });
+      Object.assign(view, { s, tx: leftCol(), ty: (wrap.clientHeight - c.height * s) / 2, fitted: false });
       applyView();
     };
     $('zoom-fit').onclick = fitView;
@@ -1202,8 +1206,9 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const types = new Set([...SIMBAD_TYPES, ...simbad.objects.map(o => o.otype)].map(t => t.toLowerCase()));
       const isType = (o, t) => t === 'g' ? GALAXY.has(o.otype.toLowerCase()) : o.otype.toLowerCase() === t;  // G = any galaxy type
       const match = simbad.objects.filter(o => !terms.length || terms.some(t => types.has(t) ? isType(o, t) : o.id.toLowerCase().includes(t)));
-      // when there are too many, prefer non-stellar objects (galaxies, nebulae...) over stars
-      const sorted = match.length > SIMBAD_SHOW ? [...match.filter(o => !o.otype.includes('*')), ...match.filter(o => o.otype.includes('*'))] : match;
+      // when there are too many, prefer non-stellar objects (galaxies, nebulae...) over stars, each the most referenced first
+      const byRef = l => l.sort((a, b) => (b.nbref || 0) - (a.nbref || 0));
+      const sorted = match.length > SIMBAD_SHOW ? [...byRef(match.filter(o => !o.otype.includes('*'))), ...byRef(match.filter(o => o.otype.includes('*')))] : match;
       return { all: match.length, list: sorted.slice(0, SIMBAD_SHOW) };
     }
     function drawAnnot() {
@@ -1212,7 +1217,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       if (!$('simbad').checked || !hasImage || simbad.loading || !simbad.key) return;
       const c = $('canvas'), { all, list } = shownObjects();
       $('simbad-info').textContent = `${list.length}${all > list.length ? ' of ' + all : ''} object${all === 1 ? '' : 's'}` +
-        (all > list.length ? ' — add a filter' : '') + (simbad.truncated ? ' (SIMBAD list truncated)' : '');
+        (all > list.length ? ' (most referenced) — add a filter' : '') + (simbad.truncated ? ' (SIMBAD list truncated)' : '');
       const W = wrap.clientWidth, H = wrap.clientHeight, ns = 'http://www.w3.org/2000/svg';
       for (const o of list) {
         const sx = view.tx + (o.x + 0.5) * view.s, sy = view.ty + (c.height - 0.5 - o.y) * view.s;
@@ -1331,7 +1336,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const over = labs.length ? labs[labs.length - 1].y - (bot + 4) : 0;
       if (over > 0) { labs.forEach(l => l.y -= over); for (let i = labs.length - 2; i >= 0; i--) labs[i].y = Math.min(labs[i].y, labs[i + 1].y - gap); }
       const labW = Math.max(40, ...labs.map(l => (l.name.length + (l.n > 1 ? 3 : 0)) * 7.2));
-      el('rect', { x: 0, y: Math.min(top, ...labs.map(l => l.y)) - 12, width: bx + bw + 22 + labW, height: Math.max(bot, ...labs.map(l => l.y)) - Math.min(top, ...labs.map(l => l.y)) + 24, rx: 6, fill: 'rgba(11,12,16,0.72)' });
+      el('rect', { x: 0, y: Math.min(top, ...labs.map(l => l.y)) - 12, width: Math.max(SPEC_COL - 14, bx + bw + 22 + labW), height: Math.max(bot, ...labs.map(l => l.y)) - Math.min(top, ...labs.map(l => l.y)) + 24, rx: 6, fill: 'rgba(11,12,16,0.72)' });
       el('rect', { x: bx, y: top, width: bw, height: bot - top, fill: 'url(#spec-grad)', stroke: '#888', 'stroke-width': 0.5 });
       // ticks (µm) on the left, band names inside the bar
       let ticks = [100, 150, 200, 300, 400, 500, 700, 1000, 1500, 2000, 3000, 5000, 7000, 10000, 15000, 20000, 30000];
@@ -1356,7 +1361,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         el('text', { x: bx + bw + 22, y: l.y + 4, fill: l.col, 'font-size': 12, 'font-weight': 'bold' }, l.name + (l.n > 1 ? ` ×${l.n}` : ''));
       }
     }
-    $('spec-on').onchange = drawSpectrum;
+    $('spec-on').onchange = () => { drawSpectrum(); if (hasImage && view.fitted) fitView(); };
     let specScale = 'log';
     try { if (localStorage.getItem('colorlab-spec-scale') === 'lin') specScale = 'lin'; } catch (e) { }
     $('spec-scale').textContent = specScale === 'lin' ? 'linear' : 'log';

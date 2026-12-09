@@ -687,8 +687,10 @@ self.onmessage = async (ev) => {
       cl = py.pyimport('color_lab');
       if (!cl.has_layer(ref)) throw new Error('reference layer not loaded');
       const fp = cl.footprint(ref); const [ra, dec, rad] = fp.toJs(); fp.destroy();
-      const adql = `SELECT TOP ${SIMBAD_MAX} main_id, ra, dec, otype FROM basic ` +
-        `WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${ra}, ${dec}, ${rad})) = 1 AND ra IS NOT NULL`;
+      // most referenced first: in dense fields (deep surveys hold thousands of catalogued galaxies) the known objects
+      // survive both the TOP cut here and the page's display limit
+      const adql = `SELECT TOP ${SIMBAD_MAX} main_id, ra, dec, otype, nbref FROM basic ` +
+        `WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${ra}, ${dec}, ${rad})) = 1 AND ra IS NOT NULL ORDER BY nbref DESC`;
       let json = null, lastErr = null;
       for (const host of SIMBAD_HOSTS) {
         try {
@@ -705,7 +707,7 @@ self.onmessage = async (ev) => {
       const pr = cl.sky_to_pix(ref, py.toPy(rows.map(r => r[1])), py.toPy(rows.map(r => r[2])));
       const [xs, ys] = pr.toJs(); pr.destroy();
       const objects = [];
-      rows.forEach((r, i) => { if (xs[i] === xs[i]) objects.push({ id: String(r[0]).trim(), otype: String(r[3] || '').trim(), x: xs[i], y: ys[i] }); });
+      rows.forEach((r, i) => { if (xs[i] === xs[i]) objects.push({ id: String(r[0]).trim(), otype: String(r[3] || '').trim(), nbref: +r[4] || 0, x: xs[i], y: ys[i] }); });
       post('simbad', { id, ref, objects, truncated: rows.length >= SIMBAD_MAX });
     }
     else throw new Error('unknown command ' + cmd);
