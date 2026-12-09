@@ -62,6 +62,8 @@
     #qinfo { color: #d4a72c; }
     .hit { background: #2a3442; border-left: 3px solid #d4a72c; padding: 6px 10px; margin: 8px 0; }
     .hit a.btn { background: #d4a72c; margin-left: 8px; }
+    #toast { position: fixed; right: 12px; bottom: 12px; z-index: 20; background: #1f2833; border: 1px solid #d4a72c; color: #fff;
+             padding: 8px 12px; border-radius: 6px; max-width: 420px; display: none; font-size: 0.9em; }
     #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
   <script src="nav.js" data-home="roman_latest_release.html" defer></script>
@@ -94,6 +96,7 @@
     <button id="qgo">Search</button><button id="qclear">Clear</button><span id="qinfo"></span></div>
   <p id="summary"></p>
   <div id="cards"></div>
+  <div id="toast"></div>
   <div id="lb"><a class="navb close go" title="Close (Esc)">✕</a><a class="navb prev go" title="Previous (←)">‹</a>
     <img alt=""><a class="navb next go" title="Next (→)">›</a><div class="cap"></div></div>
   <script>
@@ -103,7 +106,7 @@
     const isL3 = id => id.split('_')[0].length === 6;
     const fileUrl = (base, id, suf) => (base || `${S3}${Number(id.slice(1, 6))}/L${isL3(id) ? 3 : 2}/`) + id + '_' + suf;
     const HF = 'https://huggingface.co/datasets/yuvharpaz/roman-tiles/resolve/main/';  // file lists of the cards
-    const DATA = { 3: { file: 'coadd.asdf', what: 'coadd', size: 'up to ~400 MB' }, 2: { file: 'cal.asdf', what: 'cal', size: '~200 MB' } };
+    const DATA = { 3: { file: 'coadd.asdf', what: 'coadd', size: 'up to ~500 MB', fits: '100 MB' }, 2: { file: 'cal.asdf', what: 'cal', size: '~210 MB', fits: '67 MB' } };
     function parseCsv(text) {  // RFC 4180: quoted fields may hold commas, quotes ("") and newlines
       const rows = []; let row = [], f = '', q = false;
       for (let i = 0; i < text.length; i++) {
@@ -140,7 +143,7 @@
     // ---------- the address is the state ----------
     // ?CAR166 (card) &tiles (its file grid) &filter=F146 &tile=052m38x60y36 (a patch) &view=obs_id &at=cell (highlight)
     // ?q=Fornax%20A (search) ?level=2 / all ?img=obs_id (a preview of the first 8)
-    const KEYS = ['level', 'q', 'tiles', 'filter', 'tile', 'view', 'at', 'img'];
+    const KEYS = ['level', 'q', 'tiles', 'filter', 'tile', 'view', 'at', 'img', 'fmt'];
     function state() {
       const p = new URLSearchParams(location.search);
       let card = p.get('card') || '';
@@ -148,6 +151,7 @@
       const s = { card, tiles: p.has('tiles') };
       KEYS.filter(k => k !== 'tiles').forEach(k => s[k] = p.get(k) || '');
       if (!['2', 'all'].includes(s.level)) s.level = '3';
+      if (s.fmt !== 'asdf') s.fmt = 'fits';
       return s;
     }
     function href(o) {
@@ -157,6 +161,7 @@
       if (o.q) parts.push('q=' + encodeURIComponent(o.q));
       if (o.card && o.tiles) parts.push('tiles');
       ['filter', 'tile', 'view', 'at', 'img'].forEach(k => { if (o[k]) parts.push(k + '=' + encodeURIComponent(o[k])); });
+      if (o.fmt === 'asdf') parts.push('fmt=asdf');
       return location.pathname + (parts.length ? '?' + parts.join('&') : '');
     }
     const with_ = (o) => ({ ...state(), ...o });
@@ -345,23 +350,27 @@
       let p = div.querySelector('.panel');
       if (!p) {
         div.insertAdjacentHTML('beforeend', `<div class="panel"><div class="tools">
-          <label>Filter <select></select></label>
+          <label>Filter <select class="filt"></select></label>
+          <label title="FITS: only the science image with a header (WCS, filter, exposure...), cut out of the ASDF file in the browser; ASDF: STScI's whole file with all arrays (errors, weights, context...)">Download as <select class="fmt">
+            <option value="fits">FITS: image + header (${DATA[st.level].fits} each)</option><option value="asdf">ASDF: all arrays (${DATA[st.level].size} each)</option></select></label>
           <button class="all" title="Select every ${unit} of the shown filter">Select all in filter</button>
           <button class="none">Clear</button>
           <span class="nsel"></span>
           <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
-          <button class="sh" title="A shell script with one curl line per file">curl script</button></div>
+          <button class="sh" title="A shell script with one curl line per file (always the whole ASDF files: curl cannot cut out the image)">curl script (ASDF)</button></div>
           <div class="grid"></div><p class="wait">${st.l3 ? "North up, east right, as in the previews; each box is a 4.6' tile (skycell)."
             : 'A row per exposure (in time order), a column per detector (WFI01-18).'} Click one for all its files.</p></div>`);
         p = div.querySelector('.panel');
-        p.querySelector('select').innerHTML = st.filters.map(f => `<option>${f}</option>`).join('');
-        p.querySelector('select').addEventListener('change', e => go({ ...state(), filter: e.target.value, tile: '', view: '', at: '' }));
+        p.querySelector('select.filt').innerHTML = st.filters.map(f => `<option>${f}</option>`).join('');
+        p.querySelector('select.filt').addEventListener('change', e => go({ ...state(), filter: e.target.value, tile: '', view: '', at: '' }));
+        p.querySelector('select.fmt').addEventListener('change', e => go({ ...state(), fmt: e.target.value }, true));
         p.querySelector('.all').addEventListener('click', () => { const f = state().filter; st.files.filter(t => t.filter === f).forEach(t => st.sel.add(t.obs_id)); drawCells(div, st, state()); });
         p.querySelector('.none').addEventListener('click', () => { st.sel.clear(); drawCells(div, st, state()); });
-        p.querySelector('.dl').addEventListener('click', () => downloadSel(st));
+        p.querySelector('.dl').addEventListener('click', () => downloadSel(st, state().fmt));
         p.querySelector('.sh').addEventListener('click', () => scriptSel(st));
       }
-      p.querySelector('select').value = filt;
+      p.querySelector('select.filt').value = filt;
+      p.querySelector('select.fmt').value = s.fmt;
       st.cells = cells;
       drawCells(div, st, s);
       if (s.at) {
@@ -406,12 +415,12 @@
       const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}" data-view="${esc(href({ ...s, view: t.obs_id }))}" title="Show this file">
         <td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''} title="Select for download"></td>
         <td>${esc(t.filter)}</td><td>${esc(st.l3 ? t.visit : t.cell.split('_').pop())}</td>
-        <td><a href="${fileUrl(st.base, t.obs_id, d.file)}" download title="The science data: ${st.l3 ? 'image, error, weight and context arrays' : 'calibrated detector image with its error and data-quality arrays'} (ASDF; Python: asdf / roman_datamodels)">${d.what} data (ASDF)</a></td></tr>`).join('');
+        <td>${dataLink(st.base, t.obs_id, st.level, s.fmt)}</td></tr>`).join('');
       lb.querySelector('.cap').innerHTML = (st.l3
         ? `Tile ${esc(anyCell.cell)}${i >= 0 ? ` (${i + 1} of ${st.cells.length} in ${esc(s.filter)})` : ''}, ${here.length} file${here.length > 1 ? 's' : ''} in all filters`
         : `Exposure ${esc(anyCell.visit)} (${esc(anyCell.filter)}), detector ${esc(view.cell.split('_').pop())}: ${here.length} detector file${here.length > 1 ? 's' : ''}`) +
         `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>
-        <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit' : 'detector'}</th><th>download (${d.size} each)</th></tr>${rows}</table></div>`;
+        <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit' : 'detector'}</th><th>download (${s.fmt === 'fits' ? 'FITS, ' + d.fits : 'ASDF, ' + d.size} each)</th></tr>${rows}</table></div>`;
       const nb = k => { const c = st.cells[i + k]; return i >= 0 && c ? href({ ...s, tile: c.shown.cell, view: '' }) : ''; };
       setNav(lb.querySelector('.prev'), nb(-1)); setNav(lb.querySelector('.next'), nb(1));
       lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
@@ -425,7 +434,7 @@
       lb.querySelector('img').style.display = '';
       lb.querySelector('img').src = fileUrl(base, id, 'preview.png');
       lb.querySelector('.cap').innerHTML = `${esc(id)} (${i + 1} of ${list.length}) · <a href="${href(s)}">link</a><br>` +
-        `<a href="${fileUrl(base, id, d.file)}" download>${d.what} data (ASDF, ${d.size})</a>`;
+        dataLink(base, id, l3 ? 3 : 2, s.fmt) + ` · <a class="go" data-replace="1" href="${href({ ...s, fmt: s.fmt === 'fits' ? 'asdf' : 'fits' })}">${s.fmt === 'fits' ? 'or the whole ASDF file' : 'or FITS: image + header'}</a>`;
       setNav(lb.querySelector('.prev'), i > 0 ? href({ ...s, img: list[i - 1] }) : '');
       setNav(lb.querySelector('.next'), i < list.length - 1 ? href({ ...s, img: list[i + 1] }) : '');
       lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
@@ -450,14 +459,146 @@
     });
 
     // ---------- downloads ----------
-    function selFiles(st) { const d = DATA[st.level]; return [...st.sel].map(id => [fileUrl(st.base, id, d.file), id + '_' + d.file]); }
-    function downloadSel(st) {
+    function selFiles(st) { const d = DATA[st.level]; return [...st.sel].map(id => [fileUrl(st.base, id, d.file), id + '_' + d.file, id]); }
+    function dataLink(base, id, level, fmt) {  // the href is always the ASDF file (copy link / open in a new tab); a click on FITS cuts it out
+      const d = DATA[level], url = fileUrl(base, id, d.file);
+      return fmt === 'fits'
+        ? `<a href="${url}" class="fitsdl" data-base="${esc(base)}" data-id="${esc(id)}" title="Only the science image with a header (WCS, filter, exposure), cut out of the ASDF file in the browser">FITS: image + header (${d.fits})</a>`
+        : `<a href="${url}" download title="STScI's whole file: ${level === 3 ? 'image, error, weight and context arrays' : 'calibrated image with error and data-quality arrays'} (Python: asdf / roman_datamodels)">${d.what} ASDF (${d.size})</a>`;
+    }
+    document.addEventListener('click', e => {
+      const a = e.target.closest('a.fitsdl'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault(); saveFits(a.dataset.base, a.dataset.id).catch(() => {});
+    });
+    async function downloadSel(st, fmt) {
       const files = selFiles(st), d = DATA[st.level];
       if (!files.length) return alert('Select files first (Select all in filter, or the boxes in a patch).');
+      if (fmt === 'fits') {
+        if (!confirm(`Save ${files.length} FITS file${files.length > 1 ? 's' : ''} (image + header, ${d.fits} each), one after the other?`)) return;
+        for (const [, , id] of files) { try { await saveFits(st.base, id); } catch (e) { } }
+        return;
+      }
       if (!confirm(`Download ${files.length} ${d.what} file${files.length > 1 ? 's' : ''} (${d.size} each)?`)) return;
       files.forEach(([url, name], i) => setTimeout(() => {
         const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       }, i * 1500));
+    }
+
+    // ---------- FITS from ASDF in the browser: byte ranges of the S3 file (the header text, then only the image block) ----------
+    const toast = t => { const el = document.getElementById('toast'); el.textContent = t; el.style.display = t ? 'block' : 'none'; };
+    async function bytes(url, a, b) {
+      const r = await fetch(url, { headers: { Range: `bytes=${a}-${b}` } });
+      if (r.status !== 206 && r.status !== 200) throw new Error('HTTP ' + r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    }
+    function lz4Block(src, s, e, dst, d) {  // one LZ4 block (raw format) -> dst from d; returns the new end
+      while (s < e) {
+        const tok = src[s++]; let lit = tok >> 4;
+        if (lit === 15) { let b; do { b = src[s++]; lit += b; } while (b === 255); }
+        dst.set(src.subarray(s, s + lit), d); s += lit; d += lit;
+        if (s >= e) break;
+        const off = src[s] | (src[s + 1] << 8); s += 2;
+        let ml = tok & 15;
+        if (ml === 15) { let b; do { b = src[s++]; ml += b; } while (b === 255); }
+        ml += 4;
+        let m = d - off;
+        if (off >= ml) { dst.copyWithin(d, m, m + ml); d += ml; } else { for (let i = 0; i < ml; i++) dst[d++] = dst[m++]; }
+      }
+      return d;
+    }
+    function asdfLz4(buf, size) {  // asdf's lz4 framing: chunks of [uint32 BE length][uint32 LE raw size + LZ4 block]
+      const out = new Uint8Array(size), dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      let p = 0, d = 0;
+      while (p + 8 <= buf.length && d < size) { const n = dv.getUint32(p); d = lz4Block(buf, p + 8, p + 4 + n, out, d); p += 4 + n; }
+      return out;
+    }
+    const u64 = (b, i) => new DataView(b.buffer, b.byteOffset).getUint32(i) * 4294967296 + new DataView(b.buffer, b.byteOffset).getUint32(i + 4);
+    function fitsCard(k, v, c) {
+      let val;
+      if (typeof v === 'boolean') val = (v ? 'T' : 'F').padStart(20);
+      else if (typeof v === 'number') val = (Number.isInteger(v) ? String(v) : v.toExponential(14).toUpperCase()).padStart(20);
+      else val = `'${String(v).replace(/'/g, "''").padEnd(8)}'`.padEnd(20);
+      return (k.padEnd(8) + '= ' + val + (c ? ' / ' + c : '')).slice(0, 80).padEnd(80);
+    }
+    const yamlNum = (txt, key) => { const m = new RegExp('\\b' + key + ':\\s*([-\\d.eE+]+)').exec(txt); return m ? Number(m[1]) : null; };
+    async function saveFits(base, id) {
+      const url = fileUrl(base, id, DATA[isL3(id) ? 3 : 2].file), l3 = isL3(id);
+      try {
+        toast(`${id}: reading the file layout…`);
+        const head = await fetch(url, { method: 'HEAD' });
+        const size = Number(head.headers.get('Content-Length'));
+        if (!size) throw new Error('no file size');
+        const tail = await bytes(url, Math.max(0, size - 300000), size - 1);
+        const tt = new TextDecoder('latin1').decode(tail), ix = tt.lastIndexOf('#ASDF BLOCK INDEX');
+        if (ix < 0) throw new Error('no block index');
+        const offs = [...tt.slice(ix).matchAll(/^- (\d+)/gm)].map(m => Number(m[1]));
+        const yaml = new TextDecoder().decode(await bytes(url, 0, offs[0] - 1));
+        const dm = /\n  data: !core\/ndarray-[\d.]+\s*\n?([\s\S]{0,400})/.exec(yaml);
+        if (!dm) throw new Error('no data array');
+        const src = Number(/source:\s*(\d+)/.exec(dm[1])[1]), shape = /shape:\s*\[(\d+),\s*(\d+)\]/.exec(dm[1]);
+        if (!/datatype:\s*float32/.test(dm[1]) || !/byteorder:\s*little/.test(dm[1])) throw new Error('unexpected data type');
+        const ny = Number(shape[1]), nx = Number(shape[2]);
+        const bh = await bytes(url, offs[src], offs[src] + 63);
+        const hs = (bh[4] << 8) | bh[5], comp = String.fromCharCode(...bh.slice(10, 14)).replace(/\0/g, ''), used = u64(bh, 22), raw = u64(bh, 30);
+        toast(`${id}: fetching the image (${(used / 1e6).toFixed(0)} MB)…`);
+        const blk = await bytes(url, offs[src] + 6 + hs, offs[src] + 6 + hs + used - 1);
+        toast(`${id}: unpacking and writing FITS…`);
+        const data = comp === 'lz4' ? asdfLz4(blk, raw) : comp === '' ? blk : null;
+        if (!data) throw new Error('compression ' + comp + ' not supported');
+        for (let i = 0; i + 3 < data.length; i += 4) {  // float32 little endian -> big endian (FITS)
+          const a = data[i], b = data[i + 1]; data[i] = data[i + 3]; data[i + 1] = data[i + 2]; data[i + 2] = b; data[i + 3] = a;
+        }
+        const p = id.split('_'), filt = p[p.length - 1].toUpperCase();
+        const cards = [fitsCard('SIMPLE', true, 'FITS standard'), fitsCard('BITPIX', -32, '32-bit float'), fitsCard('NAXIS', 2),
+          fitsCard('NAXIS1', nx), fitsCard('NAXIS2', ny), fitsCard('TELESCOP', 'ROMAN'), fitsCard('INSTRUME', 'WFI'), fitsCard('FILTER', filt),
+          fitsCard('OBS_ID', id), fitsCard('PROGRAM', Number(id.slice(1, 6))), fitsCard('LEVEL', l3 ? 3 : 2, 'calibration level')];
+        const meta = yaml.slice(0, dm.index);
+        if (l3) {
+          const w = meta.slice(meta.lastIndexOf('\n    wcsinfo:'));
+          const ps = yamlNum(w, 'pixel_scale_ref'), xr = yamlNum(w, 'x_ref'), yr = yamlNum(w, 'y_ref'), rr = yamlNum(w, 'ra_ref'), dr = yamlNum(w, 'dec_ref');
+          cards.push(fitsCard('CTYPE1', 'RA---TAN'), fitsCard('CTYPE2', 'DEC--TAN'), fitsCard('CRVAL1', rr), fitsCard('CRVAL2', dr),
+            fitsCard('CRPIX1', xr + 1), fitsCard('CRPIX2', yr + 1), fitsCard('CDELT1', ps), fitsCard('CDELT2', ps),
+            fitsCard('CUNIT1', 'deg'), fitsCard('CUNIT2', 'deg'), fitsCard('RADESYS', 'ICRS'), fitsCard('SKYCELL', p[3]));
+          const et = /coadd_info:[^}]*?exposure_time:\s*([\d.]+)/.exec(meta);
+          if (et) cards.push(fitsCard('EXPTIME', Number(et[1]), 's, coadd exposure time'));
+        } else {  // level 2: a plain TAN fit to the detector's 4 sky corners; Roman's distortion leaves ~1" (~8 px) errors
+          const sr = /wcsinfo:\s*\{[\s\S]*?s_region:\s*POLYGON ICRS\s+([-\d.\s]+)/.exec(meta);
+          const v = sr[1].trim().split(/\s+/).slice(0, 8).map(Number);
+          const sky = [[v[0], v[1]], [v[2], v[3]], [v[4], v[5]], [v[6], v[7]]], pix = [[1, 1], [1, ny], [nx, ny], [nx, 1]];
+          const ra0 = sky.reduce((a, c) => a + c[0], 0) / 4, de0 = sky.reduce((a, c) => a + c[1], 0) / 4, r = Math.PI / 180;
+          const pl = ([ra, de]) => { const cc = Math.sin(de0 * r) * Math.sin(de * r) + Math.cos(de0 * r) * Math.cos(de * r) * Math.cos((ra - ra0) * r);
+            return [Math.cos(de * r) * Math.sin((ra - ra0) * r) / cc / r, (Math.cos(de0 * r) * Math.sin(de * r) - Math.sin(de0 * r) * Math.cos(de * r) * Math.cos((ra - ra0) * r)) / cc / r]; };
+          const xy = sky.map(pl), cx = (nx + 1) / 2, cy = (ny + 1) / 2;
+          // least squares xi = a*(x-cx) + b*(y-cy) + c (same for eta): 3x3 normal equations
+          const solve = k => { const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], B = [0, 0, 0];
+            pix.forEach(([x, y], i) => { const row = [x - cx, y - cy, 1]; for (let m = 0; m < 3; m++) { B[m] += row[m] * xy[i][k]; for (let n = 0; n < 3; n++) A[m][n] += row[m] * row[n]; } });
+            for (let c = 0; c < 3; c++) for (let rr = c + 1; rr < 3; rr++) { const f = A[rr][c] / A[c][c]; for (let n = c; n < 3; n++) A[rr][n] -= f * A[c][n]; B[rr] -= f * B[c]; }
+            const out = [0, 0, 0]; for (let c = 2; c >= 0; c--) { let t = B[c]; for (let n = c + 1; n < 3; n++) t -= A[c][n] * out[n]; out[c] = t / A[c][c]; } return out; };
+          const X = solve(0), Y = solve(1);
+          // the plane is centred on (ra0, de0); a small offset c is folded into CRPIX
+          const det = X[0] * Y[1] - X[1] * Y[0], dx = (-X[2] * Y[1] + Y[2] * X[1]) / det, dy = (-Y[2] * X[0] + X[2] * Y[0]) / det;
+          cards.push(fitsCard('CTYPE1', 'RA---TAN'), fitsCard('CTYPE2', 'DEC--TAN'), fitsCard('CRVAL1', ra0), fitsCard('CRVAL2', de0),
+            fitsCard('CRPIX1', cx + dx), fitsCard('CRPIX2', cy + dy), fitsCard('CD1_1', X[0]), fitsCard('CD1_2', X[1]), fitsCard('CD2_1', Y[0]), fitsCard('CD2_2', Y[1]),
+            fitsCard('CUNIT1', 'deg'), fitsCard('CUNIT2', 'deg'), fitsCard('RADESYS', 'ICRS'), fitsCard('DETECTOR', p[2].toUpperCase()),
+            fitsCard('COMMENT', 'WCS: TAN fit to the 4 corners (s_region); ~1 arcsec off, no distortion'));
+          const et = /\n      exposure_time:\s*([\d.]+)/.exec(meta), st0 = /\n      start_time:\s*!time\/time-[\d.]+\s*([\dT:.-]+)/.exec(meta);
+          if (et) cards.push(fitsCard('EXPTIME', Number(et[1]), 's'));
+          if (st0) cards.push(fitsCard('DATE-OBS', st0[1]));
+        }
+        const pi = /investigator_name:\s*'([^']*)'/.exec(meta);
+        if (pi) cards.push(fitsCard('PI', pi[1]));
+        cards.push(fitsCard('ORIGIN', 'STScI / MAST (ASDF), image and header cut out in the browser'), fitsCard('CREDIT', 'NASA, STScI'),
+          fitsCard('SOURCE', url.length <= 68 ? url : url.slice(-68)), 'END'.padEnd(80));
+        let hdr = cards.join(''); hdr = hdr.padEnd(Math.ceil(hdr.length / 2880) * 2880);
+        const pad = new Uint8Array((2880 - data.length % 2880) % 2880);
+        const blob = new Blob([new TextEncoder().encode(hdr), data, pad], { type: 'application/fits' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = id + '.fits';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        toast(`${id}.fits saved (${(blob.size / 1e6).toFixed(0)} MB).`); setTimeout(() => toast(''), 6000);
+      } catch (e) {
+        toast(`${id}: could not make the FITS (${e.message}). The ASDF link still works: right-click, open in a new tab.`);
+        setTimeout(() => toast(''), 12000); throw e;
+      }
     }
     function scriptSel(st) {
       const files = selFiles(st), d = DATA[st.level];
