@@ -381,6 +381,100 @@ def s3url(fname):
     return f'{S3}{prop}/L3/t/{obs}/{fname}'
 
 
+# ---------- Roman (NASA): level-3 mosaic tiles (ASDF files) on the public S3 bucket ----------
+# Names as STScI's, e.g. r01060_p_v01001001001001_052m38x60y36_f213_coadd.asdf. The browser reads the file layout,
+# the tree text and only the science image block (lz4 chunks) by byte ranges; the WCS comes from the tree (roman_header).
+# Two pipeline versions exist: 1.0.3 (pixel x east, rotation_matrix identity) and 1.2.0 (x west, [[-1, 0], [0, 1]]).
+ROMAN_S3 = 'https://stpubdata.s3.amazonaws.com/roman/public/'
+_ROMAN = re.compile(r'^r(\d{5})_p_v\d+_\w{6}x\d+y\d+_(f\d{3})', re.I)
+
+
+def is_roman(name):
+    return bool(_ROMAN.match(os.path.basename(name)))
+
+
+def roman_url(name):
+    base = os.path.basename(name)
+    m = _ROMAN.match(base)
+    return f"{ROMAN_S3}{int(m.group(1))}/L3/{re.sub(r'(_coadd)?[.]asdf$', '', base)}_coadd.asdf"
+
+
+def roman_layout(tree):
+    """[block index of the science image, ny, nx] from the ASDF tree text (float32, little endian)."""
+    m = re.search(r'\n  data: !core/ndarray-[\d.]+\s*\n((?:    .*\n){1,8})', tree)
+    if not m:
+        raise ValueError('no science image in the ASDF tree')
+    d = m.group(1)
+    if not re.search(r'datatype: float32', d) or not re.search(r'byteorder: little', d):
+        raise ValueError('unexpected data type of the Roman image')
+    src, sh = re.search(r'source: (\d+)', d), re.search(r'shape: \[(\d+), (\d+)\]', d)
+    return [int(src.group(1)), int(sh.group(1)), int(sh.group(2))]
+
+
+def roman_header(tree, ny, nx):
+    """FITS header text (TAN WCS, filter, exposure) of a level-3 tile from its ASDF tree text."""
+    end = tree.find('\n  data: !core/ndarray')
+    w = tree[tree.rfind('\n    wcsinfo:', 0, end):end]
+    num = lambda k: float(re.search(r'\n      ' + k + r': ([-\d.eE+]+)', w).group(1))  # noqa: E731
+    rot = re.search(r'rotation_matrix:\s*\n\s*- \[([-\d.eE+]+), ([-\d.eE+]+)\]\s*\n\s*- \[([-\d.eE+]+), ([-\d.eE+]+)\]', w)
+    pc = [float(v) + 0.0 for v in rot.groups()] if rot else [1.0, 0.0, 0.0, 1.0]
+    ps = num('pixel_scale_ref')
+    h = fits.Header()
+    h['NAXIS'], h['NAXIS1'], h['NAXIS2'] = 2, int(nx), int(ny)
+    h['CTYPE1'], h['CTYPE2'] = 'RA---TAN', 'DEC--TAN'
+    h['CRVAL1'], h['CRVAL2'] = num('ra_ref'), num('dec_ref')
+    h['CRPIX1'], h['CRPIX2'] = num('x_ref') + 1, num('y_ref') + 1
+    h['CDELT1'], h['CDELT2'] = ps, ps
+    h['PC1_1'], h['PC1_2'], h['PC2_1'], h['PC2_2'] = pc
+    h['CUNIT1'], h['CUNIT2'] = 'deg', 'deg'
+    h['RADESYS'] = 'ICRS'
+    h['TELESCOP'], h['INSTRUME'] = 'ROMAN', 'WFI'
+    f = re.search(r'optical_element: (\w+)', tree[:end])
+    if f:
+        h['FILTER'] = f.group(1)
+    et = re.search(r'coadd_info:[^}]*?exposure_time: ([\d.]+)', tree[:end])
+    if et:
+        h['EXPTIME'] = float(et.group(1))
+    h['WCSNAME'] = 'ROMAN-GAIA'  # Roman's pipeline ties the mosaics to Gaia
+    return h.tostring()
+
+
+def _lz4_chunks(blk, raw):
+    """asdf's lz4 framing: chunks of [uint32 BE length][uint32 LE raw size + LZ4 block] -> raw bytes."""
+    import lz4.block
+    out, p = bytearray(), 0
+    while p + 4 <= len(blk) and len(out) < raw:
+        n = int.from_bytes(blk[p:p + 4], 'big')
+        out += lz4.block.decompress(bytes(blk[p + 4:p + 4 + n]))
+        p += 4 + n
+    return bytes(out)
+
+
+def read_roman(fname, max_mp):
+    """Local script: the science image of a Roman level-3 tile (ASDF on S3, byte ranges; needs the lz4 package for
+    compressed blocks), block-averaged to max_mp -> (data, header text, factor, None). 0 = no data -> NaN."""
+    url = roman_url(fname)
+    MOVING[fname] = False
+    with urllib.request.urlopen(urllib.request.Request(url, method='HEAD'), timeout=120) as r:
+        size = int(r.headers['Content-Length'])
+    tail = _get(url, max(0, size - 300000), size - 1)
+    offs = [int(v) for v in re.findall(rb'^- (\d+)', tail[tail.rfind(b'#ASDF BLOCK INDEX'):], re.M)]
+    tree = _get(url, 0, offs[0] - 1).decode('utf-8', 'replace')
+    src, ny, nx = roman_layout(tree)
+    bh = _get(url, offs[src], offs[src] + 63)
+    hs = int.from_bytes(bh[4:6], 'big')
+    comp = bh[10:14].rstrip(b'\0').decode()
+    used, raw = int.from_bytes(bh[22:30], 'big'), int.from_bytes(bh[30:38], 'big')
+    blk = _get(url, offs[src] + 6 + hs, offs[src] + 6 + hs + used - 1)
+    buf = _lz4_chunks(blk, raw) if comp == 'lz4' else blk if not comp else None
+    if buf is None:
+        raise ValueError(f'Roman: compression {comp} not supported')
+    data = np.frombuffer(buf, '<f4', ny * nx).reshape(ny, nx).astype(np.float32)
+    data[data == 0] = np.nan
+    f = block_factor(nx, ny, max_mp)
+    return _bin_rows(data, f, -(-nx // f)), roman_header(tree, ny, nx), f, None
+
+
 # ---------- Euclid (ESA): cutouts of the CDS HiPS maps (hips2fits), around the area of the other layers ----------
 # Euclid has no list of weekly releases here; the page offers its images once a position is known (MocServer says which
 # Euclid HiPS cover it). Names: Euclid-<release>_<band>.fits, e.g. Euclid-ERO_VIS.fits, Euclid-Q1_NISP-H.fits.
@@ -981,6 +1075,8 @@ def read_sci(fname, max_mp, cosmic=False):
     None when not cleaned)."""
     if is_euclid(fname):
         return read_euclid(fname, max_mp, cosmic)
+    if is_roman(fname):
+        return read_roman(fname, max_mp)
     url = s3url(fname)
     off = 0
     for ext in range(6):
@@ -1075,6 +1171,8 @@ def skip_cosmic(name, hdr, detector=''):
         return 'JWST'
     if is_euclid(name):
         return 'Euclid'
+    if is_roman(name):
+        return 'Roman'
     try:
         scale = 3600 * float(np.hypot(hdr.get('CD1_1', 0), hdr.get('CD2_1', 0)))
     except (TypeError, ValueError):
@@ -1734,7 +1832,7 @@ def _add(name, data, header_text, factor, fill, mask=None, bg=True):
     if fill:
         t = time.time()
         hst = lambda d: fill_gaps(d, thin=max(2, int(np.ceil(GAP_THIN / factor))))  # noqa: E731
-        data, n, it = (fill_holes if os.path.basename(name).lower().startswith('jw') else fill_euclid_nisp if is_nisp(name) else fill_euclid if is_euclid(name) else hst)(data)
+        data, n, it = (fill_holes if os.path.basename(name).lower().startswith('jw') or is_roman(name) else fill_euclid_nisp if is_nisp(name) else fill_euclid if is_euclid(name) else hst)(data)
         step(f'{short(name)}: fill holes, {n} hole pixels, {it} iterations, {time.time() - t:.1f}s')
     wcs = binned_wcs(header_text, factor)
     mode = bg_mode(bg)
@@ -1876,7 +1974,7 @@ def reproject_to(name, ref, align='sky', shift=(0, 0), chunk=256, what='data', c
 
 def gaia_aligned(name):
     """HST: WCSNAME says so (e.g. IDC_...-FIT_REL_GAIAeDR3); JWST pipeline products and Euclid are tied to Gaia."""
-    return os.path.basename(name).startswith('jw') or is_euclid(name) or 'GAIA' in WCSNAME.get(name, '').upper()
+    return os.path.basename(name).startswith('jw') or is_euclid(name) or is_roman(name) or 'GAIA' in WCSNAME.get(name, '').upper()
 
 
 def _point_sources(img, edge=4):
@@ -2217,7 +2315,7 @@ def compose_rgb(red, green, blue, **opts):
     if sample is not None:
         step(f'limits sampled from a {int(sample.any(1).sum())}x{int(sample.any(0).sum())} px area')
     scale = 1.0 / gridscale(ref)  # arcsec -> pixels of the reference grid
-    hst = [n for n in allnames if WCSNAME.get(n) and not os.path.basename(n).startswith('jw')]
+    hst = [n for n in allnames if WCSNAME.get(n) and not os.path.basename(n).startswith('jw') and not is_roman(n)]
     loose = [n for n in hst if not gaia_aligned(n)]
     if loose and len(hst) > 1 and align == 'sky':
         step('note: not aligned to Gaia, may be off by up to ~1": ' + ', '.join(f'{short(n)} ({WCSNAME[n]})' for n in loose) +

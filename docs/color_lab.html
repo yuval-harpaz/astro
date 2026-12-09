@@ -339,6 +339,7 @@
           <div class="tel-row" data-tel="JWST"><label class="tel"><input type="checkbox" data-tel="JWST">JWST</label></div>
           <div class="tel-row" data-tel="HST"><label class="tel"><input type="checkbox" data-tel="HST">HST</label></div>
           <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1, and Data Release 1: wide survey and deep fields, about 2,400 square degrees): a square cutout around the searched position, twice r wide (r up to 10′)."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
+          <div class="tel-row" data-tel="Roman" title="NASA's Nancy Grace Roman Space Telescope (WFI): only in lists by position, like Euclid. Its cards are the released mosaic tiles (4.6′ square) that hold the searched position, one per filter; only the science image is downloaded (about 100 MB per tile, from STScI's ASDF files)."><label class="tel"><input type="checkbox" data-tel="Roman">Roman</label></div>
         </div>
         <div class="row">
           <input type="text" id="search-input" placeholder="Target, title, filter, or RA, Dec..." title="A name or words in the title, a filter, or a position: RA, Dec in degrees (13.6477, -37.6539) or RA in hours (00:54:35.4 -37:39:14). Names not in the list are looked up in SIMBAD.">
@@ -403,7 +404,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <div id="intro">
             <h2>How to make a color image</h2>
             <ol>
-              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (Early Release Observations, Q1, Data Release 1; VIS and NISP Y, J, H): each is a cutout of the Euclid map around the searched position, twice <b>r</b> wide. The <b>ref</b> box on a card shows everything on that image's grid, even when it is in no color, e.g. to compare JWST and Euclid on the same view.
+              <li>Choose <b>JWST</b> and / or <b>HST</b> at the top left, or single instruments (e.g. only MIRI). Find an object in the list: browse by week with <b>◀ 7 days</b>, or search by target, title, filter or position (RA, Dec; names not in the list are looked up in SIMBAD). Once you choose the first image, the list switches to images of the same sky area from all telescopes, instruments and target names, newest release first or by frequency as chosen (<b>✕ Exit</b> returns to the previous list; <b>r</b> sets the radius). Lists by position also offer <b>Euclid</b> images where its maps released so far reach (Early Release Observations, Q1, Data Release 1; VIS and NISP Y, J, H): each is a cutout of the Euclid map around the searched position, twice <b>r</b> wide. They also offer <b>Roman</b> mosaic tiles (WFI, 4.6′ square) that hold the position, one per filter; only the science image of each tile is downloaded (about 100 MB). The <b>ref</b> box on a card shows everything on that image's grid, even when it is in no color, e.g. to compare JWST and Euclid on the same view.
                 Each object's images are sorted by release date, newest first (<b>by freq</b>: from long to short wavelength). <b>Selected</b> (next to <b>All</b>) shows only the checked images.</li>
               <li>Check <b class="r">R</b> for the long wavelength image(s), <b class="g">G</b> for the middle and <b class="b">B</b> for the short ones.
                 One or more per color; without G, green is the average of R and B. <b>Auto RGB</b> next to an object name chooses for you: the reddest image as R, the bluest as B and the middle one as G, from images of the same pointing. In a list of images near a position, <b>Select all</b> checks every image, split into thirds by wavelength.</li>
@@ -757,7 +758,8 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     const waveOf = (f) => (itemOf[f] && itemOf[f].wave) || parseInt(lastMatch(f, /[-_]f(\d{3,4})/gi) || '0') * 10;
     const isEuclid = (f) => /^euclid-/i.test(f);  // Euclid-ERO_VIS.fits, Euclid-Q1_NISP-H.fits (see euclidRows)
     const filtNum = (f) => isEuclid(f) ? filterOf(f) : (filterOf(f).match(/\d+/) || ['?'])[0];  // number as in the bot's credit line
-    const telOf = (f) => (itemOf[f] && itemOf[f].tel) || (f.startsWith('jw') ? 'JWST' : isEuclid(f) ? 'Euclid' : 'HST');
+    const isRoman = (f) => /^r\d{5}_p_v\d+_\w{6}x\d+y\d+_f\d{3}/i.test(f);  // r01060_p_v01001001001001_052m38x60y36_f213_coadd.asdf
+    const telOf = (f) => (itemOf[f] && itemOf[f].tel) || (f.startsWith('jw') ? 'JWST' : isEuclid(f) ? 'Euclid' : isRoman(f) ? 'Roman' : 'HST');
     const itemOf = {};  // fname -> CSV row
 
     // rrgggbb / mnn: the checks only mean "use this image"; the colors are split by wavelength (as auto_plot)
@@ -1533,7 +1535,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const items = names.map(n => itemOf[n] || {});
       const target = [...new Set(items.map(i => i.target_name).filter(Boolean))].join(', ') || names[0].split('_')[0];
       const num = filtNum;
-      const tels = ['JWST', 'HST', 'Euclid'].filter(t => names.some(n => telOf(n) === t));
+      const tels = ['JWST', 'HST', 'Euclid', 'Roman'].filter(t => names.some(n => telOf(n) === t));
       let filt;
       if ($('method').value === 'natural') filt = 'Filters (natural colors): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
       else if ($('method').value === 'filt05') filt = 'Filters (colored by wavelength): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
@@ -1547,7 +1549,8 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const e = html ? esc : (s) => s;
       const eu = [...new Set(items.filter(i => i.tel === 'Euclid').map(i => i.release))];
       const credits = [];
-      if (tels.some(t => t !== 'Euclid')) credits.push(`NASA, ESA, ${tels.includes('JWST') ? 'CSA, ' : ''}${stsci}`);
+      if (tels.some(t => t === 'JWST' || t === 'HST')) credits.push(`NASA, ESA, ${tels.includes('JWST') ? 'CSA, ' : ''}${stsci}`);
+      if (tels.includes('Roman')) credits.push(`NASA, ${stsci} (Roman)`);
       if (eu.length) credits.push(`ESA/Euclid/Euclid Consortium/NASA (${eu.join(', ')})${eu.some(r => !EUCLID_ESA[r]) ? `, cutouts by ${cds} hips2fits` : ''}`);  // ESA's maps: read tile by tile
       const prog = pis || progs ? `PI: ${e(pis)}, program ${e(progs)}.` : '';
       return `\u{1F916} image processing for ${tels.map(t => '#' + t).join(' and ')} \u{1F52D} data (${e(target)}). ${e(filt)}\n` +
@@ -1632,6 +1635,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
             info.push({ f, url, primary: new Uint8Array(0), end: n * n * 4, extname: 'SCI' });
             continue;
           }
+          if (isRoman(f)) { logLine(`Download FITS: ${filterOf(f)}: Roman tiles are ASDF files; the Roman page saves them as FITS (image + header)`); continue; }
           try { info.push({ f, ...(await fitsLayout(s3urlOf(f))) }); }
           catch (e) { logLine(`Download FITS: ${f}: ${e.message}`); }
         }
@@ -1763,7 +1767,7 @@ if __name__ == '__main__':
     const movingCache = {};
     async function isMovingTarget(fname) {  // HST MTFLAG = T or JWST TARGTYPE = MOVING in the primary header
       if (fname in movingCache) return movingCache[fname];
-      if (isEuclid(fname)) return false;
+      if (isEuclid(fname) || isRoman(fname)) return false;
       try {
         const r = await fetch(s3urlOf(fname), { headers: { Range: 'bytes=0-46079' } });
         const t = new TextDecoder('ascii').decode(await r.arrayBuffer());
@@ -1832,7 +1836,7 @@ if __name__ == '__main__':
           <p>Observed ${parseUTC(item.t_max).toISOString().slice(0, 10)}, released ${parseUTC(item.t_obs_release).toISOString().slice(0, 10)}</p>
           <p title="${esc(fname)}">${esc(item.obs_title)}</p>`;
       card.innerHTML = `
-        <img loading="lazy" src="${esc(item.tel === 'HST' ? item.jpegURL.replace(/\.jpg$/, '_thumb.jpg') : item.jpegURL)}" alt="${esc(item.target_name)}" title="${esc(fname)}">
+        <img loading="lazy"${item.flip ? ' style="transform:scaleX(-1)"' : ''} src="${esc(item.tel === 'HST' ? item.jpegURL.replace(/\.jpg$/, '_thumb.jpg') : item.jpegURL)}" alt="${esc(item.target_name)}" title="${esc(fname)}">
         <div class="rgb">
           <label class="r"><input type="checkbox" data-c="r">R</label>
           <label class="g"><input type="checkbox" data-c="g">G</label>
@@ -2109,6 +2113,11 @@ if __name__ == '__main__':
           if (seq !== viewSeq) return;
           rows = rows.concat(eu.filter(sourceOn));
         }
+        if (telOn('Roman')) {
+          const ro = await romanRows(searchPos, r);
+          if (seq !== viewSeq) return;
+          rows = rows.concat(ro.filter(sourceOn));
+        }
         $('near-label').textContent = `Near ${searchPos.label}, r = ${+(r * 60).toFixed(2)}′`;
         $('near-label').title = $('near-label').textContent;
         $('range').textContent = `${rows.length} images near`;
@@ -2166,7 +2175,7 @@ if __name__ == '__main__':
         rows = [...rows].sort((a, b) => a._sep - b._sep).slice(0, 300).sort(nearSort === 'date'
           ? (a, b) => (rel(b) - rel(a)) || (b.wave - a.wave) || (a._sep - b._sep)
           : (a, b) => (b.wave - a.wave) || (a._sep - b._sep));
-        const tels = ['JWST', 'HST', 'Euclid'].filter(t => rows.some(it => it.tel === t)).join('+');
+        const tels = ['JWST', 'HST', 'Euclid', 'Roman'].filter(t => rows.some(it => it.tel === t)).join('+');
         container.appendChild(makeGroupHead(tels, `Near ${searchPos.label}`, total));
         rows.forEach(it => container.appendChild(makeCard(it)));
         if (total > 300) container.appendChild(Object.assign(document.createElement('p'), { textContent: `…showing the 300 nearest of ${total}, lower r.` }));
@@ -2222,7 +2231,7 @@ if __name__ == '__main__':
     };
 
     // ---------- data sources: JWST (NIRCam, MIRI, NIRISS) and HST (ACS, WFC3/UVIS, WFC3/IR, WFPC2; NICMOS is not on the S3 mirror) ----------
-    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'], Euclid: ['VIS', 'NISP'] };
+    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'], Euclid: ['VIS', 'NISP'], Roman: ['WFI'] };
     const HST_LATEST_DAYS = 30;  // hst/latest.csv covers this many days (hst_news_csv.py)
     const instOf = (tel, name) => {
       const n = (name || '').toUpperCase();
@@ -2242,7 +2251,7 @@ if __name__ == '__main__':
       itemOf[f] = it;
       return it;
     }
-    const enabled = new Set([...INSTRUMENTS.JWST, ...INSTRUMENTS.Euclid]);  // default: JWST, and Euclid in lists by position
+    const enabled = new Set([...INSTRUMENTS.JWST, ...INSTRUMENTS.Euclid, ...INSTRUMENTS.Roman]);  // default: JWST, and Euclid and Roman in lists by position
     const sourceOn = (it) => enabled.has(it.inst);
     const telOn = (tel) => INSTRUMENTS[tel].some(i => enabled.has(i));
     function sourcesParam() {  // '' for the default (all of JWST and Euclid), else e.g. 'hst', 'jwst,hst', 'nircam,acs'
@@ -2252,7 +2261,7 @@ if __name__ == '__main__':
         else list.filter(i => enabled.has(i)).forEach(i => parts.push(i.toLowerCase().replace('/', '')));
       }
       const v = parts.join(',');
-      return v === 'jwst,euclid' ? '' : v || 'none';
+      return v === 'jwst,euclid,roman' ? '' : v || 'none';
     }
     function setSources(param) {
       enabled.clear();
@@ -2402,6 +2411,53 @@ if __name__ == '__main__':
           s_ra: pos.ra, s_dec: pos.dec, s_rad: rad, _sep: 0 });
       }
       return (euclidCache[key] = rows);
+    }
+    // Roman: the level-3 tiles that hold the position, one per card and filter (file lists on Hugging Face, written by
+    // roman_news.py: index.csv of the cards, a list per card: obs_id, ra, dec, pipeline version v)
+    const ROMAN_HF = 'https://huggingface.co/datasets/yuvharpaz/roman-tiles/resolve/main/';
+    const ROMAN_S3 = 'https://stpubdata.s3.amazonaws.com/roman/public/';
+    const ROMAN_TILE_R = 0.045;  // a tile is 4.6' square: its centre is within this of any point it holds (half-diagonal 3.2')
+    const romanFiles = {}, romanCache = {};
+    async function romanCsv(path) {
+      if (!romanFiles[path]) romanFiles[path] = (async () => {
+        const r = await fetch(ROMAN_HF + path, { signal: AbortSignal.timeout(60000) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const buf = await r.arrayBuffer(), b = new Uint8Array(buf);
+        const text = b[0] === 0x1f && b[1] === 0x8b
+          ? await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(buf);
+        return parseCSV(text);
+      })().catch(e => { delete romanFiles[path]; throw e; });
+      return romanFiles[path];
+    }
+    async function romanRows(pos, rad) {
+      const key = [pos.ra.toFixed(5), pos.dec.toFixed(5), rad.toFixed(5)].join(',');
+      if (key in romanCache) return romanCache[key];
+      const rows = [];
+      try {
+        const [idx, cards] = await Promise.all([romanCsv('index.csv'), getCSV('roman_latest.csv').then(t => t ? parseCSV(t) : [])]);
+        const pi = Object.fromEntries(cards.map(c => [c.proposal_id, c.pi]));
+        for (const c of idx) {
+          if (c.level !== '3' || !(+c.radius) || Sky.sep(pos.ra, pos.dec, +c.ra, +c.dec) > +c.radius + rad) continue;
+          const list = await romanCsv(c.file);
+          const best = {};  // filter -> tile nearest the position; pipeline 1.2.0 and the latest visit first among equals
+          for (const t of list) {
+            const d = Sky.sep(pos.ra, pos.dec, +t.ra, +t.dec);
+            if (!(d <= Math.max(ROMAN_TILE_R, rad))) continue;
+            const p = t.obs_id.split('_'), filt = p[p.length - 1], b = best[filt], dd = Math.round(d / 0.01);
+            const rank = [dd, t.v >= '1.1' ? 0 : 1, p[2]];
+            if (!b || rank[0] < b.rank[0] || (rank[0] === b.rank[0] && (rank[1] < b.rank[1] || (rank[1] === b.rank[1] && rank[2] > b.rank[2]))))
+              best[filt] = { t, d, rank };
+          }
+          for (const [filt, { t, d }] of Object.entries(best)) {
+            const prog = String(+c.proposal_id), when = (c.last_release || '').slice(0, 16) + ':00';
+            rows.push({ tel: 'Roman', inst: 'WFI', instrument_name: 'WFI', filt, wave: parseInt(filt.slice(1)) * 10, target_name: `Roman ${c.title}`,
+              obs_title: `${c.title} · tile ${t.obs_id.split('_')[3]}${t.v ? ` (pipeline ${t.v})` : ''}`, proposal_id: c.proposal_id, proposal_pi: pi[c.proposal_id] || '',
+              t_obs_release: when, t_max: when, jpegURL: `${ROMAN_S3}${prog}/L3/${t.obs_id}_thumb.png`, dataURL: t.obs_id + '_coadd.asdf',
+              flip: !(t.v >= '1.1'), s_ra: +t.ra, s_dec: +t.dec, s_rad: ROMAN_TILE_R, _sep: d });
+          }
+        }
+      } catch (e) { logLine(`Roman: tile lists not read (${e.message})`); return []; }
+      return (romanCache[key] = rows);
     }
     // cutout area of the chosen Euclid layers: each card's own circle (the search position and r, capped at
     // EUCLID_MAX_R), whatever else is chosen; {name: [RA, Dec, radius]} in degrees, null without Euclid layers

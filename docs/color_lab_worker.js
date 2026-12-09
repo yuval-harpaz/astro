@@ -231,6 +231,81 @@ async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   return c;
 }
 
+// Roman (NASA): a level-3 tile (ASDF on the public S3 bucket). Byte ranges: the block index at the end, the tree text
+// (color_lab.roman_layout / roman_header: where the science image is, the WCS), then only the science image block,
+// lz4 chunks of 4 MB unpacked one at a time and block-averaged into the output. 0 = no data -> NaN.
+const isRoman = (f) => /^r\d{5}_p_v\d+_\w{6}x\d+y\d+_f\d{3}/i.test(f.split('/').pop());
+function lz4Block(src, s, e, dst, d) {  // one LZ4 block (raw format) -> dst from d; returns the new end
+  while (s < e) {
+    const tok = src[s++]; let lit = tok >> 4;
+    if (lit === 15) { let b; do { b = src[s++]; lit += b; } while (b === 255); }
+    dst.set(src.subarray(s, s + lit), d); s += lit; d += lit;
+    if (s >= e) break;
+    const off = src[s] | (src[s + 1] << 8); s += 2;
+    let ml = tok & 15;
+    if (ml === 15) { let b; do { b = src[s++]; ml += b; } while (b === 255); }
+    ml += 4;
+    let m = d - off;
+    if (off >= ml) { dst.copyWithin(d, m, m + ml); d += ml; } else { for (let i = 0; i < ml; i++) dst[d++] = dst[m++]; }
+  }
+  return d;
+}
+async function readRoman(fname, maxMP) {
+  const cl = py.pyimport('color_lab');
+  const url = cl.roman_url(fname);
+  const h = await fetch(url, { method: 'HEAD' });
+  if (!h.ok) { cl.destroy(); throw new Error('not on S3 (yet?): ' + url.split('/').pop()); }
+  const size = Number(h.headers.get('Content-Length'));
+  const tail = await getRange(url, Math.max(0, size - 300000), size - 1);
+  const tt = new TextDecoder('latin1').decode(tail), ix = tt.lastIndexOf('#ASDF BLOCK INDEX');
+  if (ix < 0) { cl.destroy(); throw new Error('no ASDF block index in ' + fname); }
+  const offs = [...tt.slice(ix).matchAll(/^- (\d+)/gm)].map(m => Number(m[1]));
+  const tree = new TextDecoder().decode(await getRange(url, 0, offs[0] - 1));
+  const lay = cl.roman_layout(tree), [src, ny, nx] = lay.toJs(); lay.destroy();
+  const header = cl.roman_header(tree, ny, nx);
+  cl.destroy();
+  const bh = await getRange(url, offs[src], offs[src] + 63), dvh = new DataView(bh.buffer, bh.byteOffset);
+  const hs = dvh.getUint16(4), comp = String.fromCharCode(...bh.slice(10, 14)).replace(/\0/g, '');
+  const used = dvh.getUint32(22) * 4294967296 + dvh.getUint32(26), raw = dvh.getUint32(30) * 4294967296 + dvh.getUint32(34);
+  if (comp !== 'lz4' && comp !== '') throw new Error(`Roman: compression ${comp} not supported`);
+  const f = maxMP ? Math.max(1, Math.ceil(Math.sqrt(nx * ny / (maxMP * 1e6)))) : 1;
+  const ox = Math.ceil(nx / f), oy = Math.ceil(ny / f);
+  step(`${shortName(fname)}: Roman tile ${nx}x${ny}, downloading the image (${(used / 1048576).toFixed(0)} MB of ${(size / 1048576).toFixed(0)}), block-average /${f} → ${ox}x${oy}`);
+  const tDl = performance.now(), a0 = offs[src] + 6 + hs;
+  const blk = new Uint8Array(used);
+  const PIECE = 16 * 1048576;
+  for (let a = 0; a < used; a += PIECE) {  // pieces, for progress
+    blk.set(await getRange(url, a0 + a, a0 + Math.min(used, a + PIECE) - 1), a);
+    post('progress', { fname, frac: 0.8 * Math.min(used, a + PIECE) / used });
+  }
+  const sum = new Float64Array(ox * oy), cnt = new Uint32Array(ox * oy);
+  const addPixels = (bytes, n, p0) => {  // n float32 values (little endian, as the platform) from pixel index p0
+    const v = new Float32Array(bytes.buffer, bytes.byteOffset, n);
+    let y = Math.floor(p0 / nx), x = p0 - y * nx;
+    for (let i = 0; i < n; i++) {
+      const val = v[i];
+      if (val === val && val !== 0) { const o = Math.floor(y / f) * ox + Math.floor(x / f); sum[o] += val; cnt[o]++; }
+      if (++x === nx) { x = 0; y++; }
+    }
+  };
+  if (comp === '') addPixels(blk, nx * ny, 0);
+  else {
+    const dv = new DataView(blk.buffer), scratch = new Uint8Array(8 * 1048576);
+    let p = 0, pix = 0;
+    while (p + 8 <= used && pix < nx * ny) {
+      const n = dv.getUint32(p), len = lz4Block(blk, p + 8, p + 4 + n, scratch, 0);
+      addPixels(scratch, len >> 2, pix);
+      pix += len >> 2; p += 4 + n;
+    }
+    if (pix !== raw / 4) throw new Error(`Roman: unpacked ${pix} of ${raw / 4} pixels`);
+  }
+  const out = new Float32Array(ox * oy);
+  for (let i = 0; i < out.length; i++) out[i] = cnt[i] ? sum[i] / cnt[i] : NaN;
+  post('progress', { fname, frac: 1 });
+  step(`${shortName(fname)}: downloaded and unpacked in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
+  return { data: out, ny: oy, nx: ox, header, factor: f, moving: false, crmask: null };
+}
+
 // pixels next to missing data are too faint (the maps were resampled with the 0s in): missing too (color_lab.euclid_rim)
 function euclidRim(data, ny, nx) {
   const out = data.slice();
@@ -571,7 +646,7 @@ self.onmessage = async (ev) => {
       }
       for (const n of names) {
         if (cl.has_layer(n)) { step(`${shortName(n)}: using cached layer`); continue; }
-        const L = isEuclid(n) ? await pre[n] : await readSci(n, maxMP, !!cosmic);
+        const L = isEuclid(n) ? await pre[n] : isRoman(n) ? await readRoman(n, maxMP) : await readSci(n, maxMP, !!cosmic);
         if (uncal && /_miri_/i.test(n.split('/').pop())) await uncalFill(n, L);
         if (bg === 'expo' && /_miri_/i.test(n.split('/').pop())) await expoBackground(n, L);
         cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null, bg === true ? 'auto' : (bg || 'off'));
