@@ -588,6 +588,10 @@ def mosaic(obs_ids, f):
         data, info, got = read_coadd(file_url(o, 'coadd.asdf'), os.path.join(OUT, 'part.asdf'))
         mb += got / 2 ** 20
         data[data == 0] = np.nan
+        rot = info.get('rotation_matrix')
+        if rot is not None and np.asarray(rot, float)[0][0] < 0:  # pipeline 1.2.0: x runs west; flip to 1.0.3's grid
+            data = data[:, ::-1]
+            info['x_ref'] = data.shape[1] - 1 - info['x_ref']
         tiles.append((block_mean(data, f), info))
         log(f'  {o}: {got / 2 ** 20:.0f} MB')
         del data
@@ -695,6 +699,20 @@ def post(client, text, img_bytes, alt, size=None):
     return f"https://bsky.app/profile/{client.me.handle}/post/{p.uri.split('/')[-1]}"
 
 
+def post_intro():
+    """The bot's introduction, for pinning: links, not whole URLs."""
+    from atproto import client_utils
+    client = bsky()
+    me = client.resolve_handle('yuvharpaz.bsky.social').did
+    tb = client_utils.TextBuilder()
+    tb.text('A \U0001F916 by ').mention('@yuvharpaz.bsky.social', me).text(' for updates on ').tag('#Roman', 'Roman')
+    tb.text(' data. The NASA / STScI archive is checked every 6h, and new releases are announced here with '
+            'previews and color mosaics. Every release, with previews, tile maps and download links (ASDF and FITS), '
+            'is on the ').link('web page', PAGE_URL).text('.')
+    p = client.send_post(text=tb)
+    return f"https://bsky.app/profile/{client.me.handle}/post/{p.uri.split('/')[-1]}"
+
+
 def fit(text, limit=BSKY_LIMIT):
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
@@ -751,7 +769,7 @@ def run_bot(csv, previews):
     cand = cand[np.array([now - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=ANNOUNCE_DAYS) for t in cand['last_release']], bool)]
     cand = cand[np.array([k not in done for k in zip(cand['proposal_id'], cand['title'], cand['target'], cand['field'])], bool)]
     if cand.empty:
-        log('nothing new to announce')
+        log('no news: nothing posted')
         return
     client = None
     for _, row in cand.sort_values('last_release').head(MAX_POSTS).iterrows():
@@ -809,6 +827,7 @@ def main():
     ap.add_argument('--since', help='query releases after this UTC time (ISO) instead of the state')
     ap.add_argument('--dry', action='store_true', help='write the csv only: no posts, no state change')
     ap.add_argument('--no-bot', action='store_true')
+    ap.add_argument('--intro', action='store_true', help='post the bot introduction (once; for pinning) and exit')
     ap.add_argument('--mosaic', help='make the mosaic of the csv row "proposal_id|field|title" locally (no post)')
     a = ap.parse_args()
     if a.mosaic:
@@ -819,6 +838,15 @@ def main():
         print(path, size, '\n', text, '\n', alt)
         return
     state = read_state()
+    if a.intro:
+        if state.get('intro'):
+            print('introduction already posted:', state['intro'])
+            return
+        state['intro'] = post_intro()
+        with open(STATE, 'w') as f:
+            json.dump(state, f, indent=1)
+        print('posted:', state['intro'])
+        return
     now = Time.now()
     # the whole window every run (~3 min): MAST adds some records later with earlier release times, and a rebuild
     # needs no merging of counts

@@ -25,9 +25,8 @@ jobs:
           BWORD_ROMAN: ${{ secrets.BWORD_ROMAN }}
           HF_ROMAN: ${{ secrets.HF_ROMAN }}
           HF_HUB_DISABLE_PROGRESS_BARS: 1
-      # --no-bot: the bot stays off until the page is announced (remove it to let the bot post)
       run: |
-        python roman_news.py --no-bot
+        python roman_news.py
     - name: check news
       run: |
         git config --global user.name "actions"
