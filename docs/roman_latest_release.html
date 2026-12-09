@@ -41,6 +41,8 @@
     #lb .cap td, #lb .cap th { padding: 2px 8px; border-bottom: 1px solid #333; text-align: left; }
     #lb .cap .list { max-height: 22vh; overflow: auto; }
     #lb .cap tr.cur { background: #2a3442; }
+    #lb .cap tr[data-view] { cursor: pointer; }
+    #lb .cap tr[data-view]:hover { background: #1f2a36; }
     .alltiles { margin-top: 10px; }
     a.btn, .tools button { display: inline-block; background: #c0c0c0; color: #0b0c10; border: none; padding: 5px 12px; border-radius: 4px;
                            cursor: pointer; font-weight: bold; text-decoration: none; font-size: 0.9em; }
@@ -400,15 +402,16 @@
       if (st.previews) { img.style.display = ''; img.src = fileUrl(st.base, view.obs_id, 'preview.png'); }
       else { img.style.display = 'none'; img.removeAttribute('src'); }
       const d = DATA[st.level];
-      const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}"><td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''}></td>
+      // a click on a row shows its file; the checkbox selects it for download
+      const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}" data-view="${esc(href({ ...s, view: t.obs_id }))}" title="Show this file">
+        <td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''} title="Select for download"></td>
         <td>${esc(t.filter)}</td><td>${esc(st.l3 ? t.visit : t.cell.split('_').pop())}</td>
-        <td>${st.previews ? `<a class="go" data-replace="1" href="${href({ ...s, view: t.obs_id })}">view</a>` : ''}</td>
-        <td><a href="${fileUrl(st.base, t.obs_id, 'preview.png')}" download>preview</a></td><td><a href="${fileUrl(st.base, t.obs_id, d.file)}" download>${d.what} (ASDF)</a></td></tr>`).join('');
+        <td><a href="${fileUrl(st.base, t.obs_id, d.file)}" download title="The science data: ${st.l3 ? 'image, error, weight and context arrays' : 'calibrated detector image with its error and data-quality arrays'} (ASDF; Python: asdf / roman_datamodels)">${d.what} data (ASDF)</a></td></tr>`).join('');
       lb.querySelector('.cap').innerHTML = (st.l3
         ? `Tile ${esc(anyCell.cell)}${i >= 0 ? ` (${i + 1} of ${st.cells.length} in ${esc(s.filter)})` : ''}, ${here.length} file${here.length > 1 ? 's' : ''} in all filters`
         : `Exposure ${esc(anyCell.visit)} (${esc(anyCell.filter)}), detector ${esc(view.cell.split('_').pop())}: ${here.length} detector file${here.length > 1 ? 's' : ''}`) +
         `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>
-        <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit' : 'detector'}</th><th></th><th colspan="2">download (${d.size} each)</th></tr>${rows}</table></div>`;
+        <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit' : 'detector'}</th><th>download (${d.size} each)</th></tr>${rows}</table></div>`;
       const nb = k => { const c = st.cells[i + k]; return i >= 0 && c ? href({ ...s, tile: c.shown.cell, view: '' }) : ''; };
       setNav(lb.querySelector('.prev'), nb(-1)); setNav(lb.querySelector('.next'), nb(1));
       lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
@@ -422,8 +425,7 @@
       lb.querySelector('img').style.display = '';
       lb.querySelector('img').src = fileUrl(base, id, 'preview.png');
       lb.querySelector('.cap').innerHTML = `${esc(id)} (${i + 1} of ${list.length}) · <a href="${href(s)}">link</a><br>` +
-        `<a href="${fileUrl(base, id, 'preview.png')}" download>preview (PNG)</a>` +
-        `<a href="${fileUrl(base, id, d.file)}" download>data (${d.what}, ASDF, ${d.size})</a>`;
+        `<a href="${fileUrl(base, id, d.file)}" download>${d.what} data (ASDF, ${d.size})</a>`;
       setNav(lb.querySelector('.prev'), i > 0 ? href({ ...s, img: list[i - 1] }) : '');
       setNav(lb.querySelector('.next'), i < list.length - 1 ? href({ ...s, img: list[i + 1] }) : '');
       lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
@@ -437,6 +439,10 @@
       const div = document.querySelector(`.alltiles[data-card="${CSS.escape(state().card)}"]`); if (div) drawCells(div, st, state());
     });
     lb.addEventListener('click', e => { if (e.target === lb) lb.querySelector('.close').click(); });
+    lb.querySelector('.cap').addEventListener('click', e => {  // a row: show its file (not on the checkbox or the download link)
+      const tr = e.target.closest('tr[data-view]'); if (!tr || e.target.closest('input, a')) return;
+      history.replaceState(null, '', tr.dataset.view); render();
+    });
     document.addEventListener('keydown', e => {
       if (!lb.classList.contains('on') || e.target.tagName === 'INPUT') return;
       const k = { Escape: '.close', ArrowLeft: '.prev', ArrowRight: '.next' }[e.key];
