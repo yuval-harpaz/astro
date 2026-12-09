@@ -284,7 +284,8 @@ async function readRoman(fname, maxMP) {
     let y = Math.floor(p0 / nx), x = p0 - y * nx;
     for (let i = 0; i < n; i++) {
       const val = v[i];
-      if (val === val && val !== 0) { const o = Math.floor(y / f) * ox + Math.floor(x / f); sum[o] += val; cnt[o]++; }
+      // > 0: zero is no data, and the rare negative values (about 1 in 200000) are bad pixels, deep in bright cores too; the sky is > 0
+      if (val > 0) { const o = Math.floor(y / f) * ox + Math.floor(x / f); sum[o] += val; cnt[o]++; }
       if (++x === nx) { x = 0; y++; }
     }
   };

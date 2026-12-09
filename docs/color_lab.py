@@ -470,7 +470,7 @@ def read_roman(fname, max_mp):
     if buf is None:
         raise ValueError(f'Roman: compression {comp} not supported')
     data = np.frombuffer(buf, '<f4', ny * nx).reshape(ny, nx).astype(np.float32)
-    data[data == 0] = np.nan
+    data[~(data > 0)] = np.nan  # empty (0) and bad pixels: isolated negative values in bright areas; the sky is > 0
     f = block_factor(nx, ny, max_mp)
     return _bin_rows(data, f, -(-nx // f)), roman_header(tree, ny, nx), f, None
 
