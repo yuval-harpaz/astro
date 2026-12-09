@@ -516,13 +516,14 @@ Choose a filter on the left to give it its own limits (e.g. raise the low limit 
           <div class="row"><label class="lbl" title="Tone down one color where it dominates, e.g. a noisy long-wavelength layer that tints faint areas red, or blue patches where MIRI and NIRCam meet.
 reduce: where the chosen layer (or channel) is brighter than every other one, it is lowered to the brightest of the others, so it can no longer stand out on its own; where others are brighter nothing changes.
 whiten: there all layers (channels) get its value instead, so the pixel turns white or grey rather than its color.
+Choose the layer or channel first (nothing is processed while off), then reduce or whiten.
 A filter acts on its stretched layer before the colors are mixed; R, G or B on the channels of the final image.">Excess</label>
+            <select id="tame-target" title="The layer or channel to tone down; choosing it changes nothing until reduce or whiten is on"></select>
             <select id="tame-mode" style="flex: 0 0 auto; width: auto">
               <option value="off" selected>off</option>
               <option value="reduce">reduce</option>
               <option value="whiten">whiten</option>
             </select>
-            <select id="tame-target"></select>
           </div>
           <details class="sect" id="proc-sect">
             <summary title="Repairs to the data and how the layers are combined">Processing <span class="hint" id="proc-sum"></span></summary>
@@ -892,7 +893,6 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       for (const c of filterChoices(names)) add(c.f, c.label, c.color);
       add('R', 'R channel', '#ff6b6b'); add('G', 'G channel', '#6bdc6b'); add('B', 'B channel', '#7aa7ff');
       if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
-      sel.disabled = $('tame-mode').value === 'off';
       tintSelect(sel);
     }
 
@@ -1052,10 +1052,9 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     $('method').addEventListener('change', showBlue);
     $('method').addEventListener('change', () => jackieLims($('method').value === 'euclid'));  // before the re-compose below
     $('lim-for').addEventListener('change', () => { tintSelect($('lim-for')); showLims(); });
-    $('tame-target').addEventListener('change', () => tintSelect($('tame-target')));
+    $('tame-target').addEventListener('change', () => { tintSelect($('tame-target')); if (hasImage && $('tame-mode').value !== 'off') compose(); });  // off: just the choice
     for (const id of ['lim-lo', 'lim-hi']) $(id).addEventListener('change', storeLims);  // before the re-compose below
-    $('tame-mode').addEventListener('change', () => { $('tame-target').disabled = $('tame-mode').value === 'off'; });
-    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'maxmp', 'tame-mode', 'tame-target']) {
+    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'maxmp', 'tame-mode']) {
       $(id).addEventListener('change', () => { updateChosen(); if (hasImage) compose(); });
     }
 
