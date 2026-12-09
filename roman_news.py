@@ -118,7 +118,16 @@ def query(since_mjd):
         for c in ('proposal_id', 'obs_title', 'target_name', 'proposal_pi', 'filters'):
             df[c] = df[c].fillna('').astype(str)
         df['level'] = df['calib_level'].astype(int)
+        spec = df['filters'].map(is_spectrum) | df['obs_id'].map(is_spectrum)
+        if spec.any():
+            log(f'{spec.sum()} spectra (GRISM / PRISM) skipped')
+        df = df[~spec].reset_index(drop=True)
     return df
+
+
+def is_spectrum(name):
+    """GRISM / PRISM (slitless spectra): the page and lists keep images only."""
+    return bool(re.search(r'grism|prism', str(name), re.I))
 
 
 def center(region):
@@ -309,7 +318,7 @@ def s3_obs_ids(prop, level):
             except Exception:
                 if k == 2:
                     raise
-        out += [key[len(pre):-len(suf)] for key in re.findall(r'<Key>([^<]*)</Key>', x) if key.endswith(suf)]
+        out += [key[len(pre):-len(suf)] for key in re.findall(r'<Key>([^<]*)</Key>', x) if key.endswith(suf) and not is_spectrum(key)]
         m = re.search(r'<NextContinuationToken>([^<]*)', x)
         if not m:
             return out
@@ -376,6 +385,7 @@ def tile_lists(df, csv, upload=True):
             if old:
                 there.add(path)
                 rows = pd.concat([rows, pd.read_csv(io.BytesIO(old), dtype={'v': str})]).drop_duplicates('obs_id', keep='last')
+                rows = rows[~rows['obs_id'].map(is_spectrum)]
             lists[i] = [path, old, rows]
         # the public S3 copy is the full inventory (MAST lists only part of it): its files join the card of their visit,
         # else of their sky region (level 3), else the program's only card
@@ -449,7 +459,11 @@ def read_csv():
     if os.path.isfile(CSV) and os.path.getsize(CSV):
         df = pd.read_csv(CSV, dtype={'proposal_id': str, 'title': str, 'target': str, 'field': str, 'pi': str}, keep_default_na=False)
         if {'proposal_id', 'title', 'target', 'field', 'level'} <= set(df.columns):  # older csv: missing columns empty
-            return df.reindex(columns=COLUMNS, fill_value='')
+            df = df.reindex(columns=COLUMNS, fill_value='')
+            # images only: no spectrum previews, no cards of spectra alone
+            df['thumbs'] = df['thumbs'].map(lambda t: ';'.join(o for o in str(t).split(';') if o and not is_spectrum(o)))
+            df['filters'] = df['filters'].map(lambda f: ';'.join(x for x in str(f).split(';') if not is_spectrum(x)))
+            return df[df['filters'] != ''].reset_index(drop=True)
     return pd.DataFrame(columns=COLUMNS)
 
 
