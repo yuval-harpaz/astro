@@ -407,6 +407,10 @@
     // ---------- viewer: a patch of the grid, or one of a card's first 8 previews ----------
     const lb = document.getElementById('lb');
     const setNav = (el, h) => { if (h) { el.setAttribute('href', h); el.style.visibility = 'visible'; } else { el.removeAttribute('href'); el.style.visibility = 'hidden'; } };
+    // Color Lab at a tile's center, radius half the 4.6' tile
+    const labLink = t => t && isFinite(t.ra) && isFinite(t.dec)
+      ? ` · <a href="color_lab.html?q=${encodeURIComponent(t.ra.toFixed(4) + ' ' + t.dec.toFixed(4))}&r=2.3" target="_blank"
+          title="Compose a color image of this tile's area (center ${t.ra.toFixed(4)}, ${t.dec.toFixed(4)})">Color Lab</a>` : '';
     function showPatch(s, st) {
       const i = st.cells.findIndex(c => c.files.some(t => t.cell === s.tile) ||
         (st.l3 && c.files.some(t => st.files.some(x => x.cell === s.tile && x.col === c.col && x.row === c.row))));
@@ -427,7 +431,7 @@
       lb.querySelector('.cap').innerHTML = (st.l3
         ? `Tile ${esc(anyCell.cell)}${i >= 0 ? ` (${i + 1} of ${st.cells.length} in ${esc(s.filter)})` : ''}, ${here.length} file${here.length > 1 ? 's' : ''} in all filters`
         : `Exposure ${esc(anyCell.visit)} (${esc(anyCell.filter)}), detector ${esc(view.cell.split('_').pop())}: ${here.length} detector file${here.length > 1 ? 's' : ''}`) +
-        `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>
+        `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>${labLink(st.l3 && anyCell)}
         <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit</th><th title="Pipeline version: 1.2.0 is STScI\'s reprocessing, often with more exposures">pipeline' : 'detector'}</th><th>download (${s.fmt === 'fits' ? 'FITS, ' + d.fits : 'ASDF, ' + d.size} each)</th></tr>${rows}</table></div>`;
       const nb = k => { const c = st.cells[i + k]; return i >= 0 && c ? href({ ...s, tile: c.shown.cell, view: '' }) : ''; };
       setNav(lb.querySelector('.prev'), nb(-1)); setNav(lb.querySelector('.next'), nb(1));
