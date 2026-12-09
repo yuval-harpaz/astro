@@ -152,7 +152,7 @@
       lbShow(); lb.classList.add('on');
     });
 
-    // ---- all tiles of a card: grid by position (north up, east left), one filter; patches; selection; downloads
+    // ---- all tiles of a card: grid by position (north up, east right as in the previews), one filter; patches; selection; downloads
     let lbPatch = null;  // {panel, cells: [[col,row]...], idx, view: obs_id}
     async function loadTiles(path) {
       const res = await fetch(path, { cache: 'no-cache' });
@@ -165,7 +165,7 @@
       return parseCsv(text);
     }
     // filter, visit and sky cell from the name (r01060_p_v01001001003001_052m38x59y38_f158); col / row: place on the sky,
-    // north up, east left: from the cell numbers in the field's main projection region (x north, y east), from RA / Dec in others
+    // north up, east RIGHT like STScI's previews (pixel grid, not flipped): from the cell numbers in the field's main projection region (x north, y east), from RA / Dec in others
     function tileInfo(tiles) {
       tiles.forEach(t => {
         const p = t.obs_id.split('_'), m = /^(\w{6})x(\d+)y(\d+)$/.exec(p[3] || '');
@@ -177,8 +177,8 @@
       const mt = tiles.filter(t => t.region === main), xs = mt.map(t => t.cx).sort((a, b) => a - b), med = xs[xs.length >> 1];
       const ref = mt.find(t => t.cx === med && isFinite(t.ra)), step = 4800 * 0.055 / 3600;
       tiles.forEach(t => {
-        if (t.region === main || !ref || !isFinite(t.ra)) { t.col = -t.cy; t.row = -t.cx; return; }
-        t.col = Math.round(-ref.cy - ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
+        if (t.region === main || !ref || !isFinite(t.ra)) { t.col = t.cy; t.row = -t.cx; return; }
+        t.col = Math.round(ref.cy + ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
         t.row = Math.round(-ref.cx - (t.dec - ref.dec) / step);
       });
       const c0 = Math.min(...tiles.map(t => t.col)), r0 = Math.min(...tiles.map(t => t.row));
@@ -205,7 +205,7 @@
         <span class="nsel"></span>
         <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
         <button class="sh" title="A shell script with one curl line per file">curl script</button></div>
-        <div class="grid"></div><p class="wait">North up, east left; each box is a 4.6' tile (skycell). Click one for all its files.</p></div>`);
+        <div class="grid"></div><p class="wait">North up, east right, as in the previews; each box is a 4.6' tile (skycell). Click one for all its files.</p></div>`);
       const p = div.querySelector('.panel');
       p.querySelector('select').addEventListener('change', e => { div._st.filt = e.target.value; drawGrid(div); });
       p.querySelector('.all').addEventListener('click', () => { div._st.tiles.filter(t => t.filter === div._st.filt).forEach(t => div._st.sel.add(t.obs_id)); drawGrid(div); });
