@@ -38,7 +38,9 @@ STATE = os.path.join(HERE, 'docs', 'roman_state.json')
 LOG = os.path.join(HERE, 'docs', 'bot_roman_posts.csv')
 HF_REPO = 'yuvharpaz/roman-tiles'  # Hugging Face dataset: tile lists of science level-3 cards (tile_lists)
 HF_URL = f'https://huggingface.co/datasets/{HF_REPO}/resolve/main/'
-OUT = os.path.join(HERE, 'data', 'tmp', 'roman_bot')
+PNY = '/media/yuval/PNY'  # local data drive; GitHub runs use data/tmp
+OUT = os.environ.get('ROMAN_OUT') or (os.path.join(PNY, 'Roman', 'roman_bot') if os.path.isdir(PNY)
+                                      else os.path.join(HERE, 'data', 'tmp', 'roman_bot'))
 PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
 MAST = 'https://mast.stsci.edu/api/v0/invoke'
 S3 = os.environ.get('ROMAN_S3', 'https://stpubdata.s3.amazonaws.com/roman/public/')  # {program}/L2 or L3/{name}_{suffix}
