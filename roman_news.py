@@ -15,7 +15,8 @@ level-3 data, once MAST serves the files:
      (no reprojection), at most MAX_TILES tiles per filter and MAX_SIDE pixels; nothing large is kept or committed.
 Log: docs/bot_roman_posts.csv.
 
-Options: --since ISO (query from then instead of the state), --dry (csv only: no posts, no state change),
+Options: --since ISO (query from then instead of the last KEEP_DAYS; earlier dates backfill the tile lists and index, the page
+still shows KEEP_DAYS), --dry (csv only: no posts, no state change),
 --mosaic KEY (make the mosaic of one row, "proposal_id|field|title", e.g. "1060|052m38|CAR 169.2: ...", locally, no post), --no-bot.
 """
 import argparse
@@ -862,15 +863,17 @@ def main():
     if len(new):
         new = assign_fields(new, pd.DataFrame(columns=COLUMNS))
     csv = summarize(new) if len(new) else pd.DataFrame(columns=COLUMNS)
-    keep = [now.datetime - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=KEEP_DAYS) for t in csv['last_release']]
-    csv = csv[keep] if len(csv) else csv
     previews = bool(state.get('previews'))
     if not previews and len(csv):
         newest = csv.sort_values('last_release')
         previews = downloadable(newest[newest['level'].astype(int) == 3]['middle'].iloc[-1]
                                 if (newest['level'].astype(int) == 3).any() else newest['middle'].iloc[-1])
     csv = csv.assign(previews=int(previews)).sort_values(['calib', 'last_release'], ascending=[True, False])
+    # file lists and the index for every card queried (--since earlier than KEEP_DAYS backfills Color Lab's index);
+    # the page shows only the last KEEP_DAYS
     csv = tile_lists(new, csv, upload=not a.dry)
+    keep = [now.datetime - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=KEEP_DAYS) for t in csv['last_release']]
+    csv = csv[keep] if len(csv) else csv
     csv.to_csv(CSV, index=False)
     log(f'{CSV}: {len(csv)} rows, previews downloadable: {previews}')
     if a.dry:
