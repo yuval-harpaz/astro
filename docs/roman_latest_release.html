@@ -146,7 +146,7 @@
     // ---------- the address is the state ----------
     // ?CAR166 (card) &tiles (its file grid) &filter=F146 &tile=052m38x60y36 (a patch) &view=obs_id &at=cell (highlight)
     // ?q=Fornax%20A (search) ?level=2 / all ?img=obs_id (a preview of the first 8)
-    const KEYS = ['level', 'q', 'tiles', 'filter', 'tile', 'view', 'at', 'img', 'fmt'];
+    const KEYS = ['level', 'q', 'tiles', 'field', 'filter', 'tile', 'view', 'at', 'img', 'fmt'];
     function state() {
       const p = new URLSearchParams(location.search);
       let card = p.get('card') || '';
@@ -163,7 +163,7 @@
       if (o.level && o.level !== '3') parts.push('level=' + o.level);
       if (o.q) parts.push('q=' + encodeURIComponent(o.q));
       if (o.card && o.tiles) parts.push('tiles');
-      ['filter', 'tile', 'view', 'at', 'img'].forEach(k => { if (o[k]) parts.push(k + '=' + encodeURIComponent(o[k])); });
+      ['field', 'filter', 'tile', 'view', 'at', 'img'].forEach(k => { if (o[k]) parts.push(k + '=' + encodeURIComponent(o[k])); });
       if (o.fmt === 'asdf') parts.push('fmt=asdf');
       return location.pathname + (parts.length ? '?' + parts.join('&') : '');
     }
@@ -182,7 +182,9 @@
       const pos = r.ra ? `<br>Field ${esc(r.field)}, center RA ${r.ra}, Dec ${r.dec}` : '';
       const l3 = r.level === '3', exp = r.exptime_min === r.exptime_max ? r.exptime_min
         : Number(r.exptime_min) > 0 ? `${r.exptime_min} – ${r.exptime_max}` : `up to ${r.exptime_max}`;  // empty tiles: 0 s
-      const what = l3 ? `${r.files} mosaic tiles (skycells)` : `${r.files} single exposures (one detector each)`;
+      const ntiles = l3 && +r.positions ? +r.positions : +r.files;  // level 3: sky positions, not files (filters x visits x pipelines)
+      const what = l3 ? `${ntiles} mosaic tiles (skycells)${ntiles !== +r.files ? ` <span class="wait" title="Each tile position has a file per filter, visit and pipeline version">(${r.files} files)</span>` : ''}`
+        : `${r.files} single exposures (one detector each)`;
       const target = r.target && r.target !== 'FIELD' ? ' · target ' + esc(r.target) : '';
       const base = r.base || '';  // the demo csv points at the simulated data on AWS
       const imgs = r.previews === '1'
@@ -190,7 +192,7 @@
         : '<p class="wait">Previews are listed in MAST but not downloadable yet.</p>';
       const open = s.card === r.id && s.tiles;
       const all = r.tiles ? `<div class="alltiles" data-card="${esc(r.id)}"><a class="btn go" href="${open ? href({ card: r.id, level: s.level, q: s.q }) : href({ card: r.id, level: s.level, q: s.q, tiles: 1 })}">
-        All ${r.files} ${l3 ? 'tiles: grid by position' : 'exposures: grid by exposure and detector'} ${open ? '▾' : '▸'}</a></div>` : '';
+        All ${ntiles} ${l3 ? 'tiles: grid by position' : 'exposures: grid by exposure and detector'} ${open ? '▾' : '▸'}</a></div>` : '';
       return `<div class="rcard${r.calib === '1' ? ' calib' : ''}" id="card-${esc(r.id)}">
         <h2><span class="lvl lvl${r.level}">Level ${r.level}</span><a class="go" href="${href({ card: r.id, level: s.level, q: s.q })}" title="This card alone (an address to share)">${esc(r.title)}</a><span class="cid">?${esc(r.id)}</span></h2>
         <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''}${target} · ${what} ·
@@ -318,22 +320,45 @@
           t.col = Math.round(-ref.cy - ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
           t.row = Math.round(-ref.cx - (t.dec - ref.dec) / step);
         });
-        const c0 = Math.min(...files.map(t => t.col)), r0 = Math.min(...files.map(t => t.row));
-        files.forEach(t => { t.col -= c0; t.row -= r0; });
       }
-      return { l3, files };
+      // fields: groups of tiles apart by more than FIELD_GAP empty tiles (a card can hold areas far apart, e.g. the
+      // LMC and a field 20 degrees away), each browsed as its own grid, largest first
+      const at = new Map();  // 'col,row' -> position index
+      files.forEach(t => { const k = t.col + ',' + t.row; if (!at.has(k)) at.set(k, at.size); t.pos = at.get(k); });
+      const cr = [...at.keys()].map(k => k.split(',').map(Number)), up = cr.map((_, i) => i);
+      const root = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+      if (l3) cr.forEach(([c, r], i) => {
+        for (let dc = -FIELD_GAP; dc <= FIELD_GAP; dc++) for (let dr = -FIELD_GAP; dr <= FIELD_GAP; dr++) {
+          const j = at.get((c + dc) + ',' + (r + dr)); if (j !== undefined) up[root(i)] = root(j);
+        }
+      });
+      const groups = new Map();  // root -> {pos: Set, regions: {}}
+      files.forEach(t => {
+        const g = l3 ? root(t.pos) : 0; if (!groups.has(g)) groups.set(g, { pos: new Set(), regions: {}, files: [] });
+        const G = groups.get(g); G.pos.add(isFinite(t.ra) ? t.ra.toFixed(3) + ',' + t.dec.toFixed(3) : t.cell); G.files.push(t); G.regions[t.region || ""] = (G.regions[t.region || ""] || 0) + 1;  // pos: distinct sky cells, as the card counts
+      });
+      const fields = [...groups.values()].sort((a, b) => b.pos.size - a.pos.size).map((G, i) => {
+        G.files.forEach(t => t.fld = i);
+        const c0 = G.files.reduce((m, t) => Math.min(m, t.col), Infinity), r0 = G.files.reduce((m, t) => Math.min(m, t.row), Infinity);
+        if (l3) G.files.forEach(t => { t.col -= c0; t.row -= r0; });
+        const reg = Object.keys(G.regions).reduce((a, k) => G.regions[k] > G.regions[a] ? k : a);
+        return { label: reg || String(i + 1), n: G.pos.size };
+      });
+      fields.forEach((f, i) => { if (fields.some((g, j) => j < i && g.label === f.label)) f.label += '-' + (i + 1); });
+      return { l3, files, fields };
     }
+    const FIELD_GAP = 3;
 
     // ---------- the grid of a card's files ----------
     const GRID = {};  // card id -> {l3, files, filters, sel: Set, base, previews}
     async function gridState(r) {
       if (GRID[r.id]) return GRID[r.id];
-      const { l3, files } = fileInfo(await fileList(r.tiles));
+      const { l3, files, fields } = fileInfo(await fileList(r.tiles));
       const filters = [...new Set(files.map(t => t.filter))].sort((a, b) => filtNum(a) - filtNum(b));
-      return GRID[r.id] = { l3, files, filters, sel: new Set(), base: r.base || '', previews: r.previews === '1', level: l3 ? 3 : 2 };
+      return GRID[r.id] = { l3, files, fields, fld: 0, filters, sel: new Set(), base: r.base || '', previews: r.previews === '1', level: l3 ? 3 : 2 };
     }
     function cellsOf(st, filt) {  // [{key, col, row, files, shown}] in reading order
-      const f = st.files.filter(t => t.filter === filt);
+      const f = st.files.filter(t => t.filter === filt && t.fld === st.fld);
       if (!st.l3) {  // rows: the exposures of this filter in time order
         const ex = [...new Set(f.map(t => t.visit))].sort();
         const ri = Object.fromEntries(ex.map((e, i) => [e, i]));
@@ -349,15 +374,24 @@
       let st;
       try { st = await gridState(r); }
       catch (e) { div.insertAdjacentHTML('beforeend', '<p class="wait">The file list could not be loaded; reload to try again.</p>'); return null; }
-      const count = f => st.files.filter(t => t.filter === f).length;
-      const filt = st.filters.includes(s.filter) ? s.filter : st.filters.reduce((a, f) => count(f) > count(a) ? f : a, st.filters[0]);
-      if (s.filter !== filt) history.replaceState(null, '', href({ ...s, filter: filt }));  // the address names the filter shown
+      // the field: the one of the tile shown or highlighted, else the one named, else the card's, else the largest
+      let fld = st.fields.findIndex(f => f.label === s.field);
+      const focus = (s.tile || s.at) && st.files.find(t => t.cell === (s.tile || s.at));
+      if (focus) fld = focus.fld;
+      if (fld < 0) fld = st.fields.findIndex(f => f.label === r.field);  // the card's own field first
+      st.fld = fld = Math.max(fld, 0);
+      const field = st.fields.length > 1 ? st.fields[fld].label : '';
+      const filters = st.filters.filter(f => st.files.some(t => t.fld === fld && t.filter === f));
+      const count = f => st.files.filter(t => t.fld === fld && t.filter === f).length;
+      const filt = filters.includes(s.filter) ? s.filter : filters.reduce((a, f) => count(f) > count(a) ? f : a, filters[0]);
+      if (s.filter !== filt || s.field !== field) history.replaceState(null, '', href({ ...s, filter: filt, field }));  // the address names what is shown
       s = state();
       const cells = cellsOf(st, filt);
       const unit = st.l3 ? 'tile' : 'file';
       let p = div.querySelector('.panel');
       if (!p) {
         div.insertAdjacentHTML('beforeend', `<div class="panel"><div class="tools">
+          <label class="fldl" title="This card's tiles lie in separate areas of the sky; each is shown as its own grid">Field <select class="fld"></select></label>
           <label>Filter <select class="filt"></select></label>
           <label title="FITS: only the science image with a header (WCS, filter, exposure...), cut out of the ASDF file in the browser; ASDF: STScI's whole file with all arrays (errors, weights, context...)">Download as <select class="fmt">
             <option value="fits">FITS: image + header (${DATA[st.level].fits} each)</option><option value="asdf">ASDF: all arrays (${DATA[st.level].size} each)</option></select></label>
@@ -369,15 +403,19 @@
           <div class="grid"></div><p class="wait">${st.l3 ? "North up, east left, as on the sky; each box is a 4.6' tile (skycell). Where STScI reprocessed a tile (pipeline 1.2.0), that version is shown; older previews (east right) are mirrored to match."
             : 'A row per exposure (in time order), a column per detector (WFI01-18).'} Click one for all its files.</p></div>`);
         p = div.querySelector('.panel');
-        p.querySelector('select.filt').innerHTML = st.filters.map(f => `<option>${f}</option>`).join('');
+        p.querySelector('select.fld').addEventListener('change', e => go({ ...state(), field: e.target.value, tile: '', view: '', at: '' }));
         p.querySelector('select.filt').addEventListener('change', e => go({ ...state(), filter: e.target.value, tile: '', view: '', at: '' }));
         p.querySelector('select.fmt').addEventListener('change', e => go({ ...state(), fmt: e.target.value }, true));
-        p.querySelector('.all').addEventListener('click', () => { const f = state().filter; st.files.filter(t => t.filter === f).forEach(t => st.sel.add(t.obs_id)); drawCells(div, st, state()); });
+        p.querySelector('.all').addEventListener('click', () => { const f = state().filter; st.files.filter(t => t.filter === f && t.fld === st.fld).forEach(t => st.sel.add(t.obs_id)); drawCells(div, st, state()); });
         p.querySelector('.none').addEventListener('click', () => { st.sel.clear(); drawCells(div, st, state()); });
         p.querySelector('.dl').addEventListener('click', () => downloadSel(st, state().fmt));
         p.querySelector('.sh').addEventListener('click', () => scriptSel(st));
       }
+      p.querySelector('select.filt').innerHTML = filters.map(f => `<option>${f}</option>`).join('');
       p.querySelector('select.filt').value = filt;
+      p.querySelector('.fldl').style.display = st.fields.length > 1 ? '' : 'none';
+      p.querySelector('select.fld').innerHTML = st.fields.map(f => `<option value="${esc(f.label)}">${esc(f.label)} (${f.n} tile${f.n > 1 ? 's' : ''})</option>`).join('');
+      p.querySelector('select.fld').value = field || (st.fields[0] || {}).label || '';
       p.querySelector('select.fmt').value = s.fmt;
       st.cells = cells;
       drawCells(div, st, s);
@@ -413,10 +451,10 @@
           title="Compose a color image of this tile's area (center ${t.ra.toFixed(4)}, ${t.dec.toFixed(4)})">Color Lab</a>` : '';
     function showPatch(s, st) {
       const i = st.cells.findIndex(c => c.files.some(t => t.cell === s.tile) ||
-        (st.l3 && c.files.some(t => st.files.some(x => x.cell === s.tile && x.col === c.col && x.row === c.row))));
+        (st.l3 && c.files.some(t => st.files.some(x => x.cell === s.tile && x.fld === st.fld && x.col === c.col && x.row === c.row))));
       const anyCell = st.files.find(t => t.cell === s.tile);
       if (!anyCell) return closeLb();
-      const here = st.files.filter(t => st.l3 ? t.col === anyCell.col && t.row === anyCell.row : t.visit === anyCell.visit)
+      const here = st.files.filter(t => st.l3 ? t.fld === anyCell.fld && t.col === anyCell.col && t.row === anyCell.row : t.visit === anyCell.visit)
         .sort((a, b) => st.l3 ? filtNum(a.filter) - filtNum(b.filter) || a.visit.localeCompare(b.visit) : a.det - b.det);
       const view = here.find(t => t.obs_id === s.view) || (i >= 0 ? (st.l3 ? st.cells[i].shown : anyCell) : anyCell);
       const img = lb.querySelector('img');
@@ -650,7 +688,7 @@
     }
     ['show3', 'show2'].forEach(id => document.getElementById(id).addEventListener('change', () => {
       const a = document.getElementById('show3').checked, b = document.getElementById('show2').checked;
-      go({ ...state(), level: a && b ? 'all' : b ? '2' : '3', tiles: false, filter: '', tile: '', view: '', at: '', img: '' });
+      go({ ...state(), level: a && b ? 'all' : b ? '2' : '3', tiles: false, field: '', filter: '', tile: '', view: '', at: '', img: '' });
     }));
     if (DEMO) document.getElementById('demo-banner').style.display = 'block';
     fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => {

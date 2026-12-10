@@ -62,7 +62,8 @@ CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'g
          'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
 COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
            'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews', 'tiles',
-           'radius']  # radius: degrees around ra, dec that the files cover (the page's search by position)
+           'radius', 'positions']  # radius: degrees around ra, dec that the files cover (the page's search by position);
+# positions: level 3, distinct tile positions (a file per filter, visit and pipeline version at each), from the tile list
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
 LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic']
 TFMT = '%Y-%m-%d %H:%M'
@@ -241,7 +242,8 @@ def summarize(df, old=None):
                          first_release=t(g['t_obs_release'].min()), last_release=t(g['t_obs_release'].max()),
                          observed_min=t(g['t_min'].min()), observed_max=t(g['t_min'].max()),
                          ra='' if np.isnan(ra) else round(ra, 5), dec='' if np.isnan(dec) else round(dec, 5),
-                         middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles='', radius=cover_radius(c, ra, dec, lev)))
+                         middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles='', radius=cover_radius(c, ra, dec, lev),
+                         positions=''))
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
@@ -353,7 +355,7 @@ def tile_lists(df, csv, upload=True):
     (obs_id, center), and index.csv, one row per card ever listed, for Color Lab. Returns csv with the 'tiles' column
     (path in the dataset; empty when the list is not there)."""
     import io
-    csv = csv.assign(tiles='')
+    csv = csv.assign(tiles='', positions='')
     t = lambda mjd: Time(float(mjd), format='mjd').datetime.strftime(TFMT)
     idx = hf_get('index.csv')
     idx0 = idx
@@ -432,6 +434,9 @@ def tile_lists(df, csv, upload=True):
                 files[path] = data
             filts = sorted({o.split('_')[-1].upper() for o in rows['obs_id']}, key=filter_wave)
             csv.at[i, 'files'], csv.at[i, 'filters'] = len(rows), ';'.join(filts)
+            if lev == 3:  # distinct tile centers (both pipelines' names of a sky cell have the same center)
+                xy = rows[['ra', 'dec']].astype(float).round(3)
+                csv.at[i, 'positions'] = len(xy.dropna().drop_duplicates()) + rows.loc[xy['ra'].isna(), 'obs_id'].map(lambda o: o.split('_')[3] if o.count('_') > 3 else o).nunique()
             prev = idx[idx['file'] == path]
             first = min([r['first_release']] + list(prev['first_release']))
             last = max([r['last_release']] + list(prev['last_release']))
