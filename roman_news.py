@@ -105,11 +105,11 @@ def mast_range(cols, filters, lo, hi, pagesize=50000):
                      ignore_index=True)
 
 
-def query(since_mjd):
+def query(since_mjd, levels=(3, 2)):
     """Level 2 and 3 Roman observations released after since_mjd (MJD)."""
     cols = 'obs_id,proposal_id,proposal_pi,obs_title,target_name,calib_level,filters,t_exptime,t_obs_release,t_min,s_region'
     parts = []
-    for lev in (3, 2):
+    for lev in levels:
         df = mast_range(cols, [{'paramName': 'obs_collection', 'values': ['ROMAN']},
                                {'paramName': 'calib_level', 'values': [lev]}], since_mjd + 1e-6, Time.now().mjd + 1)
         df = df.drop_duplicates('obs_id') if len(df) else df
@@ -365,6 +365,13 @@ def tile_lists(df, csv, upload=True):
     mast = {k: g for k, g in df.groupby(keys)} if len(df) else {}
     sci = csv[csv['calib'].astype(int) == 0]
 
+    def add_index():  # index.csv into the next upload, when it differs from the one read at the start (a few KB)
+        out = idx.reindex(columns=INDEX_COLUMNS).fillna('').astype(str)
+        out.loc[out['level'] == '', 'level'] = '3'  # lists before level 2 was added
+        itext = out.sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS].to_csv(index=False).encode()
+        if itext != idx0:
+            files['index.csv'] = itext
+
     def flush(what):  # upload after each program, so a stopped run keeps what it did
         if files and upload and os.environ.get('HF_ROMAN'):
             try:
@@ -447,13 +454,11 @@ def tile_lists(df, csv, upload=True):
                        dec='' if np.isnan(dec) else round(dec, 3), radius=cover_radius(c, ra, dec, lev),
                        first_release=first, last_release=last)
             idx = pd.concat([idx[idx['file'] != path], pd.DataFrame([rec])], ignore_index=True)
+        # the index goes up with each program's lists, so Color Lab finds a program as soon as it is uploaded
+        if files:
+            add_index()
         flush(f'program {prop} level {lev}')
-    idx = idx.reindex(columns=INDEX_COLUMNS).fillna('').astype(str)
-    idx.loc[idx['level'] == '', 'level'] = '3'  # lists before level 2 was added
-    idx = idx.sort_values(['last_release', 'file'], ascending=[False, True])[INDEX_COLUMNS]
-    itext = idx.to_csv(index=False).encode()
-    if itext != idx0:
-        files['index.csv'] = itext
+    add_index()
     flush('index')
     sci = csv['calib'].astype(int) == 0
     paths = [tile_file(*k) for k in zip(csv['proposal_id'], csv['field'], csv['title'], csv['target'], csv['level'])]
@@ -856,6 +861,7 @@ def main():
     ap.add_argument('--since', help='query releases after this UTC time (ISO) instead of the state')
     ap.add_argument('--dry', action='store_true', help='write the csv only: no posts, no state change')
     ap.add_argument('--no-bot', action='store_true')
+    ap.add_argument('--level3', action='store_true', help='query level 3 only (a faster backfill; level-2 cards stay as they are)')
     ap.add_argument('--intro', action='store_true', help='post the bot introduction (once; for pinning) and exit')
     ap.add_argument('--mosaic', help='make the mosaic of the csv row "proposal_id|field|title" locally (no post)')
     a = ap.parse_args()
@@ -881,7 +887,7 @@ def main():
     # needs no merging of counts
     since = Time(a.since).mjd if a.since else now.mjd - KEEP_DAYS
     try:
-        new = query(since)
+        new = query(since, (3,) if a.level3 else (3, 2))
     except Exception as e:  # MAST down: keep the cards as they are, but bring the file lists up to date from S3
         log(f'MAST query failed: {type(e).__name__}: {str(e)[:300]}; file lists from S3 only')
         csv = read_csv()
