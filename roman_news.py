@@ -119,6 +119,12 @@ def query(since_mjd, levels=(3, 2)):
     if len(df):
         for c in ('proposal_id', 'obs_title', 'target_name', 'proposal_pi', 'filters'):
             df[c] = df[c].fillna('').astype(str)
+        # some early (September) records have no program or title in MAST: the program is in the name (r01043_...)
+        blank = df['proposal_id'] == ''
+        if blank.any():
+            df.loc[blank, 'proposal_id'] = df.loc[blank, 'obs_id'].str.extract(r'^r(\d{5})', expand=False).fillna('0').astype(int).astype(str)
+            df.loc[blank & (df['obs_title'] == ''), 'obs_title'] = 'untitled in MAST'
+            log(f'{blank.sum()} records without program in MAST: program from the file name')
         df['level'] = df['calib_level'].astype(int)
         spec = df['filters'].map(is_spectrum) | df['obs_id'].map(is_spectrum)
         if spec.any():
