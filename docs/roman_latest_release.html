@@ -23,8 +23,6 @@
     .social { font-size: 1em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 12px; }
     .social img { height: 26px; width: 26px; object-fit: contain; vertical-align: middle; border-radius: 4px; }
     .social a.txt { color: #66fcf1; }
-    #levels { background: rgba(31, 40, 51, 0.8); padding: 10px 15px; border-radius: 8px; display: flex; gap: 20px; flex-wrap: wrap; }
-    #levels label { cursor: pointer; }
     .lvl { display: inline-block; font-size: 0.8em; padding: 1px 7px; border-radius: 4px; margin-right: 6px; vertical-align: middle; }
     .lvl3 { background: #d4a72c; color: #0b0c10; }
     .lvl2 { background: #5b7fa6; color: #fff; }
@@ -91,10 +89,6 @@
   (the Roman Science Operations Center, MAST).</p>
   <div id="demo-banner">Example page with <b>simulated</b> Roman data (Roman SOC simulation r00342, public on AWS).
     <a href="roman_latest_release.html">Back to the real data</a>.</div>
-  <div id="levels">
-    <label title="Coadds of all exposures on fixed 4.6' sky tiles (skycells), north-aligned; names like r01060_p_v..._052m38x59y38_f158"><input type="checkbox" id="show3" autocomplete="off"> Level 3: mosaic tiles</label>
-    <label title="Single calibrated exposures of one detector, in its own orientation; the inputs of level 3; names like r0106001001001001001_0007_wfi02_f213"><input type="checkbox" id="show2" autocomplete="off"> Level 2: single exposures</label>
-  </div>
   <div id="search"><input id="q" autocomplete="off" placeholder="Object (Fornax A, NGC 1316), program, title, PI, or RA, Dec">
     <button id="qgo">Search</button><button id="qclear">Clear</button><span id="qinfo"></span></div>
   <p id="summary"></p>
@@ -153,7 +147,7 @@
       for (const [k, v] of p) if (!card && v === '' && !KEYS.includes(k) && k !== 'demo') card = k;
       const s = { card, tiles: p.has('tiles') };
       KEYS.filter(k => k !== 'tiles').forEach(k => s[k] = p.get(k) || '');
-      if (!['2', 'all'].includes(s.level)) s.level = '3';
+      s.level = '3';  // level 2 (single exposures) is no longer listed
       if (s.fmt !== 'asdf') s.fmt = 'fits';
       return s;
     }
@@ -671,8 +665,6 @@
     let RENDER = 0;
     async function render() {
       const my = ++RENDER, s = state();
-      document.getElementById('show3').checked = s.level !== '2';
-      document.getElementById('show2').checked = s.level === '2' || s.level === 'all';
       const q = document.getElementById('q');
       if (document.activeElement !== q) q.value = s.q;
       if (!s.q) qinfo('');
@@ -686,10 +678,6 @@
       else if (s2.img) showImg(s2);
       else closeLb();
     }
-    ['show3', 'show2'].forEach(id => document.getElementById(id).addEventListener('change', () => {
-      const a = document.getElementById('show3').checked, b = document.getElementById('show2').checked;
-      go({ ...state(), level: a && b ? 'all' : b ? '2' : '3', tiles: false, field: '', filter: '', tile: '', view: '', at: '', img: '' });
-    }));
     if (DEMO) document.getElementById('demo-banner').style.display = 'block';
     fetch((DEMO ? 'roman_demo.csv' : 'roman_latest.csv') + '?t=' + Date.now()).then(r => r.text()).then(text => {
       ALL = parseCsv(text); assignIds(); render();
