@@ -4,7 +4,8 @@ Runs in .github/workflows/roman_news.yml every 6 hours.
 
 CSV: MAST (CAOM, obs_collection ROMAN) level 2 (single exposures: one detector, its own orientation, hundreds of s)
 and level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s) released in the last
-KEEP_DAYS, rebuilt each run: one row per program / title / target / field / level; tile lists: Hugging Face dataset HF_REPO
+KEEP_DAYS, rebuilt each run and merged with the earlier cards, which never age out: one row per program / title /
+target / field / level; tile lists: Hugging Face dataset HF_REPO
 of each science level-3 card (the page's tile grid and downloads). docs/roman_state.json: previews downloadable.
 
 Bot (needs BWORD_ROMAN; handle BNDL_ROMAN or astrobotroman.bsky.social), for new non-calibration programs with
@@ -15,8 +16,7 @@ level-3 data, once MAST serves the files:
      (no reprojection), at most MAX_TILES tiles per filter and MAX_SIDE pixels; nothing large is kept or committed.
 Log: docs/bot_roman_posts.csv.
 
-Options: --since ISO (query from then instead of the last KEEP_DAYS; earlier dates backfill the tile lists and index, the page
-still shows KEEP_DAYS), --dry (csv only: no posts, no state change),
+Options: --since ISO (query from then instead of the last KEEP_DAYS: backfills cards, tile lists and index), --dry (csv only: no posts, no state change),
 --mosaic KEY (make the mosaic of one row, "proposal_id|field|title", e.g. "1060|052m38|CAR 169.2: ...", locally, no post), --no-bot.
 """
 import argparse
@@ -47,7 +47,7 @@ MAST = 'https://mast.stsci.edu/api/v0/invoke'
 S3 = os.environ.get('ROMAN_S3', 'https://stpubdata.s3.amazonaws.com/roman/public/')  # {program}/L2 or L3/{name}_{suffix}
 HANDLE = 'astrobotroman.bsky.social'
 CREDIT = 'Credit: NASA, STScI.'
-KEEP_DAYS = 30
+KEEP_DAYS = 30  # MAST query window of each run (late records); cards stay on the page for good
 ANNOUNCE_DAYS = 3  # announce programs with level-3 data released this recently (no flood after a pause)
 MAX_POSTS = 3  # announcements per run
 THUMBS = 8
@@ -459,6 +459,30 @@ def tile_lists(df, csv, upload=True):
     paths = [tile_file(*k) for k in zip(csv['proposal_id'], csv['field'], csv['title'], csv['target'], csv['level'])]
     csv['tiles'] = [p if ok and p in there else '' for p, ok in zip(paths, sci)]
     return csv
+
+
+def keep_old(csv, old):
+    """Cards never age out: cards of the previous csv that this run's window (KEEP_DAYS) did not see are kept as they
+    were (file lists, counts), and cards seen in both keep the earliest / latest times and exposures of the two."""
+    if not len(old):
+        return csv
+    old = old.reindex(columns=COLUMNS).fillna('')
+    key = lambda d: d[KEY].astype(str).agg('|'.join, axis=1)
+    ko, kn = key(old), key(csv) if len(csv) else pd.Series(dtype=str)
+    prev = dict(zip(ko, old.to_dict('records')))
+    csv = csv.copy()
+    for i, k in zip(csv.index, kn):
+        o = prev.get(k)
+        if not o:
+            continue
+        for c, f in (('first_release', min), ('observed_min', min), ('last_release', max), ('observed_max', max)):
+            v = [x for x in (str(csv.at[i, c]), str(o[c])) if x and x != 'nan']
+            csv.at[i, c] = f(v) if v else ''
+        for c, f in (('exptime_min', min), ('exptime_max', max)):
+            v = [float(x) for x in (csv.at[i, c], o[c]) if str(x) not in ('', 'nan')]
+            csv.at[i, c] = f(v) if v else ''
+    rest = old[~ko.isin(set(kn))]
+    return pd.concat([csv, rest], ignore_index=True) if len(rest) else csv
 
 
 def read_csv():
@@ -874,11 +898,10 @@ def main():
         previews = downloadable(newest[newest['level'].astype(int) == 3]['middle'].iloc[-1]
                                 if (newest['level'].astype(int) == 3).any() else newest['middle'].iloc[-1])
     csv = csv.assign(previews=int(previews)).sort_values(['calib', 'last_release'], ascending=[True, False])
-    # file lists and the index for every card queried (--since earlier than KEEP_DAYS backfills Color Lab's index);
-    # the page shows only the last KEEP_DAYS
+    # file lists and the index for every card queried (--since earlier than KEEP_DAYS backfills them), then the cards
+    # of earlier runs: none ages out
     csv = tile_lists(new, csv, upload=not a.dry)
-    keep = [now.datetime - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=KEEP_DAYS) for t in csv['last_release']]
-    csv = csv[keep] if len(csv) else csv
+    csv = keep_old(csv, read_csv()).sort_values(['calib', 'last_release'], ascending=[True, False])
     csv.to_csv(CSV, index=False)
     log(f'{CSV}: {len(csv)} rows, previews downloadable: {previews}')
     if a.dry:
