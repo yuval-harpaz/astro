@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 import warnings
@@ -324,15 +325,30 @@ def gz_bytes(text):
 
 
 def hf_get(path):
-    """A file of the dataset (bytes, gzip unpacked), None if missing."""
+    """A file of the dataset (bytes, gzip unpacked), None if missing. With the token when there is one (a higher rate
+    limit); "too many requests", server errors and timeouts are retried, so a busy moment does not stop the run."""
     import gzip
     import urllib.error
-    try:
-        b = urllib.request.urlopen(HF_URL + path, timeout=120).read()
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 404):
-            return None
-        raise
+    req = urllib.request.Request(HF_URL + path)
+    if os.environ.get('HF_ROMAN'):
+        req.add_header('Authorization', f"Bearer {os.environ['HF_ROMAN']}")
+    for attempt in range(5):
+        try:
+            b = urllib.request.urlopen(req, timeout=120).read()
+            break
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 404):
+                return None
+            if e.code != 429 and e.code < 500 or attempt == 4:
+                raise
+            wait = int(e.headers.get('Retry-After') or 0) if str(e.headers.get('Retry-After', '')).isdigit() else 0
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if attempt == 4:
+                raise
+            wait = 0
+        wait = min(max(wait, 10 * 2 ** attempt), 300)
+        log(f'Hugging Face {path}: retry in {wait} s')
+        time.sleep(wait)
     return gzip.decompress(b) if b[:2] == b'\x1f\x8b' else b
 
 
