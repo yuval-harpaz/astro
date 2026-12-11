@@ -19,7 +19,7 @@ jobs:
         python-version: "3.12"
     - name: Install dependencies
       run: |
-        pip install pandas requests astropy scipy pillow opencv-python-headless atproto asdf lz4 huggingface_hub
+        pip install "pandas<3" requests astropy scipy pillow opencv-python-headless atproto asdf lz4 huggingface_hub
     - name: csv and bot
       env:
           BWORD_ROMAN: ${{ secrets.BWORD_ROMAN }}
