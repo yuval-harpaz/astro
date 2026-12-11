@@ -61,8 +61,35 @@ const Sky = (() => {
     return out;
   }
   const cleanName = (s) => s.replace(/[\n\r"*]/g, ' ').trim();
+  // Names resolved here, without SIMBAD (instant, and its mirrors are often slow or down): the targets of Roman's first
+  // images (NASA, 2026-12-07), at the center of Roman's data where a name is a large area (Carina, the LMC), and a few
+  // neighbours. [name, ra, dec, note, aliases]
+  const KNOWN = [
+    ['Carina Nebula', 159.58, -58.63, "Roman's first image", ['Carina', 'Carina Nebula Complex']],
+    ['NGC 3324', 159.33, -58.62, 'Carina; Cosmic Cliffs', ['Gum 31', 'Cosmic Cliffs']],
+    ['Eta Carinae', 161.2648, -59.6844, 'Carina', ['eta Car', 'NGC 3372', 'Keyhole Nebula']],
+    ['Large Magellanic Cloud', 80.38, -69.52, "Roman's first image (the bar)", ['LMC', 'LMC bar']],
+    ['Fornax A', 50.6738, -37.2083, "Roman's first image", ['NGC 1316']],
+    ['NGC 1317', 50.6846, -37.1033, 'by Fornax A', []],
+    ['Galactic Center', 266.4168, -29.0078, "Roman's first image", ['Galactic Centre', 'Milky Way center', 'Milky Way centre', 'Sgr A*', 'Sagittarius A*']],
+    ['Abell 3128', 52.67, -52.58, "Roman's first image", ['ACO 3128', 'A3128']],
+    ['Orion Nebula', 83.8221, -5.3911, "Roman's first image", ['Orion', 'M42', 'M 42', 'NGC 1976', 'Trapezium']],
+    ['Beta Carinae', 138.2999, -69.7172, "Roman's first image (coronagraph)", ['beta Car', 'Miaplacidus']],
+    ['Kepler field', 290.6667, 44.5, 'Roman: Kepler mega tile', ['Kepler mega tile']],
+  ].map(([name, ra, dec, note, al]) => ({ name, ra, dec, otype: note, known: true, keys: [name, ...al].map(k => k.toLowerCase().replace(/[^a-z0-9]/g, '')) }));
+  const knownKey = (t) => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const knownExact = (t) => KNOWN.find(o => o.keys.includes(knownKey(t))) || null;
+  // Names that start with what was typed (or contain it, from 3 letters)
+  function known(text) {
+    const k = knownKey(text);
+    if (k.length < 2) return [];
+    const by = (f) => KNOWN.filter(o => o.keys.some(f));
+    return [...new Set([...by(x => x.startsWith(k)), ...(k.length >= 3 ? by(x => x.includes(k)) : [])])];
+  }
   // Resolve a name ("ngc628", "Pillars of Creation", "M74") -> {name, ra, dec, otype} or null
   async function resolve(name) {
+    const o = knownExact(name);
+    if (o) return o;
     const r = await script([cleanName(name)]);
     return r[0] || null;
   }
@@ -70,6 +97,8 @@ const Sky = (() => {
   async function resolveLoose(name) {
     const p = cleanName(name);
     if (p.length < 3) return null;
+    const o = known(p)[0];
+    if (o) return o;
     const r = await script(['set limit 1', `query id wildcard NAME ${p}*`]);
     return r[0] || null;
   }
@@ -143,18 +172,21 @@ const Sky = (() => {
     return sep(ra, dec, pos.ra, pos.dec) <= radiusDeg + (parseFloat(item.s_rad) || 0);
   }
 
-  // Wire a search box: positions (Sky.parse) and SIMBAD picks call onPos({ra, dec, label}); text calls onText(text).
+  // Wire a search box: positions (Sky.parse), known names and SIMBAD picks call onPos({ra, dec, label}); text calls onText(text).
   // localNames: async (text) => [names] from our own lists, offered first in the autocomplete.
   function searchBox({ input, button, localNames, onText, onPos }) {
     const go = () => {
       const t = input.value.trim();
       if (!t) return;
-      const p = parse(t);
-      if (p) onPos({ ...p, label: fmt(p.ra, p.dec) }); else onText(t);
+      const p = parse(t), k = !p && knownExact(t);
+      if (p) onPos({ ...p, label: fmt(p.ra, p.dec) });
+      else if (k) onPos({ ra: k.ra, dec: k.dec, label: `${k.name} (${fmt(k.ra, k.dec)})` });  // LMC, Carina Nebula...: by position
+      else onText(t);
     };
     button.onclick = go;
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-    autocomplete(input, [  // SIMBAD names first (a pick searches by position), then names only in our lists
+    autocomplete(input, [  // known names, then SIMBAD (a pick searches by position), then names only in our lists
+      async (t) => known(t).map(s => ({ label: s.name, hint: s.otype, ...s })),
       async (t) => (await complete(t)).map(s => ({ label: s.name, hint: `${s.otype} · SIMBAD`, ...s })),
       async (t) => (await localNames(t)).slice(0, 8).map(n => ({ label: n, hint: 'in list', local: true })),
     ], (it) => {
@@ -170,5 +202,5 @@ const Sky = (() => {
       .sort((a, b) => a._sep - b._sep);
   }
 
-  return { fmt, sep, parse, resolve, resolveLoose, complete, autocomplete, near, searchBox, cone };
+  return { fmt, sep, parse, known, resolve, resolveLoose, complete, autocomplete, near, searchBox, cone };
 })();
