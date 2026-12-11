@@ -56,6 +56,7 @@
     .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
     .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
     .grid .cell.focus { outline: 3px solid #45e0ff; outline-offset: -3px; z-index: 1; }
+    .map { display: block; margin: 4px 0; background: #000; cursor: crosshair; touch-action: none; }
     .grid .rowlab { font-size: 10px; color: #8899aa; align-self: center; padding-right: 4px; white-space: nowrap; }
     #search { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
     #search input { flex: 1; min-width: 260px; max-width: 520px; background: #0b0c10; color: #fff; border: 1px solid #c0c0c0; padding: 6px 8px; border-radius: 4px; }
@@ -311,8 +312,11 @@
         const ref = mt.find(t => t.cx === med && isFinite(t.ra)), step = 4800 * 0.055 / 3600;
         files.forEach(t => {
           if (t.region === main || !ref || !isFinite(t.ra)) { t.col = -t.cy; t.row = -t.cx; return; }
-          t.col = Math.round(-ref.cy - ((t.ra - ref.ra + 540) % 360 - 180) * Math.cos(ref.dec * Math.PI / 180) / step);
-          t.row = Math.round(-ref.cx - (t.dec - ref.dec) / step);
+          // gnomonic projection about the reference tile: right over a field many degrees wide (the Kepler field)
+          const d = Math.PI / 180, a = (t.ra - ref.ra) * d, sd = Math.sin(t.dec * d), cd = Math.cos(t.dec * d);
+          const s0 = Math.sin(ref.dec * d), c0 = Math.cos(ref.dec * d), q = s0 * sd + c0 * cd * Math.cos(a);
+          t.col = Math.round(-ref.cy - cd * Math.sin(a) / q / d / step);
+          t.row = Math.round(-ref.cx - (c0 * sd - s0 * cd * Math.cos(a)) / q / d / step);
         });
       }
       // fields: groups of tiles apart by more than FIELD_GAP empty tiles (a card can hold areas far apart, e.g. the
@@ -394,6 +398,7 @@
           <span class="nsel"></span>
           <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
           <button class="sh" title="A shell script with one curl line per file (always the whole ASDF files: curl cannot cut out the image)">curl script (ASDF)</button></div>
+          <canvas class="map" title="The whole field, a dot per tile; the box is the part shown below. Click or drag to move there"></canvas>
           <div class="grid"></div><p class="wait">${st.l3 ? "North up, east left, as on the sky; each box is a 4.6' tile (skycell). Where STScI reprocessed a tile (pipeline 1.2.0), that version is shown; older previews (east right) are mirrored to match."
             : 'A row per exposure (in time order), a column per detector (WFI01-18).'} Click one for all its files.</p></div>`);
         p = div.querySelector('.panel');
@@ -404,6 +409,13 @@
         p.querySelector('.none').addEventListener('click', () => { st.sel.clear(); drawCells(div, st, state()); });
         p.querySelector('.dl').addEventListener('click', () => downloadSel(st, state().fmt));
         p.querySelector('.sh').addEventListener('click', () => scriptSel(st));
+        // overview map: a click or drag centers the grid there
+        const m = p.querySelector('canvas.map'), g = p.querySelector('.grid');
+        const goMap = e => { if (e.type === 'pointermove' && !e.buttons) return; const b = m.getBoundingClientRect(), k = st.mapK;
+          g.scrollLeft = ((e.clientX - b.left) / k) * CELL - g.clientWidth / 2; g.scrollTop = ((e.clientY - b.top) / k) * CELL - g.clientHeight / 2; };
+        m.addEventListener('pointerdown', e => { m.setPointerCapture(e.pointerId); goMap(e); });
+        m.addEventListener('pointermove', goMap);
+        g.addEventListener('scroll', () => { if (!st.mapRaf) st.mapRaf = requestAnimationFrame(() => { st.mapRaf = 0; mapView(div, st); }); });
       }
       p.querySelector('select.filt').innerHTML = filters.map(f => `<option>${f}</option>`).join('');
       p.querySelector('select.filt').value = filt;
@@ -421,7 +433,7 @@
     }
     function drawCells(div, st, s) {
       const g = div.querySelector('.grid'), cells = st.cells;
-      const nc = st.l3 ? Math.max(...cells.map(c => c.col)) + 1 : 18, nr = Math.max(...cells.map(c => c.row)) + 1;
+      const nc = st.l3 ? cells.reduce((m, c) => Math.max(m, c.col), 0) + 1 : 18, nr = cells.reduce((m, c) => Math.max(m, c.row), 0) + 1;
       g.style.gridTemplateColumns = `${st.l3 ? '' : 'auto '}repeat(${nc}, 76px)`; g.style.gridTemplateRows = `repeat(${nr}, 76px)`;
       const labels = st.l3 ? '' : [...new Map(cells.map(c => [c.row, c.shown.visit]))].map(([r, v]) =>
         `<span class="rowlab" style="grid-column:1;grid-row:${r + 1}" title="visit ${esc(v)}">…${esc(v.slice(-11))}</span>`).join('');
@@ -434,6 +446,31 @@
           ? `<img loading="lazy"${t.flip ? ' class="flip"' : ''} src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</a>`;
       }).join('');
       div.querySelector('.nsel').textContent = `${st.sel.size} selected`;
+      drawMap(div, st, nc, nr);
+    }
+    // the overview map of a grid larger than its box: a dot per tile (gold: selected), the box shown outlined
+    const CELL = 78;  // grid pitch: 76px cell + 2px gap
+    function drawMap(div, st, nc, nr) {
+      const m = div.querySelector('canvas.map'), g = div.querySelector('.grid');
+      if (!st.l3 || (g.scrollWidth <= g.clientWidth + 4 && g.scrollHeight <= g.clientHeight + 4)) { m.style.display = 'none'; st.mapBase = null; return; }
+      const k = st.mapK = Math.min(8, 260 / Math.max(nc, nr)), w = Math.ceil(nc * k), h = Math.ceil(nr * k), dpr = window.devicePixelRatio || 1;
+      const base = st.mapBase = document.createElement('canvas'); base.width = Math.round(w * dpr); base.height = Math.round(h * dpr);
+      const c = base.getContext('2d'); c.scale(dpr, dpr);
+      const dot = Math.max(k * 0.85, 1);
+      for (const sel of [false, true]) {
+        c.fillStyle = sel ? '#d4a72c' : '#5b7a99';
+        st.cells.forEach(x => { if (x.files.some(t => st.sel.has(t.obs_id)) === sel) c.fillRect(x.col * k, x.row * k, dot, dot); });
+      }
+      m.style.display = ''; m.width = base.width; m.height = base.height; m.style.width = w + 'px'; m.style.height = h + 'px';
+      mapView(div, st);
+    }
+    function mapView(div, st) {
+      const m = div.querySelector('canvas.map'), g = div.querySelector('.grid');
+      if (!st.mapBase) return;
+      const c = m.getContext('2d'), dpr = m.width / parseFloat(m.style.width), k = st.mapK;
+      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, m.width, m.height); c.drawImage(st.mapBase, 0, 0);
+      c.setTransform(dpr, 0, 0, dpr, 0, 0); c.strokeStyle = '#45e0ff'; c.lineWidth = 1.5;
+      c.strokeRect(g.scrollLeft / CELL * k, g.scrollTop / CELL * k, Math.max(g.clientWidth / CELL * k, 3), Math.max(g.clientHeight / CELL * k, 3));
     }
 
     // ---------- viewer: a patch of the grid, or one of a card's first 8 previews ----------

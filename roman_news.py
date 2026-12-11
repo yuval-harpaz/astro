@@ -55,6 +55,7 @@ MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest th
 MAX_SIDE = 3000  # mosaic pixels
 FIELD_DEG = 2.0  # level 2 joins a level-3 field of its program this close
 FIELD_LINK = 1.0  # degrees: level-3 projection regions of a program this close are one field
+FIELD_TOUCH = 0.2  # degrees: level-3 projection regions of a program with tiles this close (~3 tiles) are one field
 TILE_STEP = 4800  # skycell spacing on the projection grid (5000-pixel cells, 200-pixel overlap)
 BSKY_LIMIT = 300
 CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'grism', 'straylight', 'stray light',
@@ -190,28 +191,58 @@ def assign_fields(df, old):
     cell = df['obs_id'].map(cell_of)
     df['field'] = [x[1] if x else '' for x in cell]
     sep = lambda a, b: np.hypot(((a[0] - b[0] + 180) % 360 - 180) * np.cos(np.radians(a[1])), a[1] - b[1])
-    known = {}  # proposal_id: {field: (ra, dec)}, level-3 fields already in the csv
+    known = {}  # proposal_id: {field: (ra, dec, radius)}, level-3 fields already in the csv
     if len(old):
         for _, r in old[old['level'].astype(int) == 3].iterrows():
-            if r['ra'] != '':
-                known.setdefault(r['proposal_id'], {})[r['field']] = (float(r['ra']), float(r['dec']))
-    # one field may straddle projection regions (Fornax A: 052m38 and 048m38): regions of a program closer than
-    # FIELD_LINK join the field of an earlier run, else the region with the most tiles names the field
+            if str(r['ra']) not in ('', 'nan'):
+                rad = float(r['radius']) if str(r.get('radius', '')) not in ('', 'nan') else 0.0
+                known.setdefault(r['proposal_id'], {})[r['field']] = (float(r['ra']), float(r['dec']), rad)
+    # one field may straddle projection regions (Fornax A: 052m38 and 048m38; the Kepler field, ~30 regions): regions
+    # of a program whose tiles touch (FIELD_TOUCH) or whose centers are close (FIELD_LINK) are one field, named after
+    # an earlier run's field there, else after its region with the most tiles
     l3 = df[(df['level'] == 3) & (df['field'] != '')]
     for prop, gp in l3.groupby('proposal_id'):
         regs = gp.groupby('field').agg(ra=('ra', 'median'), dec=('dec', 'median'), n=('obs_id', 'size')).sort_values('n', ascending=False)
+        up = {r: r for r in regs.index}
+
+        def root(r):
+            while up[r] != r:
+                r = up[r]
+            return r
+        ra0 = np.nanmedian(gp['ra'])
+        x = ((gp['ra'] - ra0 + 180) % 360 - 180) * np.cos(np.radians(gp['dec']))
+        cells = {}  # (i, j) of a FIELD_TOUCH grid -> regions with a tile there
+        for i, j, reg in zip(np.floor(x / FIELD_TOUCH), np.floor(gp['dec'] / FIELD_TOUCH), gp['field']):
+            if np.isfinite(i) and np.isfinite(j):
+                cells.setdefault((int(i), int(j)), set()).add(reg)
+        pairs = set()
+        for (i, j), rs in cells.items():
+            for di in (-1, 0, 1):
+                for dj in (-1, 0, 1):
+                    pairs.update((a, b) for a in rs for b in cells.get((i + di, j + dj), ()) if a != b)
+        regl = list(regs.index)
+        pairs.update((a, b) for k, a in enumerate(regl) for b in regl[k + 1:]
+                     if sep(tuple(regs.loc[a, ['ra', 'dec']]), tuple(regs.loc[b, ['ra', 'dec']])) < FIELD_LINK)
+        for a, b in pairs:
+            ra_, rb = root(a), root(b)
+            if ra_ != rb:  # the root is the region with more tiles (earlier in regs)
+                lo, hi = sorted((ra_, rb), key=regl.index)
+                up[hi] = lo
         name = {}
-        for reg, r in regs.iterrows():
-            pos = (r['ra'], r['dec'])
-            near = [f for f, p in known.get(prop, {}).items() if sep(pos, p) < FIELD_LINK]
-            near += [name[q] for q in name if sep(pos, tuple(regs.loc[q, ['ra', 'dec']])) < FIELD_LINK]
-            name[reg] = near[0] if near else reg
-            known.setdefault(prop, {}).setdefault(name[reg], pos)
+        for reg in regl:
+            top = root(reg)
+            if top not in name:
+                pos = tuple(regs.loc[top, ['ra', 'dec']])
+                # an earlier card whose files reach this far (a later release of the Kepler field joins its card)
+                near = sorted((sep(pos, p), f) for f, p in known.get(prop, {}).items() if sep(pos, p) < max(FIELD_LINK, p[2]))
+                name[top] = near[0][1] if near else top
+                known.setdefault(prop, {}).setdefault(name[top], pos + (0.0,))
+            name[reg] = name[top]
         df.loc[gp.index, 'field'] = gp['field'].map(name)
     for i in np.nonzero(df['field'].values == '')[0]:
         ra, dec, prop = df['ra'].iat[i], df['dec'].iat[i], df['proposal_id'].iat[i]
         best, dmin = None, FIELD_DEG
-        for field, (fra, fdec) in known.get(prop, {}).items():
+        for field, (fra, fdec, _) in known.get(prop, {}).items():
             d = np.hypot(((ra - fra + 180) % 360 - 180) * np.cos(np.radians(dec)), dec - fdec) if np.isfinite(ra) else np.inf
             if d < dmin:
                 best, dmin = field, d
@@ -901,7 +932,7 @@ def main():
             csv.to_csv(CSV, index=False)
         return
     if len(new):
-        new = assign_fields(new, pd.DataFrame(columns=COLUMNS))
+        new = assign_fields(new, read_csv())  # new files of a card on the page keep its field name
     csv = summarize(new) if len(new) else pd.DataFrame(columns=COLUMNS)
     previews = bool(state.get('previews'))
     if not previews and len(csv):
