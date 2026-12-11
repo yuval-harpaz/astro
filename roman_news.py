@@ -46,6 +46,7 @@ OUT = os.environ.get('ROMAN_OUT') or (os.path.join(PNY, 'Roman', 'roman_bot') if
 PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
 MAST = 'https://mast.stsci.edu/api/v0/invoke'
 S3 = os.environ.get('ROMAN_S3', 'https://stpubdata.s3.amazonaws.com/roman/public/')  # {program}/L2 or L3/{name}_{suffix}
+MAST_FILE = 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/'  # {name}_{suffix}: programs not on S3 (yet)
 HANDLE = 'astrobotroman.bsky.social'
 CREDIT = 'Credit: NASA, STScI.'
 KEEP_DAYS = 30  # MAST query window of each run (late records); cards stay on the page for good
@@ -64,8 +65,10 @@ CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'g
          'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
 COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
            'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews', 'tiles',
-           'radius', 'positions']  # radius: degrees around ra, dec that the files cover (the page's search by position);
-# positions: level 3, distinct tile positions (a file per filter, visit and pipeline version at each), from the tile list
+           'radius', 'positions', 'base']  # radius: degrees around ra, dec that the files cover (the page's search by position);
+# positions: level 3, distinct tile positions (a file per filter, visit and pipeline version at each), from the tile list;
+# base: where the page gets the files when the public S3 copy lacks the program (MAST_FILE; no CORS there: images and
+# downloads only), empty for S3
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
 LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic']
 TFMT = '%Y-%m-%d %H:%M'
@@ -281,7 +284,7 @@ def summarize(df, old=None):
                          observed_min=t(g['t_min'].min()), observed_max=t(g['t_min'].max()),
                          ra='' if np.isnan(ra) else round(ra, 5), dec='' if np.isnan(dec) else round(dec, 5),
                          middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles='', radius=cover_radius(c, ra, dec, lev),
-                         positions=''))
+                         positions='', base=''))
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
@@ -456,7 +459,12 @@ def tile_lists(df, csv, upload=True):
             s3 = s3_obs_ids(prop, lev)
         except Exception as e:
             log(f'S3 listing of program {prop} level {lev} failed: {e}')
-            s3 = []
+            s3 = None
+        if s3 == [] and lev == 3:  # public on MAST but not copied to S3 (program 1022 in 2026-12): files from MAST
+            log(f'program {prop}: no files on S3, MAST links')
+            for i in lists:
+                csv.at[i, 'base'] = MAST_FILE
+        s3 = s3 or []
         known = {o for _, _, rows in lists.values() for o in rows['obs_id']}
         extra = [o for o in s3 if o not in known]
         if extra:
@@ -516,6 +524,24 @@ def tile_lists(df, csv, upload=True):
     sci = csv['calib'].astype(int) == 0
     paths = [tile_file(*k) for k in zip(csv['proposal_id'], csv['field'], csv['title'], csv['target'], csv['level'])]
     csv['tiles'] = [p if ok and p in there else '' for p, ok in zip(paths, sci)]
+    return csv
+
+
+def s3_arrived(csv, upload=True):
+    """Cards of a program that was only on MAST (base set): once the public S3 copy has it, the files come from S3 again
+    (FITS cutouts, Color Lab), and their lists get the S3 extras, centers and pipeline versions."""
+    only_mast = csv['base'].astype(str) != ''
+    for prop in csv.loc[only_mast, 'proposal_id'].unique():
+        try:
+            if not s3_obs_ids(prop, 3):
+                continue
+        except Exception as e:
+            log(f'S3 check of program {prop} failed: {e}')
+            continue
+        rows = only_mast & (csv['proposal_id'] == prop)
+        log(f'program {prop} is on S3 now: S3 links, file lists refreshed')
+        new = tile_lists(pd.DataFrame(), csv[rows].assign(base=''), upload=upload)
+        csv.loc[new.index, new.columns] = new
     return csv
 
 
@@ -960,6 +986,7 @@ def main():
     # of earlier runs: none ages out
     csv = tile_lists(new, csv, upload=not a.dry)
     csv = keep_old(csv, read_csv()).sort_values(['calib', 'last_release'], ascending=[True, False])
+    csv = s3_arrived(csv, upload=not a.dry)
     csv.to_csv(CSV, index=False)
     log(f'{CSV}: {len(csv)} rows, previews downloadable: {previews}')
     if a.dry:

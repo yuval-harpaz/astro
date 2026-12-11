@@ -288,7 +288,7 @@
               <p>Proposal ID: ${item.proposal_id}, PI: ${item.proposal_pi}.</p>
               <p>Observed: ${utcMax}. Released: ${utcDateOnly}</p>
               <p>Title: ${titleText}</p>
-              ${item.s_ra ? `<p>RA, Dec: <a href="#" class="near" data-ra="${item.s_ra}" data-dec="${item.s_dec}" style="color:#66fcf1;" title="Show images near this position">${Sky.fmt(item.s_ra, item.s_dec)}</a>`
+              ${item.s_ra ? `<p><span style="user-select:all;cursor:text" title="RA, Dec (degrees): a click selects them for copying">${Sky.fmt(item.s_ra, item.s_dec)}</span> <a href="#" class="near" data-ra="${item.s_ra}" data-dec="${item.s_dec}" style="color:#66fcf1;" title="Show images near this position">nearby</a>`
                 + (isSearchMode && searchPos ? ` (${(item._sep * 60).toFixed(1)}′ away)` : ` (image radius ${(item.s_rad * 60).toFixed(1)}′)`) + '</p>' : ''}
               <p><a href="${fitsUrl}" target="_blank" style="color:#66fcf1;">&dArr; FITS</a> ·
                 <a href="color_lab.html?${new URLSearchParams({ q: item.target_name || '' })}" target="_blank" style="color:#66fcf1;" title="Make a color image of this target in JWST Color Lab (PC)">Color Lab</a></p>

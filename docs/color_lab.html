@@ -102,6 +102,7 @@
     .card.sel { border-color: var(--accent); }
     .card .coords a { color: var(--accent); text-decoration: none; }
     .card .coords a:hover { text-decoration: underline; }
+    .card .radec { user-select: all; cursor: text; }
     .card .nearby { display: none; padding: 2px 8px; font-size: 11px; margin-left: 6px; }
     .card.first .nearby { display: inline-block; }
     #near-bar { display: none; align-items: center; gap: 8px; font-size: 12px; color: var(--accent); }
@@ -1865,7 +1866,7 @@ if __name__ == '__main__':
         </div>
         <div class="info">
           <h3>${esc(item.target_name)}</h3>${info}
-          <p class="coords">${item.s_ra ? `RA, Dec <a href="#" title="Show images near this position">${Sky.fmt(item.s_ra, item.s_dec)}</a>`
+          <p class="coords">${item.s_ra ? `<span class="radec" title="RA, Dec (degrees): a click selects them for copying">${Sky.fmt(item.s_ra, item.s_dec)}</span>`
             + (isSearchMode && searchPos && item._sep != null ? ` · ${(item._sep * 60).toFixed(1)}′ away` : '') : ''}<button class="ghost nearby" title="List images near this one (radius r) from all telescopes and instruments, regardless of the search and the dates">Show nearby</button></p>
         </div>`;
       const nearThis = async (e) => { e.preventDefault(); showNearby(item, fname); };
@@ -2270,17 +2271,17 @@ if __name__ == '__main__':
       itemOf[f] = it;
       return it;
     }
-    const enabled = new Set([...INSTRUMENTS.JWST, ...INSTRUMENTS.Euclid, ...INSTRUMENTS.Roman]);  // default: JWST, and Euclid and Roman in lists by position
+    const enabled = new Set(Object.values(INSTRUMENTS).flat());  // default: all (Euclid and Roman come in lists by position)
     const sourceOn = (it) => enabled.has(it.inst);
     const telOn = (tel) => INSTRUMENTS[tel].some(i => enabled.has(i));
-    function sourcesParam() {  // '' for the default (all of JWST and Euclid), else e.g. 'hst', 'jwst,hst', 'nircam,acs'
+    function sourcesParam() {  // '' for the default (all), else e.g. 'hst', 'jwst,hst', 'nircam,acs'
       const parts = [];
       for (const [tel, list] of Object.entries(INSTRUMENTS)) {
         if (list.every(i => enabled.has(i))) parts.push(tel.toLowerCase());
         else list.filter(i => enabled.has(i)).forEach(i => parts.push(i.toLowerCase().replace('/', '')));
       }
       const v = parts.join(',');
-      return v === 'jwst,euclid,roman' ? '' : v || 'none';
+      return v === Object.keys(INSTRUMENTS).map(t => t.toLowerCase()).join(',') ? '' : v || 'none';
     }
     function setSources(param) {
       enabled.clear();
@@ -2456,8 +2457,9 @@ if __name__ == '__main__':
       try {
         const [idx, cards] = await Promise.all([romanCsv('index.csv'), getCSV('roman_latest.csv').then(t => t ? parseCSV(t) : [])]);
         const pi = Object.fromEntries(cards.map(c => [c.proposal_id, c.pi]));
+        const notS3 = new Set(cards.filter(c => c.base).map(c => c.tiles));  // programs only on MAST: files not readable here
         for (const c of idx) {
-          if (c.level !== '3' || !(+c.radius) || Sky.sep(pos.ra, pos.dec, +c.ra, +c.dec) > +c.radius + rad) continue;
+          if (c.level !== '3' || notS3.has(c.file) || !(+c.radius) || Sky.sep(pos.ra, pos.dec, +c.ra, +c.dec) > +c.radius + rad) continue;
           const list = await romanCsv(c.file);
           // every tile whose square (4.6', about north up) reaches the circle of radius r: neighbouring tiles of a filter
           // are separate cards, and chosen together they become one mosaic layer ("mosaic same filter"). The same tile

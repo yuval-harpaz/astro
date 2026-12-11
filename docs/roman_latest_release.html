@@ -477,8 +477,8 @@
     const lb = document.getElementById('lb');
     const setNav = (el, h) => { if (h) { el.setAttribute('href', h); el.style.visibility = 'visible'; } else { el.removeAttribute('href'); el.style.visibility = 'hidden'; } };
     // Color Lab at a tile's center, radius half the 4.6' tile
-    const labLink = t => t && isFinite(t.ra) && isFinite(t.dec)
-      ? ` · <a href="color_lab.html?q=${encodeURIComponent(t.ra.toFixed(4) + ' ' + t.dec.toFixed(4))}&r=2.3" target="_blank"
+    const labLink = (t, base) => t && isFinite(t.ra) && isFinite(t.dec)
+      ? ` · <a class="lablink" data-base="${esc(base || '')}" href="color_lab.html?q=${encodeURIComponent(t.ra.toFixed(4) + ' ' + t.dec.toFixed(4))}&r=2.3" target="_blank"
           title="Compose a color image of this tile's area (center ${t.ra.toFixed(4)}, ${t.dec.toFixed(4)})">Color Lab</a>` : '';
     function showPatch(s, st) {
       // the cell of the tile, or (another filter's name of the same sky cell) the cell at its place in the grid
@@ -501,7 +501,7 @@
       lb.querySelector('.cap').innerHTML = (st.l3
         ? `Tile ${esc(anyCell.cell)}${i >= 0 ? ` (${i + 1} of ${st.cells.length} in ${esc(s.filter)})` : ''}, ${here.length} file${here.length > 1 ? 's' : ''} in all filters`
         : `Exposure ${esc(anyCell.visit)} (${esc(anyCell.filter)}), detector ${esc(view.cell.split('_').pop())}: ${here.length} detector file${here.length > 1 ? 's' : ''}`) +
-        `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>${labLink(st.l3 && anyCell)}
+        `${st.previews ? '' : ' · previews not downloadable yet'} · <a href="${href(s)}" title="Copy this address to share the view">link</a>${labLink(st.l3 && anyCell, st.base)}
         <div class="list"><table><tr><th></th><th>filter</th><th>${st.l3 ? 'visit</th><th title="Pipeline version: 1.2.0 is STScI\'s reprocessing, often with more exposures">pipeline' : 'detector'}</th><th>download (${s.fmt === 'fits' ? 'FITS, ' + d.fits : 'ASDF, ' + d.size} each)</th></tr>${rows}</table></div>`;
       const nb = k => { const c = st.cells[i + k]; return i >= 0 && c ? href({ ...s, tile: c.shown.cell, view: '' }) : ''; };
       setNav(lb.querySelector('.prev'), nb(-1)); setNav(lb.querySelector('.next'), nb(1));
@@ -543,6 +543,8 @@
 
     // ---------- downloads ----------
     function selFiles(st) { const d = DATA[st.level]; return [...st.sel].map(id => [fileUrl(st.base, id, d.file), id + '_' + d.file, id]); }
+    // programs not on STScI's open S3 copy yet: files from MAST, which allows no reading by the page (no FITS cutout)
+    const noCut = base => /mast\.stsci\.edu/.test(base || '');
     function dataLink(base, id, level, fmt) {  // the href is always the ASDF file (copy link / open in a new tab); a click on FITS cuts it out
       const d = DATA[level], url = fileUrl(base, id, d.file);
       return fmt === 'fits'
@@ -551,12 +553,21 @@
     }
     document.addEventListener('click', e => {
       const a = e.target.closest('a.fitsdl'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
-      e.preventDefault(); saveFits(a.dataset.base, a.dataset.id).catch(() => {});
+      e.preventDefault();
+      if (noCut(a.dataset.base)) return alert(NOT_S3 + '\n\nSo the page cannot cut the FITS image out of the file. Choose "Download as: ASDF" for the whole file (from MAST).');
+      saveFits(a.dataset.base, a.dataset.id).catch(() => {});
+    });
+    const NOT_S3 = "This program's files are public on MAST, but not yet on STScI's open copy on Amazon (S3), the only place a web page can read them from.";
+    // Color Lab of a tile only on MAST: it cannot read the file; other telescopes' images of the place still come
+    document.addEventListener('click', e => {
+      const a = e.target.closest('a.lablink'); if (!a || !noCut(a.dataset.base)) return;
+      if (!confirm(NOT_S3 + "\n\nSo Color Lab cannot show this Roman tile yet (it will once STScI copies the program; the page checks every 6 hours). Open Color Lab anyway, for other telescopes' images of this place?")) e.preventDefault();
     });
     async function downloadSel(st, fmt) {
       const files = selFiles(st), d = DATA[st.level];
       if (!files.length) return alert('Select files first (Select all in filter, or the boxes in a patch).');
-      if (fmt === 'fits') {
+      if (fmt === 'fits' && noCut(st.base)) alert(NOT_S3 + '\n\nSo FITS cutouts are not possible: the whole ASDF files (from MAST) are offered instead.');
+      else if (fmt === 'fits') {
         if (!confirm(`Save ${files.length} FITS file${files.length > 1 ? 's' : ''} (image + header, ${d.fits} each), one after the other?`)) return;
         for (const [, , id] of files) { try { await saveFits(st.base, id); } catch (e) { } }
         return;
