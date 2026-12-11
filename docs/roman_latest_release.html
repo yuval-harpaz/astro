@@ -481,8 +481,9 @@
       ? ` · <a href="color_lab.html?q=${encodeURIComponent(t.ra.toFixed(4) + ' ' + t.dec.toFixed(4))}&r=2.3" target="_blank"
           title="Compose a color image of this tile's area (center ${t.ra.toFixed(4)}, ${t.dec.toFixed(4)})">Color Lab</a>` : '';
     function showPatch(s, st) {
-      const i = st.cells.findIndex(c => c.files.some(t => t.cell === s.tile) ||
-        (st.l3 && c.files.some(t => st.files.some(x => x.cell === s.tile && x.fld === st.fld && x.col === c.col && x.row === c.row))));
+      // the cell of the tile, or (another filter's name of the same sky cell) the cell at its place in the grid
+      const tgt = st.l3 && st.files.find(x => x.cell === s.tile && x.fld === st.fld);
+      const i = st.cells.findIndex(c => c.files.some(t => t.cell === s.tile) || (tgt && c.col === tgt.col && c.row === tgt.row));
       const anyCell = st.files.find(t => t.cell === s.tile);
       if (!anyCell) return closeLb();
       const here = st.files.filter(t => st.l3 ? t.fld === anyCell.fld && t.col === anyCell.col && t.row === anyCell.row : t.visit === anyCell.visit)
