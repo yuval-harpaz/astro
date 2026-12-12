@@ -316,6 +316,7 @@
           const instrument = item.instrument_name
           const titleText = item.obs_title
           const fits = fitsUrl.split('/').pop() || 'File';
+          const onMast = /mast\.stsci\.edu/.test(item.jpegURL || '');  // not on the S3 mirror yet: Color Lab cannot read it
 
           card.className = 'image-card';
           card.innerHTML = `
@@ -329,7 +330,8 @@
               ${item.s_ra ? `<p><span style="user-select:all;cursor:text" title="RA, Dec (degrees): a click selects them for copying">${Sky.fmt(item.s_ra, item.s_dec)}</span> <a href="#" class="near" data-ra="${item.s_ra}" data-dec="${item.s_dec}" style="color:#66fcf1;" title="Show images near this position">nearby</a>`
                 + (isSearchMode && searchPos ? ` (${(item._sep * 60).toFixed(1)}′ away)` : ` (image radius ${(item.s_rad * 60).toFixed(1)}′)`) + '</p>' : ''}
               <p><a href="${fitsUrl}" target="_blank" style="color:#66fcf1;">&dArr; FITS</a> ·
-                <a href="color_lab.html?${new URLSearchParams({ q: item.target_name || '', src: 'hst' })}" target="_blank" style="color:#66fcf1;" title="Make a color image of this target in Color Lab (PC)">Color Lab</a></p>
+                ${onMast ? `<span style="color:#888;cursor:help" title="This image is in MAST but not yet on the public S3 copy of the archive, which Color Lab reads (S3 is updated days later). Preview and FITS download work now; Color Lab will work once S3 has the file.">Color Lab: soon</span>`
+                : `<a href="color_lab.html?${new URLSearchParams({ q: item.target_name || '', src: 'hst' })}" target="_blank" style="color:#66fcf1;" title="Make a color image of this target in Color Lab (PC)">Color Lab</a>`}</p>
           </div>
         `;
           container.appendChild(card);

@@ -373,8 +373,13 @@ def fill_euclid(img):
 
 
 # ---------- reading FITS SCI with HTTP range requests (used by the local script; the browser does it in JS) ----------
+HST_MAST = set()  # HST files not on the S3 mirror yet: read from MAST (Python only, MAST has no CORS); hst_bot fills it
+
+
 def s3url(fname):
     if not fname.startswith('jw'):  # HST pipeline product, e.g. jfq8jq010_drc.fits
+        if fname in HST_MAST:
+            return 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:HST/product/' + fname
         obs = fname.split('_')[0]
         return f'{S3_HST}{obs[:4]}/{obs}/{fname}'
     prop, obs = fname.split('_')[0].split('-')[:2]

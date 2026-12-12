@@ -1,8 +1,9 @@
 """HST level-3 images for color_lab.html and hst_latest_release.html.
 
 Metadata comes from the CADC TAP service (fast; MAST was very slow in Nov 2026 and neither allows browser
-queries). Only products that exist on the public STScI S3 mirror (which the browser can read) are kept:
-pipeline drizzled products, <obs_id>_drc.fits (CTE corrected) or else <obs_id>_drz.fits, with a preview jpg
+queries). Products on the public STScI S3 mirror (which the browser can read) are kept; the mirror lags MAST
+by days at times, so newer ones in MAST only are kept with MAST links (no Color Lab, the page says so) and
+switch to S3 links when a later run (--days 30) finds them there. Pipeline drizzled products, <obs_id>_drc.fits (CTE corrected) or else <obs_id>_drz.fits, with a preview jpg
 (<file>.jpg; for WFPC2 <obs_id>_drw.jpg).
 Products whose SCI extension is empty (NAXIS = 0, seen in some old drizzled files) are skipped.
 
@@ -35,6 +36,7 @@ from coords_csv import sci_header
 
 TAP = 'https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/argus/sync'
 S3 = 'https://stpubdata.s3.amazonaws.com/hst/public/'
+MAST = 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:HST/product/'  # same files, no CORS: no Color Lab
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', 'hst')
 LATEST_DAYS = 30
 COLUMNS = ['obsid', 'proposal_id', 'proposal_pi', 'target_name', 'instrument_name', 'obs_title', 'jpegURL',
@@ -104,9 +106,10 @@ def has_image(url):
     return hdr is not None and hdr.get('NAXIS', 0) >= 2 and hdr.get('NAXIS1', 0) > 1 and hdr.get('NAXIS2', 0) > 1
 
 
-def s3_file(obs_id, instrument):
-    """Name of the drizzled product on S3 with an image in SCI (drc preferred for ACS/WFC and WFC3/UVIS), or None."""
-    folder = f'{S3}{obs_id[:4]}/{obs_id}/'
+def s3_file(obs_id, instrument, base=None):
+    """Name of the drizzled product with an image in SCI (drc preferred for ACS/WFC and WFC3/UVIS), or None.
+    Looks on the S3 mirror, or in MAST when base=MAST."""
+    folder = f'{S3}{obs_id[:4]}/{obs_id}/' if base is None else base
     for kind in (['drc', 'drz'] if instrument.startswith(('ACS/WFC', 'WFC3/UVIS')) else ['drz', 'drc']):
         name = f'{obs_id}_{kind}.fits'
         for attempt in range(3):
@@ -119,14 +122,22 @@ def s3_file(obs_id, instrument):
     return None
 
 
-def preview_url(obs_id, file, instrument):
-    """Preview jpg on S3: <file>.jpg, but WFPC2 folders only have <obs_id>_drw.jpg (and _drw_thumb.jpg)."""
+def find_file(obs_id, instrument):
+    """(file, on_s3): S3 first; the mirror lags MAST by days at times, so new files may be in MAST only."""
+    name = s3_file(obs_id, instrument)
+    if name:
+        return name, True
+    return s3_file(obs_id, instrument, MAST), False
+
+
+def preview_url(obs_id, file, instrument, on_s3=True):
+    """Preview jpg on S3 (or MAST): <file>.jpg, but WFPC2 folders only have <obs_id>_drw.jpg (and _drw_thumb.jpg)."""
     name = f'{obs_id}_drw.jpg' if instrument.startswith('WFPC2') else file.replace('.fits', '.jpg')
-    return f'{S3}{obs_id[:4]}/{obs_id}/{name}'
+    return f'{S3}{obs_id[:4]}/{obs_id}/{name}' if on_s3 else MAST + name
 
 
 def to_rows(df):
-    """CADC rows -> page rows (same columns as the JWST CSVs plus filters), only files that exist on S3."""
+    """CADC rows -> page rows (same columns as the JWST CSVs plus filters), files on S3, or else in MAST."""
     if df is None or len(df) == 0:
         return pd.DataFrame(columns=COLUMNS)
     df = df[~df['observationID'].str.startswith('hst_')]  # HAP products are not on the S3 mirror
@@ -136,10 +147,13 @@ def to_rows(df):
     if len(df) == 0:
         return pd.DataFrame(columns=COLUMNS)
     with ThreadPoolExecutor(32) as ex:
-        files = list(ex.map(s3_file, df['observationID'], df['instrument_name']))
-    df = df.assign(file=files)
-    print(f'  {len(df)} candidates, {df["file"].notna().sum()} on S3')
+        found = list(ex.map(find_file, df['observationID'], df['instrument_name']))
+    df = df.assign(file=[f for f, _ in found], on_s3=[s3 for _, s3 in found])
+    print(f'  {len(df)} candidates, {(df["file"].notna() & df["on_s3"]).sum()} on S3, '
+          f'{(df["file"].notna() & ~df["on_s3"]).sum()} in MAST only')
     df = df[df['file'].notna()]
+    if len(df) == 0:
+        return pd.DataFrame(columns=COLUMNS)
     t_max = Time(pd.to_numeric(df['time_bounds_upper']).values, format='mjd').iso
     out = pd.DataFrame({
         'obsid': df['observationID'].values,
@@ -148,7 +162,7 @@ def to_rows(df):
         'target_name': df['target_name'].values,
         'instrument_name': df['instrument_name'].values,
         'obs_title': df['proposal_title'].values,
-        'jpegURL': [preview_url(o, f, i) for o, f, i in zip(df['observationID'], df['file'], df['instrument_name'])],
+        'jpegURL': [preview_url(*a) for a in zip(df['observationID'], df['file'], df['instrument_name'], df['on_s3'])],
         't_max': t_max,
         't_obs_release': df['dataRelease'].str.replace('T', ' ').values,
         'dataURL': ['mast:HST/product/' + f for f in df['file']],

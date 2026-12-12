@@ -20,7 +20,7 @@ jobs:
         pip install pandas requests astropy scipy pillow opencv-python-headless atproto
     - name: run script
       run: |
-        python hst_news_csv.py --days 10
+        python hst_news_csv.py --days 30
     - name: HST bot (Bluesky)
       continue-on-error: true
       env:

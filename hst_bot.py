@@ -192,6 +192,7 @@ def load_rows(days=7, csv=LATEST):
     df = pd.read_csv(csv, dtype={'obsid': str, 'proposal_id': str})
     df = df[pd.to_datetime(df['t_obs_release']) > pd.Timestamp.utcnow().tz_localize(None) - pd.Timedelta(days=days)].copy()
     df['file'] = df['dataURL'].str.split('/').str[-1]
+    cl.HST_MAST.update(df.loc[df['jpegURL'].fillna('').str.contains('mast.stsci.edu'), 'file'])  # not on S3 yet
     df['filt'] = df['filters'].fillna('').str.extract(r'(F\d{3,4}[A-Z]*)', expand=False).fillna('').str.lower()
     df = df[df['filt'] != ''].copy()
     df['wave'] = [wave_nm(f, i) for f, i in zip(df['filt'], df['instrument_name'])]
