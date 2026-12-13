@@ -329,3 +329,5 @@ IC486,2026-12-12 14:38:15.000,ifya23010_drc.fits;ifya23dsq_drc.fits,f225w,,skip:
 CLUTCH-TARGET-NN,2026-12-11 01:05:58.000,jfq8nn020_drc.fits;jfq8nn010_drc.fits,f606w;f435w,,skip: no named objects
 CLUTCH-TARGET-NL,2026-12-10 20:14:26.000,ifq8nl040_drc.fits;ifq8nl030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-NJ,2026-12-10 00:24:45.000,ifq8nj040_drc.fits;ifq8nj030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-NP,2026-12-12 15:16:40.000,jfq8np010_drz.fits;jfq8np020_drc.fits,f606w;f435w,,skip: no named objects in frame
+CLUTCH-TARGET-NO,2026-12-12 01:27:43.000,jfq8no020_drc.fits;jfq8no010_drc.fits,f606w;f435w,,skip: no named objects
