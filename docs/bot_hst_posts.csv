@@ -331,3 +331,8 @@ CLUTCH-TARGET-NL,2026-12-10 20:14:26.000,ifq8nl040_drc.fits;ifq8nl030_drz.fits,f
 CLUTCH-TARGET-NJ,2026-12-10 00:24:45.000,ifq8nj040_drc.fits;ifq8nj030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-NP,2026-12-12 15:16:40.000,jfq8np010_drz.fits;jfq8np020_drc.fits,f606w;f435w,,skip: no named objects in frame
 CLUTCH-TARGET-NO,2026-12-12 01:27:43.000,jfq8no020_drc.fits;jfq8no010_drc.fits,f606w;f435w,,skip: no named objects
+J074608.14+161328.89,2026-12-13 04:01:11.000,ifpj66010_drc.fits,f600lp,,skip: no named objects
+CLUTCH-TARGET-AW,2026-12-13 02:52:29.000,iffuww030_drz.fits,f098m,,skip: no named objects
+NGC1617,2026-12-13 00:56:25.000,ifxh25010_drc.fits,f336w,,skip: UV only
+CLUTCH-TARGET-NL,2026-12-10 20:14:26.000,ifq8nl040_drz.fits,f275w,,skip: UV only
+GD-71,2026-12-10 19:42:43.000,ifvo090b0_drc.fits;ifvo090e0_drc.fits;ifvo090d0_drc.fits;ifvo09050_drc.fits;ifvo09070_drc.fits;ifvo090c0_drc.fits;ifvo09040_drz.fits;ifvo09020_drc.fits;ifvo09090_drc.fits;ifvo09010_drc.fits;ifvo090a0_drc.fits;ifvo09080_drc.fits;ifvo09030_drc.fits;ifvo09060_drc.fits,f814w;f555w;f218w,,skip: no named objects
