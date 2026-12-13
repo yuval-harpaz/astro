@@ -336,3 +336,6 @@ CLUTCH-TARGET-AW,2026-12-13 02:52:29.000,iffuww030_drz.fits,f098m,,skip: no name
 NGC1617,2026-12-13 00:56:25.000,ifxh25010_drc.fits,f336w,,skip: UV only
 CLUTCH-TARGET-NL,2026-12-10 20:14:26.000,ifq8nl040_drz.fits,f275w,,skip: UV only
 GD-71,2026-12-10 19:42:43.000,ifvo090b0_drc.fits;ifvo090e0_drc.fits;ifvo090d0_drc.fits;ifvo09050_drc.fits;ifvo09070_drc.fits;ifvo090c0_drc.fits;ifvo09040_drz.fits;ifvo09020_drc.fits;ifvo09090_drc.fits;ifvo09010_drc.fits;ifvo090a0_drc.fits;ifvo09080_drc.fits;ifvo09030_drc.fits;ifvo09060_drc.fits,f814w;f555w;f218w,,skip: no named objects
+DW2111+0510,2026-12-13 08:11:44.000,jfob2k020_drc.fits;jfob2k010_drc.fits,f814w;f606w,,skip: no named objects
+CLUTCH-TARGET-AW,2026-12-13 04:45:59.000,iffuww040_drc.fits;iffuww030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-AW,2026-12-13 04:25:12.000,jffuww010_drc.fits,f606w,,skip: no named objects
