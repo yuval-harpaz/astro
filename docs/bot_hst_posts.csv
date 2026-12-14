@@ -352,3 +352,6 @@ CLUTCH-TARGET-AC,2026-12-11 20:48:08.000,jffuva020_drz.fits;jffuva010_drc.fits,f
 CLUTCH-TARGET-EM,2026-12-11 12:18:08.000,jffu5m020_drz.fits;jffu5m010_drc.fits,f606w;f435w,,skip: already posted
 CLUTCH-TARGET-NQ,2026-12-14 03:35:35.000,ifq8nq040_drc.fits,f275w,,skip: UV only
 CLUTCH-TARGET-NQ,2026-12-14 02:19:59.000,jfq8nq010_drc.fits,f606w,,skip: no named objects in frame
+NGC-104,2026-12-14 12:12:48.000,jftj01bsq_drc.fits;jftj01c9q_drz.fits;jftj01c8q_drz.fits;jftj01bkq_drz.fits;jftj01bqq_drc.fits;jftj01boq_drc.fits;jftj01bmq_drc.fits;jftj01bhq_drz.fits,f814w;f606w;f435w,NGC 104,https://bsky.app/profile/astrobothst.bsky.social/post/3n4mxvpebch2z
+CLUTCH-TARGET-NQ,2026-12-14 05:31:37.000,jfq8nq020_drc.fits;jfq8nq010_drc.fits,f606w;f435w,,skip: no named objects in frame
+LEDA-2815834,2026-12-13 21:51:55.000,jfob1i020_drc.fits;jfob1i010_drz.fits,f814w;f606w,,skip: already posted
