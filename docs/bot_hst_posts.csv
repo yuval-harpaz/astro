@@ -355,3 +355,8 @@ CLUTCH-TARGET-NQ,2026-12-14 02:19:59.000,jfq8nq010_drc.fits,f606w,,skip: no name
 NGC-104,2026-12-14 12:12:48.000,jftj01bsq_drc.fits;jftj01c9q_drz.fits;jftj01c8q_drz.fits;jftj01bkq_drz.fits;jftj01bqq_drc.fits;jftj01boq_drc.fits;jftj01bmq_drc.fits;jftj01bhq_drz.fits,f814w;f606w;f435w,NGC 104,https://bsky.app/profile/astrobothst.bsky.social/post/3n4mxvpebch2z
 CLUTCH-TARGET-NQ,2026-12-14 05:31:37.000,jfq8nq020_drc.fits;jfq8nq010_drc.fits,f606w;f435w,,skip: no named objects in frame
 LEDA-2815834,2026-12-13 21:51:55.000,jfob1i020_drc.fits;jfob1i010_drz.fits,f814w;f606w,,skip: already posted
+SNR-G292.0+01.8-CTR-W,2026-12-14 16:19:58.000,jfjk05020_drc.fits;jfjk05010_drc.fits,f625w;f475w,,skip: no named objects
+CLUTCH-TARGET-NT,2026-12-14 16:12:12.000,ifq8nt030_drz.fits,f098m,,skip: no named objects
+NGC-104,2026-12-14 16:02:10.000,jftj01ciq_drc.fits;jftj01ccq_drc.fits;jftj01ceq_drc.fits;jftj01biq_drc.fits;jftj01caq_drc.fits;jftj01cgq_drc.fits;jftj01ckq_drc.fits;jftj01bsq_drc.fits;jftj01c9q_drz.fits;jftj01c8q_drz.fits;jftj01bkq_drc.fits;jftj01bqq_drc.fits;jftj01boq_drc.fits;jftj01bmq_drc.fits;jftj01bhq_drz.fits,f850lp;f658n;f435w,NGC 104,https://bsky.app/profile/astrobothst.bsky.social/post/3n4nm533idj2a
+HE1310-1051,2026-12-14 15:08:13.000,ifya41d2q_drc.fits,f225w,,skip: UV only
+CLUTCH-TARGET-NQ,2026-12-14 03:35:35.000,ifq8nq040_drc.fits;ifq8nq030_drz.fits,f098m;f275w,,skip: no named objects
