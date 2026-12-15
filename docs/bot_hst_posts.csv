@@ -364,3 +364,5 @@ CLUTCH-TARGET-NT,2026-12-15 00:07:39.000,jfq8nt020_drc.fits;jfq8nt010_drc.fits,f
 CLUTCH-TARGET-NT,2026-12-14 18:50:21.000,ifq8nt040_drc.fits;ifq8nt030_drz.fits,f098m;f275w,,skip: no named objects
 GD-153,2026-12-14 23:49:47.000,ifyp01enq_drz.fits;ifyp01ekq_drz.fits;ifyp01efq_drz.fits;ifyp01e1q_drz.fits;ifyp01e5q_drz.fits,f140w;f098m,,skip: no named objects
 HE1310-1051,2026-12-14 15:58:41.000,ifya41010_drc.fits;ifya41d2q_drc.fits,f225w,,skip: UV only
+GD-153,2026-12-14 23:49:47.000,ifyp01enq_drz.fits;ifyp01ekq_drz.fits;ifyp01efq_drz.fits;ifyp01e1q_drz.fits;ifyp01dyq_drz.fits;ifyp01e5q_drz.fits,f140w;f098m,,skip: no named objects
+CLUTCH-TARGET-NQ,2026-12-14 05:31:37.000,jfq8nq020_drc.fits;jfq8nq010_drz.fits,f606w;f435w,,skip: no named objects in frame
