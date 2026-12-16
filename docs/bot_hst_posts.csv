@@ -368,3 +368,5 @@ GD-153,2026-12-14 23:49:47.000,ifyp01enq_drz.fits;ifyp01ekq_drz.fits;ifyp01efq_d
 CLUTCH-TARGET-NQ,2026-12-14 05:31:37.000,jfq8nq020_drc.fits;jfq8nq010_drz.fits,f606w;f435w,,skip: no named objects in frame
 CLUTCH-TARGET-NT,2026-12-15 00:07:39.000,jfq8nt020_drc.fits;jfq8nt010_drz.fits,f606w;f435w,,skip: already posted
 NGC-104,2026-12-14 16:02:10.000,jftj01ciq_drc.fits;jftj01ccq_drc.fits;jftj01ceq_drc.fits;jftj01biq_drc.fits;jftj01caq_drc.fits;jftj01cgq_drc.fits;jftj01ckq_drc.fits;jftj01bsq_drc.fits;jftj01c9q_drz.fits;jftj01c8q_drz.fits;jftj01bkq_drc.fits;jftj01bqq_drc.fits;jftj01boq_drz.fits;jftj01bmq_drc.fits;jftj01bhq_drz.fits,f850lp;f658n;f435w,,skip: already posted
+PARALLEL-FIELD-672-H2,2026-12-15 21:58:49.000,jfq2h2010_drc.fits,f814w,,skip: no named objects
+CLUTCH-TARGET-AW,2026-12-13 04:25:12.000,jffuww010_drz.fits,f606w,,skip: no named objects
