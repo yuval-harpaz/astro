@@ -373,3 +373,5 @@ CLUTCH-TARGET-AW,2026-12-13 04:25:12.000,jffuww010_drz.fits,f606w,,skip: no name
 HE1310-1051,2026-12-14 15:58:41.000,ifya41010_drc.fits;ifya41d2q_drz.fits,f225w,,skip: UV only
 CLUTCH-TARGET-NQ,2026-12-14 05:31:37.000,jfq8nq020_drz.fits;jfq8nq010_drc.fits,f606w;f435w,,skip: no named objects in frame
 CLUTCH-TARGET-NQ,2026-12-14 03:35:35.000,ifq8nq040_drz.fits;ifq8nq030_drz.fits,f098m;f275w,,skip: no named objects
+NGC-104,2026-12-14 16:02:10.000,jftj01ciq_drc.fits;jftj01ccq_drc.fits;jftj01ceq_drc.fits;jftj01biq_drc.fits;jftj01caq_drz.fits;jftj01cgq_drc.fits;jftj01ckq_drc.fits;jftj01bsq_drc.fits;jftj01c9q_drz.fits;jftj01c8q_drz.fits;jftj01bkq_drc.fits;jftj01bqq_drz.fits;jftj01boq_drc.fits;jftj01bmq_drc.fits;jftj01bhq_drz.fits,f850lp;f658n;f435w,,skip: already posted
+LEDA-2815834,2026-12-13 21:51:55.000,jfob1i020_drz.fits;jfob1i010_drz.fits,f814w;f606w,,skip: already posted
