@@ -380,3 +380,8 @@ CLUTCH-TARGET-NT,2026-12-14 18:50:21.000,ifq8nt040_drz.fits;ifq8nt030_drz.fits,f
 NGC-104,2026-12-14 16:02:10.000,jftj01ciq_drz.fits;jftj01ccq_drc.fits;jftj01ceq_drc.fits;jftj01biq_drc.fits;jftj01caq_drz.fits;jftj01cgq_drc.fits;jftj01ckq_drc.fits;jftj01bsq_drc.fits;jftj01c9q_drz.fits;jftj01c8q_drz.fits;jftj01bkq_drc.fits;jftj01bqq_drc.fits;jftj01boq_drc.fits;jftj01bmq_drc.fits;jftj01bhq_drz.fits,f850lp;f658n;f435w,,skip: already posted
 HE1310-1051,2026-12-14 15:58:41.000,ifya41010_drz.fits;ifya41d2q_drc.fits,f225w,,skip: UV only
 NGC-104,2026-12-14 16:02:10.000,jftj01ciq_drz.fits;jftj01ccq_drz.fits;jftj01ceq_drc.fits;jftj01biq_drc.fits;jftj01caq_drz.fits;jftj01cgq_drc.fits;jftj01ckq_drc.fits;jftj01bsq_drc.fits;jftj01c9q_drz.fits;jftj01c8q_drz.fits;jftj01bkq_drc.fits;jftj01bqq_drc.fits;jftj01boq_drc.fits;jftj01bmq_drc.fits;jftj01bhq_drz.fits,f850lp;f658n;f435w,,skip: already posted
+CLUTCH-TARGET-NY,2026-12-17 06:08:06.000,jfq8ny020_drc.fits;jfq8ny010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NY,2026-12-17 04:14:43.000,ifq8ny040_drc.fits,f275w,,skip: UV only
+CLUTCH-TARGET-JM,2026-12-17 02:06:49.000,jfq8sd010_drc.fits,f814w,,skip: no named objects
+CLUTCH-TARGET-JM,2026-12-17 01:30:06.000,ifq8sd030_drc.fits;ifq8sd040_drc.fits,f275w;f225w,,skip: UV only
+NGC-121,2026-12-17 01:31:02.000,ifly13010_drc.fits,f275w,,skip: UV only
