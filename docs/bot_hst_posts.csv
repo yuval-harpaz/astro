@@ -390,3 +390,10 @@ CLUTCH-TARGET-NY,2026-12-17 04:14:43.000,ifq8ny040_drc.fits;ifq8ny030_drz.fits,,
 CLUTCH-TARGET-JM,2026-12-17 03:17:41.000,jfq8sd020_drc.fits;jfq8sd010_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
 PARALLEL-FIELD-672-H2,2026-12-15 21:58:49.000,jfq2h2010_drz.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
 NGC-104,2026-12-14 16:02:10.000,jftj01ciq_drc.fits;jftj01ccq_drz.fits;jftj01ceq_drc.fits;jftj01biq_drc.fits;jftj01caq_drc.fits;jftj01cgq_drc.fits;jftj01ckq_drz.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
+CLUTCH-TARGET-NW,2026-12-17 17:38:08.000,jfq8nw010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-NW,2026-12-17 16:37:20.000,ifq8nw030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-NU,2026-12-17 14:16:47.000,ifq8nu040_drz.fits;ifq8nu030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-NV,2026-12-17 13:57:38.000,ifq8nv030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-NY,2026-12-17 06:08:06.000,jfq8ny020_drc.fits;jfq8ny010_drz.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NY,2026-12-17 04:14:43.000,ifq8ny040_drc.fits;ifq8ny030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-JM,2026-12-17 03:17:41.000,jfq8sd020_drc.fits;jfq8sd010_drz.fits,f814w;f435w,,skip: no named objects
