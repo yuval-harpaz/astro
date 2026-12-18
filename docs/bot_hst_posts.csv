@@ -425,3 +425,6 @@ N3372-TR15,2026-12-18 11:13:41.000,jfi701010_drc.fits,f658n,,skip: no named obje
 N3372-TR15,2026-12-18 10:52:49.000,ifi701030_drc.fits,f656n,,skip: no named objects
 CLUTCH-TARGET-BW,2026-12-18 05:02:16.000,jffuxw020_drc.fits;jffuxw010_drc.fits,f606w;f435w,,skip: no named objects in frame
 PA30-NW,2026-12-18 01:26:16.000,ifod04010_drc.fits,f673n,,skip: no named objects
+DW1111P5631,2026-12-18 16:55:03.000,jfmy66020_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
+DW1330P4731,2026-12-18 15:33:30.000,jfmy1j020_drc.fits;jfmy1j010_drc.fits,f814w;f606w,,skip: no named objects
+N3372-TR15,2026-12-18 14:55:57.000,jfi701020_drc.fits;jfi701010_drc.fits,f658n,,skip: no named objects
