@@ -407,3 +407,17 @@ CLUTCH-TARGET-NV,2026-12-17 18:13:02.000,jfq8nv020_drc.fits;jfq8nv010_drc.fits,f
 CLUTCH-TARGET-NV,2026-12-17 16:31:40.000,ifq8nv040_drc.fits;ifq8nv030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-NU,2026-12-17 17:34:58.000,jfq8nu020_drc.fits;jfq8nu010_drc.fits,f606w;f435w,,skip: no named objects
 CLUTCH-TARGET-NU,2026-12-17 14:16:47.000,ifq8nu040_drc.fits;ifq8nu030_drz.fits,f098m;f275w,,skip: no named objects
+NGC-121,2026-12-18 03:04:11.000,ifly14010_drc.fits;ifly13010_drc.fits,f275w,,skip: UV only
+CLUTCH-TARGET-DA,2026-12-18 02:59:53.000,iffuza040_drc.fits;iffuza030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-DA,2026-12-18 02:48:06.000,jffuza010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-GO,2026-12-18 02:36:32.000,jffuto020_drc.fits;jffuto010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-GO,2026-12-18 00:44:10.000,iffuto040_drc.fits;iffuto030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-BW,2026-12-18 01:45:55.000,iffuxw040_drc.fits;iffuxw030_drz.fits,f098m;f275w,,skip: no named objects in frame
+CLUTCH-TARGET-BW,2026-12-18 01:03:15.000,jffuxw010_drz.fits,f606w,,skip: no named objects in frame
+LEDA-2815835,2026-12-18 01:32:45.000,jfob1j020_drc.fits;jfob1j010_drc.fits,f814w;f606w,LEDA 2815835,https://bsky.app/profile/astrobothst.bsky.social/post/3n4wff73mhi2w
+PA30-NW,2026-12-18 01:26:16.000,ifod04010_drz.fits,f673n,,skip: no named objects
+QSO-J0530+13,2026-12-17 23:45:11.000,jf55cf010_drz.fits;jf55cfr9q_drz.fits,f435w,,skip: already posted
+CLUTCH-TARGET-NW,2026-12-17 20:58:18.000,jfq8nw020_drz.fits;jfq8nw010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NW,2026-12-17 19:10:12.000,ifq8nw040_drz.fits;ifq8nw030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-NV,2026-12-17 18:13:02.000,jfq8nv020_drc.fits;jfq8nv010_drz.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-JM,2026-12-17 03:17:41.000,jfq8sd020_drz.fits;jfq8sd010_drz.fits,f814w;f435w,,skip: no named objects
