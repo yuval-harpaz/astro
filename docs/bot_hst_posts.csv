@@ -397,3 +397,13 @@ CLUTCH-TARGET-NV,2026-12-17 13:57:38.000,ifq8nv030_drz.fits,f098m,,skip: no name
 CLUTCH-TARGET-NY,2026-12-17 06:08:06.000,jfq8ny020_drc.fits;jfq8ny010_drz.fits,f606w;f435w,,skip: no named objects
 CLUTCH-TARGET-NY,2026-12-17 04:14:43.000,ifq8ny040_drc.fits;ifq8ny030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-JM,2026-12-17 03:17:41.000,jfq8sd020_drc.fits;jfq8sd010_drz.fits,f814w;f435w,,skip: no named objects
+CLUTCH-TARGET-BW,2026-12-18 00:03:46.000,iffuxw030_drz.fits,f098m,,skip: no named objects
+QSO-J0530+13,2026-12-17 23:45:11.000,jf55cf010_drc.fits;jf55cfr9q_drz.fits,f435w,LEDA 2824388,https://bsky.app/profile/astrobothst.bsky.social/post/3n4vri5owyx2l
+CLUTCH-TARGET-GO,2026-12-17 21:42:01.000,jffuto010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-GO,2026-12-17 20:42:16.000,iffuto030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-NW,2026-12-17 20:58:18.000,jfq8nw020_drc.fits;jfq8nw010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NW,2026-12-17 19:10:12.000,ifq8nw040_drc.fits;ifq8nw030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-NV,2026-12-17 18:13:02.000,jfq8nv020_drc.fits;jfq8nv010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NV,2026-12-17 16:31:40.000,ifq8nv040_drc.fits;ifq8nv030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-NU,2026-12-17 17:34:58.000,jfq8nu020_drc.fits;jfq8nu010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NU,2026-12-17 14:16:47.000,ifq8nu040_drc.fits;ifq8nu030_drz.fits,f098m;f275w,,skip: no named objects
