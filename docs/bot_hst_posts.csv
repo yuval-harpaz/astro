@@ -421,3 +421,7 @@ CLUTCH-TARGET-NW,2026-12-17 20:58:18.000,jfq8nw020_drz.fits;jfq8nw010_drc.fits,f
 CLUTCH-TARGET-NW,2026-12-17 19:10:12.000,ifq8nw040_drz.fits;ifq8nw030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-NV,2026-12-17 18:13:02.000,jfq8nv020_drc.fits;jfq8nv010_drz.fits,f606w;f435w,,skip: no named objects
 CLUTCH-TARGET-JM,2026-12-17 03:17:41.000,jfq8sd020_drz.fits;jfq8sd010_drz.fits,f814w;f435w,,skip: no named objects
+N3372-TR15,2026-12-18 11:13:41.000,jfi701010_drc.fits,f658n,,skip: no named objects
+N3372-TR15,2026-12-18 10:52:49.000,ifi701030_drc.fits,f656n,,skip: no named objects
+CLUTCH-TARGET-BW,2026-12-18 05:02:16.000,jffuxw020_drc.fits;jffuxw010_drc.fits,f606w;f435w,,skip: no named objects in frame
+PA30-NW,2026-12-18 01:26:16.000,ifod04010_drc.fits,f673n,,skip: no named objects
