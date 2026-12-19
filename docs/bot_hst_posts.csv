@@ -428,3 +428,8 @@ PA30-NW,2026-12-18 01:26:16.000,ifod04010_drc.fits,f673n,,skip: no named objects
 DW1111P5631,2026-12-18 16:55:03.000,jfmy66020_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
 DW1330P4731,2026-12-18 15:33:30.000,jfmy1j020_drc.fits;jfmy1j010_drc.fits,f814w;f606w,,skip: no named objects
 N3372-TR15,2026-12-18 14:55:57.000,jfi701020_drc.fits;jfi701010_drc.fits,f658n,,skip: no named objects
+N300-C,2026-12-18 20:55:48.000,jf9s40010_drc.fits;jf9s40020_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
+N300-C,2026-12-18 20:05:25.000,if9s40n1q_drc.fits;if9s40n5q_drc.fits;if9s40mxq_drz.fits;if9s40muq_drz.fits,f160w;f110w;f555w,,skip: no named objects
+NGC-121,2026-12-18 20:37:24.000,ifly12010_drc.fits;ifly14010_drc.fits;ifly13010_drc.fits,f275w,,skip: UV only
+PA30-NE,2026-12-18 19:41:28.000,ifod01010_drc.fits,f673n,,skip: no named objects
+DW1111P5631,2026-12-18 16:55:03.000,jfmy66020_drc.fits;jfmy66010_drc.fits,f814w;f606w,,skip: no named objects
