@@ -452,3 +452,9 @@ CLUTCH-TARGET-NS,2026-12-19 23:42:31.000,ifq8ns040_drz.fits;ifq8ns030_drz.fits,,
 DW1315P4304,2026-12-19 10:55:50.000,jfmy1b010_drc.fits;jfmy1b020_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
 N300-C,2026-12-18 20:55:48.000,jf9s40010_drc.fits;jf9s40020_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
 CLUTCH-TARGET-NV,2026-12-17 18:13:02.000,jfq8nv020_drz.fits;jfq8nv010_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
+DW1315P4123,2026-12-20 07:43:50.000,jfmy0w010_drc.fits,f606w,,skip: no named objects
+PA30-NE,2026-12-20 03:43:14.000,ifod02010_drc.fits;ifod01010_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
+CLUTCH-TARGET-NS,2026-12-20 02:53:18.000,jfq8ns020_drc.fits;jfq8ns010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NS,2026-12-19 23:42:31.000,ifq8ns040_drc.fits;ifq8ns030_drz.fits,f098m;f275w,,skip: no named objects
+DW1315P4304,2026-12-19 10:55:50.000,jfmy1b010_drc.fits;jfmy1b020_drc.fits,f814w;f606w,,skip: no named objects
+N300-C,2026-12-18 20:55:48.000,jf9s40010_drc.fits;jf9s40020_drc.fits,f814w;f606w,,skip: no named objects in frame
