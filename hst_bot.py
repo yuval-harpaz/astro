@@ -45,6 +45,7 @@ SIMBAD_HOSTS = ['simbad.idia.ac.za', 'simbad.cfa.harvard.edu', 'simbad.harvard.e
 CATALOGS = [('M %', r'M \d+'), ('NGC %', r'NGC \d+[A-Z]?'), ('IC %', r'IC \d+[A-Z]?'), ('APG %', r'Arp \d+'),
             ('UGC %', r'UGC \d+[A-Z]?'), ('ESO %', r'ESO \d+-\d+[A-Z]?'), ('ACO %', r'ACO (S )?\d+'),
             ('Mrk %', r'Mrk \d+[A-Z]?'), ('LEDA %', r'LEDA \d+'), ('PGC %', r'PGC \d+'), ('SN %', r'SN \d{4}[A-Za-z]{1,3}')]
+NICKNAME_RANK = 3  # an object labeled by its Wikipedia name (catalogs.py) comes right after M, NGC and IC
 FAINT = ('LEDA', 'PGC')  # dropped first when a field has too many labels
 MAX_LABELS = 5
 MAX_MP = 4  # megapixels of the reference grid (block-averaged on download)
@@ -123,8 +124,9 @@ def _oid(label):
 def catalog_objects(ra, dec, rad):
     """named_objects from OpenNGC and LEDA."""
     df = catalogs.nearby(ra, dec, rad)
-    out = [{'oid': _oid(o['label']), 'label': o['label'], 'rank': catalog_rank(o['label']), 'ra': o['ra'], 'dec': o['dec'],
-            'otype': o['otype'], 'ids': {norm(i) for i in o['ids']}} for _, o in df.iterrows()
+    out = [{'oid': _oid(o['label']), 'label': lab, 'rank': NICKNAME_RANK if catalog_rank(lab) is None else catalog_rank(lab),
+            'ra': o['ra'], 'dec': o['dec'], 'otype': o['otype'], 'ids': {norm(i) for i in [*o['ids'], lab]}}
+           for _, o in df.iterrows() for lab in [catalogs.short_label(o['label'], o['ids'])]
            if catalog_rank(o['label']) is not None and o['otype'] not in ('*', '**', '?')]  # some NGC / IC numbers are plain stars
     return pd.DataFrame(out, columns=['oid', 'label', 'rank', 'ra', 'dec', 'otype', 'ids'])
 
@@ -138,10 +140,13 @@ def catalog_target(target):
             continue
         # the name as it was asked (NGC 34, not NGC 17) when it is of a named catalog, else MAST's name for it
         lab = next((clean_id(n) for n in (base, name, got[0]) if n and catalog_rank(n) is not None), None)
-        if not lab:
-            return None
         objs = catalog_objects(got[1], got[2], 0.02)
-        same = objs[[norm(lab) in i for i in objs['ids']]] if len(objs) else objs
+        wanted = {norm(lab)} if lab else {norm(name), norm(got[0])}  # CYGNUS-A: known by its nickname
+        same = objs[[bool(wanted & i) for i in objs['ids']]] if len(objs) else objs
+        if not lab:
+            if not len(same):
+                return None
+            lab = same['label'].iloc[0]
         return {'oid': int(same['oid'].iloc[0]) if len(same) else _oid(lab), 'label': lab, 'ra': got[1], 'dec': got[2]}
     return None
 
@@ -162,9 +167,11 @@ def named_objects(ra, dec, rad):
     for oid, rows in df.groupby('oid'):
         lab = _best(rows)
         if lab:
-            out.append({'oid': int(oid), 'label': lab, 'rank': catalog_rank(lab), 'ra': float(rows['ra'].iloc[0]),
+            names = [clean_id(i) for i in rows['id']]
+            rank, lab = catalog_rank(lab), catalogs.short_label(lab, names)  # Cygnus A, not LEDA 63932
+            out.append({'oid': int(oid), 'label': lab, 'rank': NICKNAME_RANK if catalog_rank(lab) is None else rank, 'ra': float(rows['ra'].iloc[0]),
                         'dec': float(rows['dec'].iloc[0]), 'otype': rows['otype'].iloc[0],
-                        'ids': {norm(clean_id(i)) for i in rows['id']}})
+                        'ids': {norm(i) for i in [*names, lab]}})
     return pd.DataFrame(out, columns=['oid', 'label', 'rank', 'ra', 'dec', 'otype', 'ids'])
 
 
@@ -232,7 +239,7 @@ def resolve_target(target):
         print(f'resolve {target}: {e}')
         return None
     same = [clean_id(i) for i in ids['id'] if catalog_rank(i) is not None and norm(clean_id(i)) == norm(target)]
-    lab = same[0] if same else _best(ids)  # NGC0034 -> NGC 34, not its other name NGC 17
+    lab = same[0] if same else _best(ids) and catalogs.short_label(_best(ids), [clean_id(i) for i in ids['id']])  # NGC0034 -> NGC 34, not its other name NGC 17
     if not lab:
         return None
     return {'oid': oid, 'label': lab, 'ra': float(df['ra'].iloc[0]), 'dec': float(df['dec'].iloc[0])}
@@ -531,7 +538,7 @@ def process(group, do_post=False, log=None, out_dir=OUT):
         ra, dec, rad = cl.footprint(ref)
         objs = named_objects(ra, dec, rad)
         if sn and target_obj is not None and not (objs['oid'] == target_obj['oid']).any():  # label the supernova itself
-            objs = pd.concat([objs, pd.DataFrame([{**target_obj, 'rank': catalog_rank(target_obj['label']), 'otype': 'SN*',
+            objs = pd.concat([objs, pd.DataFrame([{**target_obj, 'rank': catalog_rank(target_obj['label']) or 0, 'otype': 'SN*',
                                                    'ids': {norm(target_obj['label'])}}])], ignore_index=True)
         labels = select_labels(frame_labels(ref, objs), target_obj)
         if target_obj is not None:  # the target's own name (NGC 34), not another id of it (NGC 17)

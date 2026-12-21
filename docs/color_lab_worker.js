@@ -8,9 +8,10 @@ const BLOCK = 2880;
 // CDS main site down since Nov 2026 (cybersecurity incident); in Dec 2026 IDIA (South Africa) and Harvard time out too
 const SIMBAD_HOSTS = ['simbad.idia.ac.za', 'simbad.cfa.harvard.edu', 'simbad.harvard.edu', 'simbad.cds.unistra.fr'];
 const SIMBAD_MAX = 5000;
-const OPENNGC = 'openngc.csv';  // written by catalogs.py
+const OPENNGC = 'openngc.csv', NICKNAMES = 'nicknames.csv';  // written by catalogs.py
+const SAME_ARCSEC = 6;  // as in catalogs.py
 const LEDA = 'https://vizier.cfa.harvard.edu/viz-bin/asu-tsv';  // VII/237 (PGC / HyperLEDA galaxies) at VizieR Harvard
-let simbadDownUntil = 0, ngcTable = null;
+let simbadDownUntil = 0, ngcTable = null, nickTable = null;
 let py = null;
 let cacheKey = null;  // settings that require re-reading layers from scratch
 let t0 = performance.now();  // clock shared with color_lab.step(), reset per compose
@@ -54,6 +55,37 @@ async function ngcObjects(ra, dec, rad) {
     });
   }
   return ngcTable.filter(o => Math.abs(o.dec - dec) <= rad && sepDeg(ra, dec, o.ra, o.dec) <= rad).map(o => ({ ...o, ids: [...o.ids] }));
+}
+async function nicknames() {  // {'LEDA 63932': 'Cygnus A'}: titles of Wikipedia articles
+  if (!nickTable) {
+    const r = await fetch(NICKNAMES);
+    if (!r.ok) throw new Error(`${NICKNAMES}: HTTP ${r.status}`);
+    nickTable = new Map((await r.text()).trim().split(/\r?\n/).slice(1).map(l => [l.slice(0, l.indexOf(',')), l.slice(l.indexOf(',') + 1).replace(/^"|"$/g, '')]));
+  }
+  return nickTable;
+}
+// LEDA galaxies into the OpenNGC list (one object for both): by name, then by position, nearest first, each used once
+// (LEDA lacks the NGC / IC name of about a quarter of them). Like nearby() in catalogs.py
+function mergeLeda(ngc, leda) {
+  const known = new Map(ngc.flatMap(o => o.ids.map(n => [n, o]))), same = new Map();
+  for (const g of leda) { const o = g.ids.map(n => known.get(n)).find(Boolean); if (o) same.set(g, o); }
+  const taken = new Set(same.values()), pairs = [];
+  for (const o of ngc) if (o.otype === 'G' && !taken.has(o))
+    for (const g of leda) if (!same.has(g) && Math.abs(g.dec - o.dec) * 3600 < SAME_ARCSEC) {
+      const d = 3600 * Math.hypot(((g.ra - o.ra + 540) % 360 - 180) * Math.cos(o.dec * Math.PI / 180), g.dec - o.dec);
+      if (d < SAME_ARCSEC) pairs.push([d, g, o]);
+    }
+  for (const [, g, o] of pairs.sort((a, b) => a[0] - b[0])) if (!same.has(g) && !taken.has(o)) { same.set(g, o); taken.add(o); }
+  for (const [g, o] of same) o.ids.push(...g.ids);
+  return [...ngc, ...leda.filter(g => !same.has(g))];
+}
+// The label: M / NGC / IC number with the common name, "NGC 5128 (Centaurus A)"; else the name, "Cygnus A"; else the
+// catalog number. With ledaFirst every galaxy of LEDA shows its LEDA number, the rest in parentheses.
+function labelOf(o, nick, ledaFirst) {
+  const name = o.ids.map(n => nick.get(n)).find(Boolean) || '', main = /^(M|NGC|IC) \d/.test(o.id), leda = o.ids.find(n => n.startsWith('LEDA '));
+  if (name) o.ids.push(name);  // the filter finds it by name too
+  if (ledaFirst && leda) { const other = main ? o.id : name || (o.id === leda ? '' : o.id); return other ? `${leda} (${other})` : leda; }
+  return main ? (name && !/\d/.test(name) ? `${o.id} (${name})` : o.id) : name || o.id;
 }
 async function ledaObjects(ra, dec, rad) {  // like leda() in catalogs.py
   const r = await fetch(`${LEDA}?` + new URLSearchParams({ '-source': 'VII/237/pgc', '-c': `${ra.toFixed(6)} ${dec < 0 ? '' : '+'}${dec.toFixed(6)}`,
@@ -761,13 +793,11 @@ self.onmessage = async (ev) => {
             const gal = await ledaObjects(ra, dec, rad);
             log(`LEDA: ${gal.length} galaxies ${where}`);
             truncated = gal.length >= SIMBAD_MAX;
-            const known = new Map(rows.flatMap(o => o.ids.map(n => [n, o])));
-            for (const g of gal) {
-              const same = g.ids.map(n => known.get(n)).find(Boolean);
-              if (same) same.ids.push(...g.ids); else rows.push(g);  // in both: one label, found by all its names
-            }
+            rows = mergeLeda(rows, gal);
           } catch (e) { note = `${note ? 'SIMBAD and LEDA are' : 'LEDA is'} down: NGC / IC only`; log(`LEDA failed: ${e.message}`); }
         }
+        const nick = await nicknames().catch(e => { log(`no common names: ${e.message}`); return new Map(); });
+        for (const o of rows) o.id = labelOf(o, nick, source === 'leda');
       }
       const pr = cl.sky_to_pix(ref, py.toPy(rows.map(o => o.ra)), py.toPy(rows.map(o => o.dec)));
       const [xs, ys] = pr.toJs(); pr.destroy();

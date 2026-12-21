@@ -1,23 +1,29 @@
 """Named objects without SIMBAD: OpenNGC (NGC, IC, Messier; docs/openngc.csv) and LEDA (PGC galaxies, from VizieR at Harvard).
 
 Used by hst_bot.py and roman_news.py when the SIMBAD servers are down; color_lab_worker.js does the same in JS.
-    python catalogs.py    rewrites docs/openngc.csv from the OpenNGC copy of the GAVO data center (Heidelberg)
+    python catalogs.py    rewrites docs/openngc.csv from the OpenNGC copy of the GAVO data center (Heidelberg), and
+                          docs/nicknames.csv (LEDA 63932 -> Cygnus A) from Wikidata: titles of English Wikipedia articles
 OpenNGC is by Mattia Verga, license CC-BY-SA-4.0: https://github.com/mattiaverga/OpenNGC
 """
 import io
 import os
 import re
+import time
+import unicodedata
 
 import numpy as np
 import pandas as pd
 import requests
 
 OPENNGC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', 'openngc.csv')
+NICKNAMES = os.path.join(os.path.dirname(OPENNGC), 'nicknames.csv')
+WIKIDATA = 'https://query.wikidata.org/sparql'
 GAVO = 'https://dc.g-vo.org/tap/sync'
 VIZIER = 'https://vizier.cfa.harvard.edu/viz-bin/asu-tsv'
 # OpenNGC types -> SIMBAD object type codes
 OTYPES = {'G': 'G', 'GPair': 'PaG', 'GTrpl': 'GrG', 'GGroup': 'GrG', 'GCl': 'GlC', 'OCl': 'OpC', 'Cl+N': 'OpC', '*Ass': 'As*', 'PN': 'PN',
           'SNR': 'SNR', 'HII': 'HII', 'RfN': 'RNe', 'EmN': 'HII', 'Neb': 'GNe', 'Nova': 'No*', '*': '*', '**': '**', 'Other': '?'}
+SAME_ARCSEC = 6  # an NGC / IC galaxy without a LEDA entry of its name is the LEDA galaxy this close to it
 # alternate names in LEDA that make a better label than the LEDA number
 LEDA_NAMES = [r'(NGC)(\d+[A-Z]?)', r'(IC)(\d+[A-Z]?)', r'(UGC)(\d+[A-Z]?)', r'(ESO)(\d+-\d+[A-Z]?)']
 
@@ -50,6 +56,65 @@ def build():
                         'ids': [';'.join(ids[n]) for n in df['label']]})
     out.to_csv(OPENNGC, index=False)
     return out
+
+
+# famous galaxies whose Wikidata entry has no LEDA number
+MORE_NICKNAMES = {'LEDA 54559': "Hoag's Object", 'LEDA 29653': 'Sextans A', 'LEDA 27182': 'I Zwicky 18'}
+CATALOG_TITLE = re.compile(r'(NGC|IC|Messier|M|UGC|UGCA|ESO|PGC|LEDA|MCG|CGCG)[ -]*[\d+-]')
+
+
+def _nickname(title):
+    """Article title -> name for a label (plain ASCII, for OpenCV), None for catalog numbers and titles that need their
+    parentheses: 'Leo I (dwarf galaxy)' -> 'Leo I', 'Ring Nebula (NGC 6822)' -> None"""
+    m = re.fullmatch(r'(.*?)(?: \((.*)\))?', title)
+    if CATALOG_TITLE.match(title) or re.search(r'\d', m.group(2) or ''):
+        return None
+    name = re.sub('[\u2010-\u2015\u2212]', '-', m.group(1)).replace('\u2019', "'")
+    return unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode().strip() or None
+
+
+def build_nicknames():
+    """id, name: LEDA numbers with any name, NGC / IC numbers only with names without digits (Iris Nebula, not 3C 75)."""
+    names = {}
+    for qid, cat in (('Q1479861', 'LEDA'), ('Q14534', 'NGC'), ('Q741672', 'IC')):  # PGC, NGC, IC
+        q = f'''SELECT DISTINCT ?code ?title WHERE {{ ?st pq:P972 wd:{qid} ; ps:P528 ?code . ?item p:P528 ?st .
+                ?art schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }}'''
+        r = requests.get(WIKIDATA, params={'query': q}, timeout=90,
+                         headers={'Accept': 'text/csv', 'User-Agent': 'galaxy-nicknames/1.0'})
+        r.raise_for_status()
+        df = pd.read_csv(io.StringIO(r.content.decode('utf-8')), dtype=str, keep_default_na=False)
+        print(f'{cat}: {len(df)} articles')
+        for code, title in sorted(zip(df['code'], df['title'])):
+            m = re.fullmatch(r'(?:[A-Z]+ ?)?0*(\d+)', code.strip())
+            name = _nickname(title)
+            if not m or not name or (cat != 'LEDA' and re.search(r'\d', name)):
+                continue
+            key = f'{cat} {m.group(1)}'
+            if key not in names or len(name) < len(names[key]):
+                names[key] = name
+        time.sleep(2)
+    if len(names) < 100:
+        raise RuntimeError(f'only {len(names)} nicknames')
+    names = {**MORE_NICKNAMES, **names}
+    pd.DataFrame(sorted(names.items()), columns=['id', 'name']).to_csv(NICKNAMES, index=False)
+    return names
+
+
+_names = None
+
+
+def nickname(ids):
+    """The Wikipedia name of an object from its catalog names, or ''."""
+    global _names
+    if _names is None:
+        df = pd.read_csv(NICKNAMES, dtype=str, keep_default_na=False)
+        _names = dict(zip(df['id'], df['name']))
+    return next((_names[i] for i in ids if i in _names), '')
+
+
+def short_label(label, ids):
+    """The Messier, NGC or IC number if there is one, else the nickname, else the label as it is."""
+    return label if re.match(r'(M|NGC|IC) \d', label) else nickname(ids) or label
 
 
 def _within(df, ra, dec, rad):
@@ -100,13 +165,24 @@ def nearby(ra, dec, rad):
         print(f'LEDA failed: {e}')
         return ngc
     row_of = {n: k for k, ids in enumerate(ngc['ids']) for n in ids}
-    new = []
+    same = {}  # LEDA row -> OpenNGC row, by name
     for k, ids in enumerate(gal['ids']):
         hit = [row_of[n] for n in ids if n in row_of]
-        if hit:  # the same galaxy: keep its LEDA and other names
-            ngc.at[hit[0], 'ids'] = list(dict.fromkeys(ngc.at[hit[0], 'ids'] + ids))
-        else:
-            new.append(k)
+        if hit:
+            same[k] = hit[0]
+    # then by position (LEDA lacks the NGC / IC name of about a quarter of them), nearest first, each used once
+    pairs, taken = [], set(same.values())
+    for j in ngc.index[ngc['otype'] == 'G']:
+        if j not in taken and len(gal):
+            d = 3600 * np.hypot(((gal['ra'] - ngc['ra'][j] + 180) % 360 - 180) * np.cos(np.radians(ngc['dec'][j])), gal['dec'] - ngc['dec'][j])
+            pairs += [(d[k], k, j) for k in gal.index[d < SAME_ARCSEC] if k not in same]
+    for _, k, j in sorted(pairs):
+        if k not in same and j not in taken:
+            same[k] = j
+            taken.add(j)
+    for k, j in same.items():  # the same galaxy: keep its LEDA and other names
+        ngc.at[j, 'ids'] = list(dict.fromkeys(ngc.at[j, 'ids'] + gal['ids'][k]))
+    new = [k for k in gal.index if k not in same]
     return pd.concat([ngc, gal.iloc[new]], ignore_index=True) if new else ngc
 
 
@@ -120,3 +196,4 @@ def mast_position(name):
 
 if __name__ == '__main__':
     print(f'{len(build())} objects -> {OPENNGC}')
+    print(f'{len(build_nicknames())} names -> {NICKNAMES}')
