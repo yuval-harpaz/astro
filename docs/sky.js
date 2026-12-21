@@ -1,7 +1,8 @@
 // Shared sky helpers for jwst_latest_release.html, hst_latest_release.html and color_lab.html:
 // coordinate parsing / formatting, angular distance, cone filters, SIMBAD name lookup and autocomplete.
-// SIMBAD mirrors (CORS enabled), tried in order: the CDS main site is down since Nov 2026 (cybersecurity incident)
-// and the Harvard mirror is unreachable; IDIA (South Africa) works.
+// Names are resolved by whichever answers first: MAST's resolver (STScI, the reliable one), Sesame at VizieR Harvard
+// (on and off), Wikipedia for nicknames (article -> its NGC / SIMBAD name -> MAST) and the SIMBAD mirrors, which also serve the completions. The CDS main site is down since Nov 2026
+// (cybersecurity incident); in Dec 2026 the mirrors at IDIA (South Africa) and Harvard time out too. All CORS enabled.
 const Sky = (() => {
   const SIMBAD_HOSTS = ['simbad.idia.ac.za', 'simbad.cfa.harvard.edu', 'simbad.harvard.edu', 'simbad.cds.unistra.fr'];
   const d2r = Math.PI / 180;
@@ -39,26 +40,88 @@ const Sky = (() => {
     return { ra, dec };
   }
 
+  let simbadDownUntil = 0;
   // SIMBAD script query -> [{name, ra, dec, otype}]
   async function script(lines) {
     const body = ['output console=off script=off error=off', 'format object "%IDLIST(1)|%COO(d;A D)|%OTYPE(S)"', ...lines].join('\n');
-    let r = null, err = null;
-    for (const host of SIMBAD_HOSTS) {
-      try {
-        r = await fetch(`https://${host}/simbad/sim-script?${new URLSearchParams({ script: body })}`, { signal: AbortSignal.timeout(15000) });
-        if (r.ok) break;
-        err = new Error(`SIMBAD ${host} HTTP ${r.status}`); r = null;
-      } catch (e) { err = e; r = null; }
-    }
-    if (!r) throw err;
+    if (Date.now() < simbadDownUntil) throw new Error('SIMBAD mirrors are down');
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 15000);
+    let text;
+    try {
+      text = await Promise.any(SIMBAD_HOSTS.map(async (host) => {
+        const r = await fetch(`https://${host}/simbad/sim-script?${new URLSearchParams({ script: body })}`, { signal: stop.signal });
+        if (!r.ok) throw new Error(`SIMBAD ${host} HTTP ${r.status}`);
+        return r.text();
+      }));
+    } catch (e) {
+      simbadDownUntil = Date.now() + 5 * 60000;  // do not wait for dead mirrors on every search
+      throw new Error('SIMBAD mirrors are down');
+    } finally { clearTimeout(timer); stop.abort(); }
     const out = [];
-    for (const line of (await r.text()).split('\n')) {
+    for (const line of text.split('\n')) {
       const p = line.split('|');
       if (p.length !== 3) continue;
       const c = p[1].trim().split(/\s+/).map(Number);
       if (c.length === 2 && c.every(isFinite)) out.push({ name: p[0].replace(/\s+/g, ' ').trim(), ra: c[0], dec: c[1], otype: p[2].trim() });
     }
     return out;
+  }
+  // A whole name ("NGC 7023") -> {name, ra, dec, otype}, or null when it is not known
+  async function mast(name) {
+    const r = await fetch(`https://mastresolver.stsci.edu/Santa-war/query?${new URLSearchParams({ name, outputFormat: 'json' })}`, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`MAST HTTP ${r.status}`);
+    const o = ((await r.json()).resolvedCoordinate || [])[0];
+    return o && isFinite(o.ra) && isFinite(o.decl) ? { name: (o.canonicalName || name).replace(/\s+/g, ' ').trim(), ra: +o.ra, dec: +o.decl, otype: o.objectType || '' } : null;
+  }
+  async function sesame(name) {
+    const r = await fetch(`https://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-ox/SNV?${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`Sesame HTTP ${r.status}`);
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/xml');
+    for (const res of doc.querySelectorAll('Resolver')) {
+      const get = (tag) => (res.querySelector(tag)?.textContent || '').replace(/\s+/g, ' ').trim();
+      const ra = parseFloat(get('jradeg')), dec = parseFloat(get('jdedeg'));
+      if (isFinite(ra) && isFinite(dec)) return { name: get('oname') || name, ra, dec, otype: get('otype') };
+    }
+    return null;
+  }
+  // A nickname through Wikipedia: its article -> the SIMBAD / NGC names on the article's Wikidata entry -> position from MAST.
+  // Not the coordinates in Wikidata: some have RA in hours marked as degrees (NGC 3132). Starts after a delay, for names
+  // the others do not find quickly: Wikipedia limits the rate of requests.
+  async function wiki(name, delay = 2000, done = () => false) {
+    await new Promise(r => setTimeout(r, delay));
+    if (done()) return null;
+    const api = async (site, params) => {
+      const r = await fetch(`https://${site}/w/api.php?${new URLSearchParams({ format: 'json', formatversion: 2, origin: '*', ...params })}`, { signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(`${site} HTTP ${r.status}`);
+      return r.json();
+    };
+    const found = await api('en.wikipedia.org', { action: 'query', generator: 'search', gsrsearch: name, gsrlimit: 3, prop: 'pageprops', ppprop: 'wikibase_item' });
+    const words = name.toLowerCase().split(/\s+/);
+    const pages = (found.query?.pages || []).filter(p => p.pageprops?.wikibase_item)
+      .filter(p => p.index === 1 || words.every(w => p.title.toLowerCase().includes(w)))  // lower hits are often unrelated
+      .sort((a, b) => a.index - b.index);
+    if (!pages.length) return null;
+    const { entities = {} } = await api('www.wikidata.org', { action: 'wbgetentities', props: 'claims', ids: pages.map(p => p.pageprops.wikibase_item).join('|') });
+    for (const p of pages) {
+      const claims = entities[p.pageprops.wikibase_item]?.claims || {};
+      const values = (prop) => (claims[prop] || []).map(c => c.mainsnak?.datavalue?.value).filter(v => typeof v === 'string');
+      const ids = [...values('P3083'), ...values('P528').filter(v => /^(M|NGC|IC|Messier) ?\d+$/i.test(v))];  // SIMBAD name, catalog names
+      if (!ids.length) continue;  // not a sky object
+      const o = await firstFound([...new Set(ids)].slice(0, 3).map(lookup));
+      const n = o && o.name.replace(/^NAME /, '');
+      if (o) return { ...o, name: knownKey(p.title) === knownKey(n) ? n : `${p.title} (${n})` };
+    }
+    return null;
+  }
+  // The first of several lookups that finds something; null when none does
+  const firstFound = (jobs) => Promise.any(jobs.map(async (j) => { const o = await j; if (!o) throw new Error('not found'); return o; })).catch(() => null);
+  const lookupCache = {};
+  async function lookup(name) {  // MAST and Sesame at once
+    const key = name.toLowerCase();
+    if (key in lookupCache) return lookupCache[key];
+    const o = await firstFound([mast(name), sesame(name)]);
+    if (o) lookupCache[key] = o;
+    return o;
   }
   const cleanName = (s) => s.replace(/[\n\r"*]/g, ' ').trim();
   // Names resolved here, without SIMBAD (instant, and its mirrors are often slow or down): the targets of Roman's first
@@ -75,6 +138,12 @@ const Sky = (() => {
     ['Abell 3128', 52.67, -52.58, "Roman's first image", ['ACO 3128', 'A3128']],
     ['Orion Nebula', 83.8221, -5.3911, "Roman's first image", ['Orion', 'M42', 'M 42', 'NGC 1976', 'Trapezium']],
     ['Beta Carinae', 138.2999, -69.7172, "Roman's first image (coronagraph)", ['beta Car', 'Miaplacidus']],
+    // nicknames that MAST's resolver does not know
+    ['Iris Nebula', 315.4038, 68.1633, 'NGC 7023', ['Iris']],
+    ['Pillars of Creation', 274.717, -13.828, 'in the Eagle Nebula, M 16', ['Pillars']],
+    ['Southern Ring Nebula', 151.7574, -40.4364, 'NGC 3132', ['Southern Ring', 'Eight-Burst Nebula']],
+    ['Omega Nebula', 275.196, -16.172, 'M 17', ['Swan Nebula']],
+    ["Cat's Paw Nebula", 260.2184, -36.1307, 'NGC 6334', ["Cat's Paw"]],
     ['Kepler field', 290.6667, 44.5, 'Roman: Kepler mega tile', ['Kepler mega tile']],
   ].map(([name, ra, dec, note, al]) => ({ name, ra, dec, otype: note, known: true, keys: [name, ...al].map(k => k.toLowerCase().replace(/[^a-z0-9]/g, '')) }));
   const knownKey = (t) => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -90,8 +159,11 @@ const Sky = (() => {
   async function resolve(name) {
     const o = knownExact(name);
     if (o) return o;
-    const r = await script([cleanName(name)]);
-    return r[0] || null;
+    const p = cleanName(name);
+    let found = false;
+    const jobs = [lookup(p), script([p]).then(r => r[0])];
+    jobs.forEach(j => j.then(o => { if (o) found = true; }, () => {}));
+    return firstFound([...jobs, wiki(p, 2000, () => found)]);
   }
   // A common name SIMBAD keeps as "NAME ..." and does not resolve as typed: "horsehead" -> NAME Horsehead Nebula
   async function resolveLoose(name) {
@@ -99,14 +171,22 @@ const Sky = (() => {
     if (p.length < 3) return null;
     const o = known(p)[0];
     if (o) return o;
-    const r = await script(['set limit 1', `query id wildcard NAME ${p}*`]);
-    return r[0] || null;
+    const jobs = [script(['set limit 1', `query id wildcard NAME ${p}*`]).then(r => r[0])];
+    if (!/\d|nebula|galaxy|cluster/i.test(p)) jobs.push(lookup(`${p} nebula`), lookup(`${p} galaxy`));
+    return firstFound(jobs);
   }
   // Name completions for what was typed so far
   async function complete(prefix, limit = 8) {
     const p = cleanName(prefix);
     if (p.length < 2) return [];
     return script([`set limit ${limit}`, `query id wildcard ${p}*`]);
+  }
+  // The object whose whole name was typed, as a completion (works while the SIMBAD mirrors are down)
+  async function exact(text) {
+    const p = cleanName(text);
+    if (p.length < 3 || parse(p) || knownExact(p)) return [];
+    const o = await lookup(p);
+    return o ? [o] : [];
   }
 
   // Autocomplete box under an <input>. sources: async (text) => [{label, hint, value}] lists, merged in order.
@@ -187,6 +267,7 @@ const Sky = (() => {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     autocomplete(input, [  // known names, then SIMBAD (a pick searches by position), then names only in our lists
       async (t) => known(t).map(s => ({ label: s.name, hint: s.otype, ...s })),
+      async (t) => (await exact(t)).map(s => ({ label: s.name, hint: `${s.otype} · SIMBAD`, ...s })),
       async (t) => (await complete(t)).map(s => ({ label: s.name, hint: `${s.otype} · SIMBAD`, ...s })),
       async (t) => (await localNames(t)).slice(0, 8).map(n => ({ label: n, hint: 'in list', local: true })),
     ], (it) => {
@@ -202,5 +283,5 @@ const Sky = (() => {
       .sort((a, b) => a._sep - b._sep);
   }
 
-  return { fmt, sep, parse, known, resolve, resolveLoose, complete, autocomplete, near, searchBox, cone };
+  return { fmt, sep, parse, known, resolve, resolveLoose, exact, complete, autocomplete, near, searchBox, cone };
 })();
