@@ -922,7 +922,7 @@ def make_mosaic(row):
                f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
                f"{CREDIT}\nMore on the news page.")
     alt = f"Roman color mosaic, program {row['proposal_id']} ({row['title']}), filters {', '.join(filts)}" + \
-          (f", labels from SIMBAD: {', '.join(labels)}" if labels else '') + '. Automatic processing.'
+          (f", labels from {hb.LABEL_SOURCE}: {', '.join(labels)}" if labels else '') + '. Automatic processing.'
     return path, size, text, alt
 
 

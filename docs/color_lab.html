@@ -213,6 +213,7 @@
     .q { display: inline-block; width: 13px; height: 13px; line-height: 13px; border-radius: 50%; border: 1px solid #777; color: #aaa;
       font-size: 9px; text-align: center; margin-left: 3px; cursor: help; vertical-align: 1px; font-weight: normal; }
     #simbad-filter { width: 150px; padding: 3px 6px; font-size: 12px; }
+    #label-src { padding: 2px 4px; font-size: 12px; }
     #simbad-info { font-size: 12px; color: #aaa; }
     #annot { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; overflow: hidden; }
     #annot text { font: 12px sans-serif; paint-order: stroke; stroke: rgba(0, 0, 0, 0.85); stroke-width: 3px; pointer-events: auto; }
@@ -411,7 +412,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
                 One or more per color; without G, green is the average of R and B. <b>Auto RGB</b> next to an object name chooses for you: the reddest image as R, the bluest as B and the middle one as G, from images of the same pointing. In a list of images near a position, <b>Select all</b> checks every image, split into thirds by wavelength.</li>
               <li>Press <b>Compose</b>. The first time takes 10–30 s per image: only the science layer is downloaded and reduced to the chosen size.</li>
               <li>Tune on the right: colors (R / G / B as checked, rrgggbb or mnn splits by wavelength, filt05 colors by wavelength, natural shows each visible filter in its real color), stretch factor, limits, log or asinh, reference grid, brightness and contrast, or nudge a misaligned layer or a whole color (the R / G / B check boxes under Balance hide colors to check the alignment; ▲ / ▼ there raise or lower a color, B balances them).
-                These re-compose in about a second. Zoom with the mouse wheel or + / −, drag to pan; <b>▭ Limits from area</b> (or Shift+drag) takes the limits from a selected area, e.g. a galaxy nucleus. <b>SIMBAD</b> labels known objects; type a filter such as NGC or G (galaxies).</li>
+                These re-compose in about a second. Zoom with the mouse wheel or + / −, drag to pan; <b>▭ Limits from area</b> (or Shift+drag) takes the limits from a selected area, e.g. a galaxy nucleus. <b>Labels</b> names known objects, from SIMBAD, only NGC / IC (the well-known ones) or NGC / IC + LEDA (galaxies); type a filter such as NGC or G (galaxies).</li>
               <li><b>Save</b> as JPG or PNG, or download a <b>Local script</b> that does the same at full resolution on your computer. <b>Download FITS</b> saves the checked images themselves (header and science layer, full resolution, unprocessed).</li>
             </ol>
             <p>Everything runs in your browser (Python via Pyodide); nothing is uploaded. Progress is printed in the log at the bottom right.</p>
@@ -431,7 +432,10 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
             <span id="simbad-info"></span>
             <input type="text" id="simbad-filter" placeholder="filter: NGC, PN, G…" style="display:none"
               title="Comma-separated. A SIMBAD object type shows that type (G = any galaxy, PN, HII, SNR, *, V*, X…); any other term matches names (NGC, IC, 2MASS…)">
-            <label class="simbad" title="Label objects from the SIMBAD database. Labels are included in Save."><input type="checkbox" id="simbad"> SIMBAD</label>
+            <select id="label-src" style="display:none" title="Where the labels come from. SIMBAD: every known object. NGC / IC: only the well-known galaxies, nebulae and clusters (with Messier numbers; OpenNGC). NGC / IC + LEDA: also the galaxies of the LEDA catalog. When SIMBAD is down, NGC / IC + LEDA are used instead.">
+              <option value="simbad">SIMBAD</option><option value="ngc">NGC / IC</option><option value="leda">NGC / IC + LEDA</option>
+            </select>
+            <label class="simbad" title="Label known objects, from SIMBAD or from the NGC, IC and LEDA catalogs. Labels are included in Save."><input type="checkbox" id="simbad"> Labels</label>
           </div>
         </div>
         <div id="credit"></div>
@@ -442,6 +446,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank">Bluesky bot</a>.
           Data from <a href="https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html" target="_blank" title="Space Telescope Science Institute, Mikulski Archive for Space Telescopes: the archive of the HST and JWST data">STScI | MAST</a> | <a href="https://registry.opendata.aws/mast-jwst/" target="_blank" title="The files are read from STScI&apos;s public copy of the archive on Amazon Web Services (S3 bucket stpubdata), part of the Registry of Open Data on AWS (JWST and HST entries)">AWS</a>.
           Euclid: <a href="https://www.cosmos.esa.int/web/euclid" target="_blank" title="ESA/Euclid/Euclid Consortium/NASA. Credits per release: cosmos.esa.int/web/euclid/ero-credits, /q1-data-credits">ESA</a> | <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" title="Cutouts of the Euclid HiPS maps of CDS (Strasbourg astronomical data center) for ERO and Q1, by its hips2fits service. DR1: ESA's maps, read tile by tile">CDS hips2fits</a>.
+          Labels: SIMBAD (CDS), <a href="https://github.com/mattiaverga/OpenNGC" target="_blank" title="NGC, IC and Messier objects, by Mattia Verga, license CC-BY-SA-4.0; read from the copy of the GAVO data center, reformatted">OpenNGC</a> (CC-BY-SA-4.0), <a href="https://vizier.cfa.harvard.edu/viz-bin/VizieR?-source=VII/237" target="_blank" title="HyperLEDA catalog of galaxies (PGC 2003), from VizieR">HyperLEDA</a>.
           The level_adjust stretch is borrowed, with permission, from
           <a href="https://github.com/Rachmanin0xFF/jwst-twitter-bot" target="_blank">Rachmanin0xFF's jwst-twitter-bot</a>.
         </div>
@@ -707,13 +712,13 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       else if (d.type === 'progress') $('status').textContent = `Downloading ${filterOf(d.fname)} ${Math.round(d.frac * 100)}%`;
       else if (d.type === 'simbad') {
         if (d.id !== simbad.req) return;  // an older request
-        Object.assign(simbad, { key: simbad.reqKey, objects: d.objects, truncated: d.truncated, loading: false });
+        Object.assign(simbad, { key: simbad.reqKey, objects: d.objects, truncated: d.truncated, note: d.note || '', loading: false });
         drawAnnot();
       }
       else if (d.type === 'simbad-error') {
         if (d.id !== simbad.req) return;
         simbad.loading = false; simbad.key = null;
-        logLine('SIMBAD: ' + d.msg); $('simbad-info').textContent = 'SIMBAD failed (see log)';
+        logLine('Labels: ' + d.msg); $('simbad-info').textContent = 'labels failed (see log)';
       }
       else if (d.type === 'autoalign') {
         for (const k of Object.keys(shifts)) delete shifts[k];
@@ -1186,18 +1191,18 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     const ISM = /^(PN|HII|SNR|RNe|MoC|ISM|Cld|GNe|DNe|bub|EmO|cor|SFR|glb|out|HVC|PoC)$/i;
     const annotColor = (o) => o.otype.includes('*') ? '#ffffff' : ISM.test(o.otype) ? '#ff6464' : '#64ffff';
     function ensureSimbad() {
-      const c = $('canvas'), key = `${lastRef}|${c.width}x${c.height}`;
+      const c = $('canvas'), source = $('label-src').value, key = `${lastRef}|${c.width}x${c.height}|${source}`;
       if (simbad.key === key || (simbad.loading && simbad.reqKey === key)) { drawAnnot(); return; }
       Object.assign(simbad, { loading: true, req: simbad.req + 1, reqKey: key, objects: [] });
       drawAnnot();
-      $('simbad-info').textContent = 'querying SIMBAD…';
-      worker.postMessage({ cmd: 'simbad', id: simbad.req, ref: lastRef });
+      $('simbad-info').textContent = `querying ${$('label-src').selectedOptions[0].text}…`;
+      worker.postMessage({ cmd: 'simbad', id: simbad.req, ref: lastRef, source });
       const req = simbad.req;
       setTimeout(() => {
         if (simbad.loading && simbad.req === req) {
           simbad.loading = false; simbad.reqKey = null;
-          $('simbad-info').textContent = 'SIMBAD: no answer (see log)';
-          logLine('SIMBAD: no answer after 60 s. Reload the page (Ctrl+Shift+R) or try again.');
+          $('simbad-info').textContent = 'labels: no answer (see log)';
+          logLine('Labels: no answer after 60 s. Reload the page (Ctrl+Shift+R) or try again.');
         }
       }, 60000);
     }
@@ -1206,7 +1211,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const terms = $('simbad-filter').value.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
       const types = new Set([...SIMBAD_TYPES, ...simbad.objects.map(o => o.otype)].map(t => t.toLowerCase()));
       const isType = (o, t) => t === 'g' ? GALAXY.has(o.otype.toLowerCase()) : o.otype.toLowerCase() === t;  // G = any galaxy type
-      const match = simbad.objects.filter(o => !terms.length || terms.some(t => types.has(t) ? isType(o, t) : o.id.toLowerCase().includes(t)));
+      const match = simbad.objects.filter(o => !terms.length || terms.some(t => types.has(t) ? isType(o, t) : `${o.id};${o.names || ''}`.toLowerCase().includes(t)));
       // when there are too many, prefer non-stellar objects (galaxies, nebulae...) over stars, each the most referenced first
       const byRef = l => l.sort((a, b) => (b.nbref || 0) - (a.nbref || 0));
       const sorted = match.length > SIMBAD_SHOW ? [...byRef(match.filter(o => !o.otype.includes('*'))), ...byRef(match.filter(o => o.otype.includes('*')))] : match;
@@ -1218,7 +1223,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       if (!$('simbad').checked || !hasImage || simbad.loading || !simbad.key) return;
       const c = $('canvas'), { all, list } = shownObjects();
       $('simbad-info').textContent = `${list.length}${all > list.length ? ' of ' + all : ''} object${all === 1 ? '' : 's'}` +
-        (all > list.length ? ' (most referenced) — add a filter' : '') + (simbad.truncated ? ' (SIMBAD list truncated)' : '');
+        (all > list.length ? ' (most referenced) — add a filter' : '') + (simbad.truncated ? ' (list truncated)' : '') + (simbad.note ? ` · ${simbad.note}` : '');
       const W = wrap.clientWidth, H = wrap.clientHeight, ns = 'http://www.w3.org/2000/svg';
       for (const o of list) {
         const sx = view.tx + (o.x + 0.5) * view.s, sy = view.ty + (c.height - 0.5 - o.y) * view.s;
@@ -1424,9 +1429,10 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     });
 
     $('simbad').onchange = () => {
-      $('simbad-filter').style.display = $('simbad').checked ? '' : 'none';
+      $('simbad-filter').style.display = $('label-src').style.display = $('simbad').checked ? '' : 'none';
       if ($('simbad').checked) { if (hasImage) ensureSimbad(); } else { $('simbad-info').textContent = ''; drawAnnot(); }
     };
+    $('label-src').onchange = () => { if ($('simbad').checked && hasImage) ensureSimbad(); };
     $('simbad-filter').addEventListener('input', drawAnnot);
 
     // Reset: processing controls back to their defaults (as written in the HTML) and nudges cleared

@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import time
+import zlib
 
 import numpy as np
 import pandas as pd
@@ -31,6 +32,8 @@ import requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'docs'))
 import color_lab as cl  # noqa: E402
+sys.path.insert(0, HERE)
+import catalogs  # noqa: E402
 
 LATEST = os.path.join(HERE, 'docs', 'hst', 'latest.csv')
 LOG = os.path.join(HERE, 'docs', 'bot_hst_posts.csv')
@@ -77,12 +80,23 @@ def catalog_rank(sid):
     return None
 
 
-# ---------- SIMBAD (TAP) ----------
+# ---------- SIMBAD (TAP), else OpenNGC + LEDA (catalogs.py) ----------
+class SimbadDown(RuntimeError):
+    pass
+
+
+SIMBAD_DOWN = False  # set for the rest of the run once no server answers
+LABEL_SOURCE = 'SIMBAD'  # of the last named_objects call, for the alt text
+
+
 def simbad(adql):
+    global SIMBAD_DOWN
+    if SIMBAD_DOWN:
+        raise SimbadDown('SIMBAD unavailable')
     err = None
     for host in SIMBAD_HOSTS:
         try:
-            r = requests.get(f'https://{host}/simbad/sim-tap/sync', timeout=(15, 180),
+            r = requests.get(f'https://{host}/simbad/sim-tap/sync', timeout=(15, 60),
                              params={'request': 'doQuery', 'lang': 'adql', 'format': 'json', 'query': adql})
             r.raise_for_status()
             j = r.json()
@@ -90,7 +104,8 @@ def simbad(adql):
         except Exception as e:
             err = e
             print(f'SIMBAD {host} failed: {e}')
-    raise RuntimeError(f'SIMBAD unavailable: {err}')
+    SIMBAD_DOWN = True
+    raise SimbadDown(f'SIMBAD unavailable: {err}')
 
 
 def _best(rows):
@@ -100,11 +115,49 @@ def _best(rows):
     return min(ranked)[1] if ranked else None
 
 
+def _oid(label):
+    """A negative id for an object that does not come from SIMBAD."""
+    return -1 - zlib.crc32(norm(label).encode())
+
+
+def catalog_objects(ra, dec, rad):
+    """named_objects from OpenNGC and LEDA."""
+    df = catalogs.nearby(ra, dec, rad)
+    out = [{'oid': _oid(o['label']), 'label': o['label'], 'rank': catalog_rank(o['label']), 'ra': o['ra'], 'dec': o['dec'],
+            'otype': o['otype'], 'ids': {norm(i) for i in o['ids']}} for _, o in df.iterrows()
+           if catalog_rank(o['label']) is not None and o['otype'] not in ('*', '**', '?')]  # some NGC / IC numbers are plain stars
+    return pd.DataFrame(out, columns=['oid', 'label', 'rank', 'ra', 'dec', 'otype', 'ids'])
+
+
+def catalog_target(target):
+    """resolve_target with MAST's resolver, OpenNGC and LEDA."""
+    base = catalog_start(target) or sn_name(target)
+    for name in dict.fromkeys(n for n in (target.replace('-', ' '), base) if n):
+        got = catalogs.mast_position(name)
+        if not got:
+            continue
+        # the name as it was asked (NGC 34, not NGC 17) when it is of a named catalog, else MAST's name for it
+        lab = next((clean_id(n) for n in (base, name, got[0]) if n and catalog_rank(n) is not None), None)
+        if not lab:
+            return None
+        objs = catalog_objects(got[1], got[2], 0.02)
+        same = objs[[norm(lab) in i for i in objs['ids']]] if len(objs) else objs
+        return {'oid': int(same['oid'].iloc[0]) if len(same) else _oid(lab), 'label': lab, 'ra': got[1], 'dec': got[2]}
+    return None
+
+
 def named_objects(ra, dec, rad):
     """Objects with a named-catalog identifier within rad degrees: DataFrame oid, label, rank, ra, dec, otype, ids (normalized)."""
     like = ' OR '.join(f"i.id LIKE '{p}'" for p, _ in CATALOGS if p != 'SN %')  # SN: only as the target (sn_target)
-    df = simbad(f"SELECT TOP 5000 b.oid, b.ra, b.dec, b.otype, i.id FROM basic AS b JOIN ident AS i ON i.oidref = b.oid "
-                f"WHERE CONTAINS(POINT('ICRS', b.ra, b.dec), CIRCLE('ICRS', {ra}, {dec}, {rad})) = 1 AND ({like})")
+    global LABEL_SOURCE
+    try:
+        df = simbad(f"SELECT TOP 5000 b.oid, b.ra, b.dec, b.otype, i.id FROM basic AS b JOIN ident AS i ON i.oidref = b.oid "
+                    f"WHERE CONTAINS(POINT('ICRS', b.ra, b.dec), CIRCLE('ICRS', {ra}, {dec}, {rad})) = 1 AND ({like})")
+        LABEL_SOURCE = 'SIMBAD'
+    except SimbadDown as e:
+        print(f'{e}: OpenNGC and LEDA instead')
+        LABEL_SOURCE = 'OpenNGC and LEDA'
+        return catalog_objects(ra, dec, rad)
     out = []
     for oid, rows in df.groupby('oid'):
         lab = _best(rows)
@@ -169,6 +222,12 @@ def resolve_target(target):
             return None
         oid = int(df['oid'].iloc[0])
         ids = simbad(f'SELECT id FROM ident WHERE oidref = {oid}')
+    except SimbadDown:
+        try:
+            return catalog_target(target)
+        except Exception as e:
+            print(f'resolve {target}: {e}')
+            return None
     except Exception as e:
         print(f'resolve {target}: {e}')
         return None
@@ -494,7 +553,7 @@ def process(group, do_post=False, log=None, out_dir=OUT):
     _, c1, c2, _ = cl.ref_info(ref)
     text, reply = post_texts(target, names, filters, group, (c1, c2))
     alt = f"Hubble image of {', '.join([target] + [n for n in names if not in_name(n, target)])} ({'color, filters' if len(filters) > 1 else 'filter'} " \
-          f"{', '.join(filters)}){', labels from SIMBAD' if len(labels) else ''}. Automatic processing."
+          f"{', '.join(filters)}){f', labels from {LABEL_SOURCE}' if len(labels) else ''}. Automatic processing."
     print(f'  {path}\n  {text}' + (f'\n  reply: {reply}' if reply else ''))
     if do_post:
         try:

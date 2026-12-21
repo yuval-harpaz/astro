@@ -5,9 +5,12 @@ importScripts('https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js');
 
 const S3 = 'https://stpubdata.s3.amazonaws.com/jwst/public/';
 const BLOCK = 2880;
-// CDS main site down since Nov 2026 (cybersecurity incident), Harvard mirror unreachable; IDIA (South Africa) works
+// CDS main site down since Nov 2026 (cybersecurity incident); in Dec 2026 IDIA (South Africa) and Harvard time out too
 const SIMBAD_HOSTS = ['simbad.idia.ac.za', 'simbad.cfa.harvard.edu', 'simbad.harvard.edu', 'simbad.cds.unistra.fr'];
 const SIMBAD_MAX = 5000;
+const OPENNGC = 'openngc.csv';  // written by catalogs.py
+const LEDA = 'https://vizier.cfa.harvard.edu/viz-bin/asu-tsv';  // VII/237 (PGC / HyperLEDA galaxies) at VizieR Harvard
+let simbadDownUntil = 0, ngcTable = null;
 let py = null;
 let cacheKey = null;  // settings that require re-reading layers from scratch
 let t0 = performance.now();  // clock shared with color_lab.step(), reset per compose
@@ -15,6 +18,60 @@ let t0 = performance.now();  // clock shared with color_lab.step(), reset per co
 function post(type, payload) { self.postMessage({ type, ...payload }); }
 function log(msg) { post('log', { msg }); }
 function step(msg) { log(`[${((performance.now() - t0) / 1000).toFixed(1).padStart(6)}s] ${msg}`); }
+
+// ---------- objects for the labels: [{id, otype, ra, dec, nbref, ids}] ----------
+// Most referenced first: in dense fields (deep surveys hold thousands of catalogued galaxies) the known objects survive
+// both the TOP cut here and the page's display limit. All servers are asked at once.
+async function simbadObjects(ra, dec, rad) {
+  if (Date.now() < simbadDownUntil) throw new Error('SIMBAD is down');
+  const adql = `SELECT TOP ${SIMBAD_MAX} main_id, ra, dec, otype, nbref FROM basic ` +
+    `WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${ra}, ${dec}, ${rad})) = 1 AND ra IS NOT NULL ORDER BY nbref DESC`;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+  try {
+    const json = await Promise.any(SIMBAD_HOSTS.map(async (host) => {
+      const url = `https://${host}/simbad/sim-tap/sync?` + new URLSearchParams({ request: 'doQuery', lang: 'adql', format: 'json', query: adql });
+      const r = await fetch(url, { signal: stop.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    }));
+    return json.data.map(r => ({ id: String(r[0]).trim(), ra: r[1], dec: r[2], otype: String(r[3] || '').trim(), nbref: +r[4] || 0 }));
+  } catch (e) {
+    simbadDownUntil = Date.now() + 5 * 60000;  // do not wait for dead servers on every image
+    throw new Error('SIMBAD: no server answers');
+  } finally { clearTimeout(timer); stop.abort(); }
+}
+function sepDeg(ra1, dec1, ra2, dec2) {
+  const d = Math.PI / 180;
+  return Math.acos(Math.min(1, Math.max(-1, Math.sin(dec1 * d) * Math.sin(dec2 * d) + Math.cos(dec1 * d) * Math.cos(dec2 * d) * Math.cos((ra1 - ra2) * d)))) / d;
+}
+async function ngcObjects(ra, dec, rad) {
+  if (!ngcTable) {
+    const r = await fetch(OPENNGC);
+    if (!r.ok) throw new Error(`${OPENNGC}: HTTP ${r.status}`);
+    ngcTable = (await r.text()).trim().split(/\r?\n/).slice(1).map(l => {
+      const [id, otype, a, d, size, ids] = l.split(',');
+      return { id, otype, ra: +a, dec: +d, nbref: 1e6 + (+size || 0), ids: [...new Set([id, ...ids.split(';')])] };
+    });
+  }
+  return ngcTable.filter(o => Math.abs(o.dec - dec) <= rad && sepDeg(ra, dec, o.ra, o.dec) <= rad).map(o => ({ ...o, ids: [...o.ids] }));
+}
+async function ledaObjects(ra, dec, rad) {  // like leda() in catalogs.py
+  const r = await fetch(`${LEDA}?` + new URLSearchParams({ '-source': 'VII/237/pgc', '-c': `${ra.toFixed(6)} ${dec < 0 ? '' : '+'}${dec.toFixed(6)}`,
+    '-c.r': (rad * 60).toFixed(4), '-c.u': 'arcmin', '-out.max': SIMBAD_MAX, '-oc.form': 'dec', '-out': 'PGC,_RAJ2000,_DEJ2000,logD25,ANames' }),
+    { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const text = await r.text(), out = [];
+  if (!text.includes('#INFO')) throw new Error('unexpected answer');
+  for (const line of text.split('\n')) {
+    const p = line.split('\t');
+    if (line[0] === '#' || p.length < 5 || !/^\s*\d+\s*$/.test(p[0])) continue;
+    const alt = p[4].trim().split(/\s{2,}/), num = p[0].trim(), names = [];
+    for (const rx of [/^(NGC)(\d+[A-Z]?)$/, /^(IC)(\d+[A-Z]?)$/, /^(UGC)(\d+[A-Z]?)$/, /^(ESO)(\d+-\d+[A-Z]?)$/])
+      for (const a of alt) { const m = a.match(rx); if (m) names.push(`${m[1]} ${m[2]}`); }
+    out.push({ id: names[0] || `LEDA ${num}`, otype: 'G', ra: +p[1], dec: +p[2], nbref: p[3].trim() ? 10 ** +p[3] : 0, ids: [...names, `LEDA ${num}`, `PGC ${num}`] });
+  }
+  return out;
+}
 
 function memInfo() {
   let heap = null;
@@ -682,33 +739,41 @@ self.onmessage = async (ev) => {
       post('autoalign', { id, shifts });
     }
     else if (cmd === 'simbad') {
-      // objects from SIMBAD (first mirror that answers, SIMBAD_HOSTS) on the grid of the reference layer
-      const { ref } = ev.data;
+      // labels on the grid of the reference layer. source: simbad (OpenNGC + LEDA when no server answers), ngc, leda (= with OpenNGC)
+      const { ref, source } = ev.data;
       cl = py.pyimport('color_lab');
       if (!cl.has_layer(ref)) throw new Error('reference layer not loaded');
       const fp = cl.footprint(ref); const [ra, dec, rad] = fp.toJs(); fp.destroy();
-      // most referenced first: in dense fields (deep surveys hold thousands of catalogued galaxies) the known objects
-      // survive both the TOP cut here and the page's display limit
-      const adql = `SELECT TOP ${SIMBAD_MAX} main_id, ra, dec, otype, nbref FROM basic ` +
-        `WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${ra}, ${dec}, ${rad})) = 1 AND ra IS NOT NULL ORDER BY nbref DESC`;
-      let json = null, lastErr = null;
-      for (const host of SIMBAD_HOSTS) {
+      const where = `within ${(rad * 60).toFixed(1)}′ of ${ra.toFixed(4)}, ${dec.toFixed(4)}`;
+      let rows = null, note = '', truncated = false;
+      if (source === 'simbad') {
         try {
-          const url = `https://${host}/simbad/sim-tap/sync?` + new URLSearchParams({ request: 'doQuery', lang: 'adql', format: 'json', query: adql });
-          const r = await fetch(url, { signal: AbortSignal.timeout(25000) });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          json = await r.json();
-          log(`SIMBAD (${host}): ${json.data.length} objects within ${(rad * 60).toFixed(1)}′ of ${ra.toFixed(4)}, ${dec.toFixed(4)}`);
-          break;
-        } catch (e) { lastErr = e; log(`SIMBAD ${host} failed: ${e.message}`); }
+          rows = await simbadObjects(ra, dec, rad);
+          truncated = rows.length >= SIMBAD_MAX;
+          log(`SIMBAD: ${rows.length} objects ${where}`);
+        } catch (e) { note = 'SIMBAD is down: NGC / IC and LEDA'; log(`${e.message}; labels from OpenNGC and LEDA instead`); }
       }
-      if (!json) throw new Error('SIMBAD unavailable: ' + (lastErr && lastErr.message));
-      const rows = json.data;
-      const pr = cl.sky_to_pix(ref, py.toPy(rows.map(r => r[1])), py.toPy(rows.map(r => r[2])));
+      if (!rows) {
+        rows = await ngcObjects(ra, dec, rad);
+        log(`OpenNGC: ${rows.length} objects ${where}`);
+        if (source !== 'ngc') {
+          try {
+            const gal = await ledaObjects(ra, dec, rad);
+            log(`LEDA: ${gal.length} galaxies ${where}`);
+            truncated = gal.length >= SIMBAD_MAX;
+            const known = new Map(rows.flatMap(o => o.ids.map(n => [n, o])));
+            for (const g of gal) {
+              const same = g.ids.map(n => known.get(n)).find(Boolean);
+              if (same) same.ids.push(...g.ids); else rows.push(g);  // in both: one label, found by all its names
+            }
+          } catch (e) { note = `${note ? 'SIMBAD and LEDA are' : 'LEDA is'} down: NGC / IC only`; log(`LEDA failed: ${e.message}`); }
+        }
+      }
+      const pr = cl.sky_to_pix(ref, py.toPy(rows.map(o => o.ra)), py.toPy(rows.map(o => o.dec)));
       const [xs, ys] = pr.toJs(); pr.destroy();
       const objects = [];
-      rows.forEach((r, i) => { if (xs[i] === xs[i]) objects.push({ id: String(r[0]).trim(), otype: String(r[3] || '').trim(), nbref: +r[4] || 0, x: xs[i], y: ys[i] }); });
-      post('simbad', { id, ref, objects, truncated: rows.length >= SIMBAD_MAX });
+      rows.forEach((o, i) => { if (xs[i] === xs[i]) objects.push({ id: o.id, otype: o.otype, nbref: o.nbref, names: (o.ids || []).join(';'), x: xs[i], y: ys[i] }); });
+      post('simbad', { id, ref, objects, truncated, note });
     }
     else throw new Error('unknown command ' + cmd);
   } catch (e) {
