@@ -446,6 +446,7 @@ Chrome / Edge: choose a folder once and the files are written there directly. Ot
           <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank">Bluesky bot</a>.
           Data from <a href="https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html" target="_blank" title="Space Telescope Science Institute, Mikulski Archive for Space Telescopes: the archive of the HST and JWST data">STScI | MAST</a> | <a href="https://registry.opendata.aws/mast-jwst/" target="_blank" title="The files are read from STScI&apos;s public copy of the archive on Amazon Web Services (S3 bucket stpubdata), part of the Registry of Open Data on AWS (JWST and HST entries)">AWS</a>.
           Euclid: <a href="https://www.cosmos.esa.int/web/euclid" target="_blank" title="ESA/Euclid/Euclid Consortium/NASA. Credits per release: cosmos.esa.int/web/euclid/ero-credits, /q1-data-credits">ESA</a> | <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" title="Cutouts of the Euclid HiPS maps of CDS (Strasbourg astronomical data center) for ERO and Q1, by its hips2fits service. DR1: ESA's maps, read tile by tile">CDS hips2fits</a>.
+          Where no telescope has images: <a href="https://archive.stsci.edu/dss/acknowledging.html" target="_blank" title="Digitized Sky Survey 2: photographic plates of the Palomar and UK Schmidt telescopes, digitized at STScI; cutouts by CDS hips2fits">Digitized Sky Survey</a>.
           Labels: SIMBAD (CDS), <a href="https://github.com/mattiaverga/OpenNGC" target="_blank" title="NGC, IC and Messier objects, by Mattia Verga, license CC-BY-SA-4.0; read from the copy of the GAVO data center, reformatted">OpenNGC</a> (CC-BY-SA-4.0), <a href="https://vizier.cfa.harvard.edu/viz-bin/VizieR?-source=VII/237" target="_blank" title="HyperLEDA catalog of galaxies (PGC 2003), from VizieR">HyperLEDA</a>, common names from Wikipedia / Wikidata.
           The level_adjust stretch is borrowed, with permission, from
           <a href="https://github.com/Rachmanin0xFF/jwst-twitter-bot" target="_blank">Rachmanin0xFF's jwst-twitter-bot</a>.
@@ -765,9 +766,11 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     const filterOf = (f) => (itemOf[f] && itemOf[f].filt) || (lastMatch(f, /[-_](f\d{3,4}[a-z]*\d?)/gi) || '?').toLowerCase();
     const waveOf = (f) => (itemOf[f] && itemOf[f].wave) || parseInt(lastMatch(f, /[-_]f(\d{3,4})/gi) || '0') * 10;
     const isEuclid = (f) => /^euclid-/i.test(f);  // Euclid-ERO_VIS.fits, Euclid-Q1_NISP-H.fits (see euclidRows)
-    const filtNum = (f) => isEuclid(f) ? filterOf(f) : (filterOf(f).match(/\d+/) || ['?'])[0];  // number as in the bot's credit line
+    const isDss = (f) => /^dss2_/i.test(f);  // DSS2_red.fits, DSS2_blue.fits: photographic sky survey, where nothing else is found (see dssRows)
+    const isCutout = (f) => isEuclid(f) || isDss(f);  // cutouts of a map around the searched position
+    const filtNum = (f) => isCutout(f) ? filterOf(f) : (filterOf(f).match(/\d+/) || ['?'])[0];  // number as in the bot's credit line
     const isRoman = (f) => /^r\d{5}_p_v\d+_\w{6}x\d+y\d+_f\d{3}/i.test(f);  // r01060_p_v01001001001001_052m38x60y36_f213_coadd.asdf
-    const telOf = (f) => (itemOf[f] && itemOf[f].tel) || (f.startsWith('jw') ? 'JWST' : isEuclid(f) ? 'Euclid' : isRoman(f) ? 'Roman' : 'HST');
+    const telOf = (f) => (itemOf[f] && itemOf[f].tel) || (f.startsWith('jw') ? 'JWST' : isEuclid(f) ? 'Euclid' : isDss(f) ? 'DSS2' : isRoman(f) ? 'Roman' : 'HST');
     const itemOf = {};  // fname -> CSV row
 
     // rrgggbb / mnn: the checks only mean "use this image"; the colors are split by wavelength (as auto_plot)
@@ -1561,7 +1564,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       const items = names.map(n => itemOf[n] || {});
       const target = [...new Set(items.map(i => i.target_name).filter(Boolean))].join(', ') || names[0].split('_')[0];
       const num = filtNum;
-      const tels = ['JWST', 'HST', 'Euclid', 'Roman'].filter(t => names.some(n => telOf(n) === t));
+      const tels = ['JWST', 'HST', 'Euclid', 'Roman', 'DSS2'].filter(t => names.some(n => telOf(n) === t));
       let filt;
       if ($('method').value === 'natural') filt = 'Filters (natural colors): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
       else if ($('method').value === 'filt05') filt = 'Filters (colored by wavelength): ' + names.slice().sort((a, b) => waveOf(b) - waveOf(a)).map(num).join(', ');
@@ -1578,6 +1581,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       if (tels.some(t => t === 'JWST' || t === 'HST')) credits.push(`NASA, ESA, ${tels.includes('JWST') ? 'CSA, ' : ''}${stsci}`);
       if (tels.includes('Roman')) credits.push(`NASA, ${stsci} (Roman)`);
       if (eu.length) credits.push(`ESA/Euclid/Euclid Consortium/NASA (${eu.join(', ')})${eu.some(r => !EUCLID_ESA[r]) ? `, cutouts by ${cds} hips2fits` : ''}`);  // ESA's maps: read tile by tile
+      if (tels.includes('DSS2')) credits.push(`Digitized Sky Survey (STScI/AURA, Palomar/Caltech, UKSTU/AAO), cutouts by ${cds} hips2fits`);
       const prog = pis || progs ? `PI: ${e(pis)}, program ${e(progs)}.` : '';
       return `\u{1F916} image processing for ${tels.map(t => '#' + t).join(' and ')} \u{1F52D} data (${e(target)}). ${e(filt)}\n` +
         (prog || crv ? `${prog}${crv}\n` : '') +
@@ -1655,10 +1659,10 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         status('Reading FITS headers…');
         const info = [], regs = euclidRegions(names) || {};
         for (const f of names) {
-          if (isEuclid(f)) {  // a cutout from CDS at full resolution: one request, no headers to read first
+          if (isCutout(f)) {  // a cutout from CDS at full resolution: one request, no headers to read first
             if (!regs[f]) { logLine(`Download FITS: ${f}: no area`); continue; }
             const [url, n] = euclidUrl(f, regs[f]);
-            info.push({ f, url, primary: new Uint8Array(0), end: n * n * 4, extname: 'SCI' });
+            info.push({ f, url, primary: new Uint8Array(0), end: n * n * (isDss(f) ? 2 : 4), extname: 'SCI' });
             continue;
           }
           if (isRoman(f)) { logLine(`Download FITS: ${filterOf(f)}: Roman tiles are ASDF files; the Roman page saves them as FITS (image + header)`); continue; }
@@ -1793,7 +1797,7 @@ if __name__ == '__main__':
     const movingCache = {};
     async function isMovingTarget(fname) {  // HST MTFLAG = T or JWST TARGTYPE = MOVING in the primary header
       if (fname in movingCache) return movingCache[fname];
-      if (isEuclid(fname) || isRoman(fname)) return false;
+      if (isCutout(fname) || isRoman(fname)) return false;
       try {
         const r = await fetch(s3urlOf(fname), { headers: { Range: 'bytes=0-46079' } });
         const t = new TextDecoder('ascii').decode(await r.arrayBuffer());
@@ -1857,6 +1861,9 @@ if __name__ == '__main__':
       const info = item.tel === 'Euclid' ? `
           <p>ESA Euclid, ${esc(item.obs_title)}</p>
           <p>Released ${esc(item.shown || item.t_obs_release.slice(0, 10))}. A cutout of the Euclid map, ${+(item.s_rad * 120).toFixed(1)}′ wide (twice r of the search)</p>`
+        : item.tel === 'DSS2' ? `
+          <p>${esc(item.obs_title)}</p>
+          <p>Ground-based photographic plates, 1″ per pixel. A cutout ${+(item.s_rad * 120).toFixed(1)}′ wide</p>`
         : `
           <p>Proposal ${esc(item.proposal_id)}, PI ${esc(item.proposal_pi)}</p>
           <p>Observed ${parseUTC(item.t_max).toISOString().slice(0, 10)}, released ${parseUTC(item.t_obs_release).toISOString().slice(0, 10)}</p>
@@ -2054,7 +2061,7 @@ if __name__ == '__main__':
       const btn = document.createElement('button');
       btn.className = 'ghost'; btn.textContent = 'Auto RGB';
       btn.title = "Choose automatically: reddest as R, bluest as B and the closest to the middle wavelength as G, from images of this target that share a pointing, from any checked instrument.\nWeekly list: this week's releases (add previous / nearby above the list).\nSearch: all releases, plus other target names at the same pointing.\nNearby list: everything listed.\nPress again for another pointing. Does not compose.";
-      btn.onclick = tel === 'Euclid' ? () => euclidAuto(head)
+      btn.onclick = tel === 'Euclid' || tel === 'DSS2' ? () => euclidAuto(head)
         : () => autoRGB(tel, target, btn).catch(e => { btn.disabled = false; btn.textContent = 'Auto RGB'; logLine('Auto RGB error: ' + e.message); });
       head.appendChild(btn);
       if (isSearchMode && searchPos) {  // a list filtered by coordinates: choose all of it
@@ -2067,12 +2074,12 @@ if __name__ == '__main__':
       return head;
     }
 
-    // Auto RGB of a Euclid group (its cards are one area): reddest as R, bluest as B, closest to the middle as G
+    // Auto RGB of a Euclid or DSS2 group (its cards are one area): reddest as R, bluest as B, closest to the middle as G
     function euclidAuto(head) {
       const files = [];
-      for (let e = head.nextElementSibling; e && e.classList.contains('card'); e = e.nextElementSibling) if (isEuclid(e.dataset.fname)) files.push(e.dataset.fname);
+      for (let e = head.nextElementSibling; e && e.classList.contains('card'); e = e.nextElementSibling) if (isCutout(e.dataset.fname)) files.push(e.dataset.fname);
       const g = [...new Set(files)].sort((a, b) => waveOf(b) - waveOf(a));
-      if (g.length < 2) { logLine('Auto RGB: fewer than 2 Euclid images here'); return; }
+      if (g.length < 2) { logLine('Auto RGB: fewer than 2 images here'); return; }
       const w = g.map(waveOf), mid = (w[0] + w[w.length - 1]) / 2;
       const im = g.length > 2 ? w.reduce((b, v, i) => Math.abs(v - mid) < Math.abs(w[b] - mid) ? i : b, 1) : -1;
       $('clear-btn').onclick();
@@ -2180,6 +2187,14 @@ if __name__ == '__main__':
       const rel = (it) => parseUTC(it.t_obs_release).getTime();
       rows.sort((a, b) => (newest[gkey(b)] - newest[gkey(a)]) || gkey(a).localeCompare(gkey(b))
         || (nearSort === 'date' && rel(b) - rel(a)) || (b.wave - a.wave) || fileOf(a).localeCompare(fileOf(b)));
+      if (!rows.length && near) {  // nothing here: the sky survey, which covers every position (e.g. for labels)
+        container.appendChild(Object.assign(document.createElement('p'), { textContent: 'No images here from the checked telescopes. This is the Digitized Sky Survey, which covers the whole sky:' }));
+        const dss = dssRows(searchPos, radiusDeg());
+        container.appendChild(makeGroupHead('DSS2', `Near ${searchPos.label}`, dss.length));
+        dss.forEach(it => container.appendChild(makeCard(it)));
+        updateChosen();
+        return;
+      }
       if (!rows.length) {
         container.textContent = telOn('JWST') || telOn('HST') ? 'No images found.'
           : !telOn('Euclid') ? 'Check JWST, HST and / or Euclid above.'
@@ -2397,6 +2412,19 @@ if __name__ == '__main__':
       return mocHas(moc, ra + rad * Math.sin(a) / Math.max(1e-6, Math.cos(dec * Math.PI / 180)), Math.max(-90, Math.min(90, d)));
     });
     const EUCLID_MAX_R = 10 / 60;  // own circle of a Euclid card at most 20' wide (the browser cutout is capped by Size anyway)
+    // Digitized Sky Survey 2 (photographic plates, whole sky, 1" per pixel): FITS cutouts from CDS hips2fits, read like the
+    // Euclid ones. No near-infrared plates: their CDS map is corrupted (integer overflow) around the Galactic center.
+    const DSS_MIN_R = 7.5 / 60, DSS_MAX_R = 1;  // at least 15' wide, whatever r: small fields show little at this resolution
+    function dssRows(pos, r) {
+      const rad = Math.min(DSS_MAX_R, Math.max(DSS_MIN_R, r));
+      return [['red', 650], ['blue', 450]].map(([filt, wave]) => {
+        const hips = `CDS/P/DSS2/${filt}`, date = '2006-01-01 00:00:00';  // no single date; only for sorting
+        return { tel: 'DSS2', inst: 'DSS2', instrument_name: '', filt, wave, hips, target_name: pos.label, obs_title: `Digitized Sky Survey 2, ${filt}`,
+          proposal_id: '', proposal_pi: '', t_obs_release: date, t_max: date, dataURL: `DSS2_${filt}.fits`, s_ra: pos.ra, s_dec: pos.dec, s_rad: rad, _sep: 0,
+          jpegURL: HIPS2FITS + '?' + new URLSearchParams({ hips: 'CDS/P/DSS2/color', ra: pos.ra.toFixed(6), dec: pos.dec.toFixed(6), fov: (2 * rad).toFixed(6),
+            width: 300, height: 300, projection: 'TAN', format: 'jpg' }) };  // both cards: the color map (single scans have gaps)
+      });
+    }
     const euclidCache = {}, nameCache = {};
     // SIMBAD position of a name; when SIMBAD does not know it as typed, a common name that starts with it
     // ("horsehead" -> NAME Horsehead Nebula)
@@ -2494,10 +2522,10 @@ if __name__ == '__main__':
       } catch (e) { logLine(`Roman: tile lists not read (${e.message})`); return []; }
       return (romanCache[key] = rows);
     }
-    // cutout area of the chosen Euclid layers: each card's own circle (the search position and r, capped at
+    // cutout area of the chosen Euclid (and DSS2) layers: each card's own circle (the search position and r, capped at
     // EUCLID_MAX_R), whatever else is chosen; {name: [RA, Dec, radius]} in degrees, null without Euclid layers
     function euclidRegions(names) {
-      const eu = names.filter(isEuclid);
+      const eu = names.filter(isCutout);
       if (!eu.length) return null;
       const out = {};
       for (const f of eu) {
@@ -2507,7 +2535,7 @@ if __name__ == '__main__':
       return Object.keys(out).length ? out : null;
     }
     function euclidUrl(f, reg) {  // full resolution (same as color_lab.euclid_url with max_mp = 0)
-      const native = /_vis/i.test(f) ? 0.1 : 0.3, n = Math.max(16, Math.min(6000, Math.ceil(2 * reg[2] * 3600 / native)));
+      const native = isDss(f) ? 1 : /_vis/i.test(f) ? 0.1 : 0.3, n = Math.max(16, Math.min(6000, Math.ceil(2 * reg[2] * 3600 / native)));
       const it = itemOf[f] || {};
       return [HIPS2FITS + '?' + new URLSearchParams({ hips: it.hips || f.replace(/^Euclid-(\w+)_(\w+)-?(\w)?\.fits$/i, (_, r, b, c) => (EUCLID_ESA[r] ? ESA_HIPS + EUCLID_ESA[r][b + (c ? '.' + c : '')] : `CDS/P/Euclid/${r}/${b}${c ? '.' + c : ''}`)),
         ra: reg[0].toFixed(6), dec: reg[1].toFixed(6), fov: (2 * reg[2]).toFixed(6), width: n, height: n, projection: 'TAN', format: 'fits' }), n];

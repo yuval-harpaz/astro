@@ -277,7 +277,8 @@ async function readSci(fname, maxMP, cosmic) {
 // Euclid (ESA): a cutout over region [RA, Dec, radius] in degrees, at the band's native pixel size or coarser to stay
 // within maxMP (color_lab.euclid_url): from the tiles of ESA's map (DR1), or the CDS map by hips2fits (CORS enabled).
 // Float32, NaN outside Euclid's coverage; no block-average needed (factor 1).
-const isEuclid = (f) => /^euclid-/i.test(f.split('/').pop());
+const isDss = (f) => /^dss2_/i.test(f.split('/').pop());  // Digitized Sky Survey: same cutouts, 16-bit integers
+const isCutout = (f) => /^euclid-/i.test(f.split('/').pop()) || isDss(f);
 const euclidArea = {};  // name -> region of the cached layer, to fetch again when the area of the other layers changes
 async function readEuclid(fname, maxMP, region, cosmic) {
   if (cosmic && /_nisp-/i.test(fname.split('/').pop())) {
@@ -288,6 +289,8 @@ async function readEuclid(fname, maxMP, region, cosmic) {
   return { ...c, factor: 1, moving: false, crmask: null };
 }
 
+// Some DSS2 scans of CDS have no valid data in places (0, or -32768): then the band is read from its DSS2 color map
+// (8 bit, but complete), red = plane 0, blue = plane 2 (same as color_lab._fetch_dss)
 async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   const cl = py.pyimport('color_lab');
   const pr = py.toPy(region), pl = cl.euclid_tile_plan(fname, pr, maxMP);
@@ -300,10 +303,21 @@ async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   }
   const res = cl.euclid_url(fname, pr, maxMP);
   const [url, n] = res.toJs(); res.destroy(); pr.destroy(); cl.destroy();
-  step(`${shortName(fname)}: Euclid cutout ${n}x${n} (${(region[2] * 120).toFixed(1)}′ wide) from CDS hips2fits, ${(n * n * 4 / 1048576).toFixed(0)} MB`);
+  if (!isDss(fname)) return fetchCutout(fname, region, url, n, 0);
+  const c = await fetchCutout(fname, region, url, n, 0);
+  let bad = 0; for (const v of c.data) if (!(v > 0)) bad++;
+  if (bad <= DSS_MAX_BAD * c.data.length) return c;
+  step(`${shortName(fname)}: this scan is damaged here (${Math.round(100 * bad / c.data.length)}% of it): using the survey's color map instead`);
+  return fetchCutout(fname, region, url.replace(/DSS2(%2F|\/)(red|blue)/, 'DSS2$1color'), n, /_blue/i.test(fname) ? 2 : 0);
+}
+const DSS_MAX_BAD = 0.01;  // same as color_lab.DSS_MAX_BAD
+
+async function fetchCutout(fname, region, url, n, plane) {  // FITS from hips2fits; plane: of a color map
+  const what = isDss(fname) ? 'Sky survey cutout' : 'Euclid cutout';
+  step(`${shortName(fname)}: ${what} ${n}x${n} (${(region[2] * 120).toFixed(1)}′ wide) from CDS hips2fits, ${(n * n * (isDss(fname) ? 2 : 4) / 1048576).toFixed(0)} MB`);
   const tDl = performance.now();
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`Euclid cutout: HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`);
+  if (!r.ok) throw new Error(`${what}: HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`);
   const total = parseInt(r.headers.get('content-length') || '0'), parts = [], reader = r.body.getReader();
   let got = 0;
   for (; ;) {
@@ -314,9 +328,9 @@ async function fetchEuclid(fname, region, maxMP) {  // -> {data, ny, nx, header}
   }
   const bytes = new Uint8Array(got);
   let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
-  const c = fitsF32(bytes, 'Euclid cutout');
+  const c = fitsF32(bytes, what, plane);
   step(`${shortName(fname)}: downloaded in ${((performance.now() - tDl) / 1000).toFixed(1)}s`);
-  c.data = euclidRim(c.data, c.ny, c.nx);
+  if (!isDss(fname)) c.data = euclidRim(c.data, c.ny, c.nx);
   return c;
 }
 
@@ -406,7 +420,7 @@ function euclidRim(data, ny, nx) {
   return out;
 }
 
-function fitsF32(bytes, what) {  // first HDU of a FITS file, BITPIX -32 -> {data, ny, nx, header}
+function fitsF32(bytes, what, plane = 0) {  // first HDU of a FITS file, BITPIX -32 (or DSS2: 16, or 8 with color planes) -> {data, ny, nx, header}
   let text = '', end = -1;
   for (let i = 0; i + 80 <= bytes.length; i += 80) {
     const card = String.fromCharCode(...bytes.subarray(i, i + 80));
@@ -417,9 +431,20 @@ function fitsF32(bytes, what) {  // first HDU of a FITS file, BITPIX -32 -> {dat
   const cards = {};
   for (let i = 0; i < text.length; i += 80) if (text.slice(i + 8, i + 10) === '= ') cards[text.slice(i, i + 8).trim()] = text.slice(i + 10, i + 80).split('/')[0].trim();
   const nx = parseInt(cards.NAXIS1), ny = parseInt(cards.NAXIS2);
-  if (cards.BITPIX !== '-32') throw new Error(`${what}: expected BITPIX=-32, got ${cards.BITPIX}`);
-  const start = Math.ceil(end / BLOCK) * BLOCK, dv = new DataView(bytes.buffer, bytes.byteOffset + start, nx * ny * 4);
+  if (cards.BITPIX === '8') {
+    const at = Math.ceil(end / BLOCK) * BLOCK + plane * nx * ny;
+    if (bytes.length < at + nx * ny) throw new Error(`${what}: incomplete`);
+    return { data: Float32Array.from(bytes.subarray(at, at + nx * ny)), ny, nx, header: text };
+  }
+  const i16 = cards.BITPIX === '16';
+  if (!i16 && cards.BITPIX !== '-32') throw new Error(`${what}: expected BITPIX=-32, 16 or 8, got ${cards.BITPIX}`);
+  const start = Math.ceil(end / BLOCK) * BLOCK, dv = new DataView(bytes.buffer, bytes.byteOffset + start, nx * ny * (i16 ? 2 : 4));
   const data = new Float32Array(nx * ny);
+  if (i16) {
+    const scale = parseFloat(cards.BSCALE ?? '1'), zero = parseFloat(cards.BZERO ?? '0');
+    for (let i = 0; i < data.length; i++) data[i] = dv.getInt16(i * 2, false) * scale + zero;
+    return { data, ny, nx, header: text };
+  }
   // Euclid maps hold exactly 0 where no exposure has valid data (color_lab.euclid_missing): NaN, filled with "fill holes"
   for (let i = 0; i < data.length; i++) data[i] = dv.getFloat32(i * 4, false) || NaN;
   return { data, ny, nx, header: text };
@@ -726,17 +751,17 @@ self.onmessage = async (ev) => {
       log(`---- compose: R=${red.map(shortName)} G=${green.map(shortName)} B=${blue.map(shortName)}, reference grid ${shortName(names[0])}${gridOnly ? ' (grid only, in no channel)' : ''}`);
       // Euclid cutouts are requested all at once (the map server is slow per request, not per byte)
       const pre = {};
-      for (const n of names.filter(isEuclid)) {
+      for (const n of names.filter(isCutout)) {
         const area = JSON.stringify((opts.euclid || {})[n] || null);
         if (euclidArea[n] !== area) { cl.drop_layer(n); euclidArea[n] = area; }  // the other layers cover another area
         if (cl.has_layer(n)) continue;
-        if (!(opts.euclid || {})[n]) throw new Error(`${shortName(n)}: no area for the Euclid cutout`);
+        if (!(opts.euclid || {})[n]) throw new Error(`${shortName(n)}: no area for the cutout`);
         pre[n] = readEuclid(n, maxMP, opts.euclid[n], !!cosmic);
         pre[n].catch(() => { });  // awaited below, in order
       }
       for (const n of names) {
         if (cl.has_layer(n)) { step(`${shortName(n)}: using cached layer`); continue; }
-        const L = isEuclid(n) ? await pre[n] : isRoman(n) ? await readRoman(n, maxMP) : await readSci(n, maxMP, !!cosmic);
+        const L = isCutout(n) ? await pre[n] : isRoman(n) ? await readRoman(n, maxMP) : await readSci(n, maxMP, !!cosmic);
         if (uncal && /_miri_/i.test(n.split('/').pop())) await uncalFill(n, L);
         if (bg === 'expo' && /_miri_/i.test(n.split('/').pop())) await expoBackground(n, L);
         cl.add_layer(n, new Uint8Array(L.data.buffer), L.ny, L.nx, L.header, L.factor, fill, L.crmask ? new Uint8Array(L.crmask.buffer) : null, bg === true ? 'auto' : (bg || 'off'));

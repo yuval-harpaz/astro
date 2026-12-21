@@ -493,6 +493,15 @@ def is_euclid(name):
     return os.path.basename(name).lower().startswith('euclid-')
 
 
+def is_dss(name):
+    """DSS2_red.fits, DSS2_blue.fits: Digitized Sky Survey 2 (whole sky, 1" per pixel), cutouts like Euclid's"""
+    return os.path.basename(name).lower().startswith('dss2_')
+
+
+def is_cutout(name):
+    return is_euclid(name) or is_dss(name)
+
+
 # releases CDS does not list yet: ESA's own HiPS maps (hips2fits reads them by URL), same as EUCLID_ESA in color_lab.html
 ESA_HIPS = 'https://esdchips.esac.esa.int/Euclid/DR1/'
 EUCLID_ESA = {
@@ -504,7 +513,10 @@ EUCLID_ESA = {
 
 
 def euclid_hips(name):
-    """Euclid-Q1_NISP-H.fits -> CDS/P/Euclid/Q1/NISP.H; Euclid-DR1W_VIS.fits -> URL of ESA's DR1 wide VIS map"""
+    """Euclid-Q1_NISP-H.fits -> CDS/P/Euclid/Q1/NISP.H; Euclid-DR1W_VIS.fits -> URL of ESA's DR1 wide VIS map;
+    DSS2_red.fits -> CDS/P/DSS2/red"""
+    if is_dss(name):
+        return 'CDS/P/DSS2/' + re.match(r'dss2_(red|blue)\b', os.path.basename(name), re.I)[1].lower()
     m = re.match(r'euclid-([a-z0-9]+)_(vis|nisp-[yjh])\b', os.path.basename(name), re.I)
     if not m:
         raise ValueError('not a Euclid layer name: ' + name)
@@ -520,7 +532,7 @@ def euclid_url(name, region, max_mp=0):
     if hasattr(region, 'to_py'):
         region = region.to_py()
     ra, dec, rad = (float(v) for v in region)
-    native = EUCLID_NATIVE['VIS' if '_vis' in name.lower() else 'NISP']
+    native = 1.0 if is_dss(name) else EUCLID_NATIVE['VIS' if '_vis' in name.lower() else 'NISP']
     n = int(np.ceil(2 * rad * 3600 / native))
     if max_mp:
         n = min(n, int(np.sqrt(float(max_mp) * 1e6)))
@@ -752,12 +764,31 @@ def euclid_rim(d):
     return d
 
 
+DSS_MAX_BAD = 0.01  # some DSS2 scans of CDS have no valid data in places (0, or -32768): above this fraction, the
+                    # band is read from the DSS2 color map (8 bit, but complete): red = plane 0, blue = plane 2
+
+
+def _fetch_dss(fname, url):
+    def get(u):
+        with urllib.request.urlopen(u) as r, fits.open(io.BytesIO(r.read())) as h:
+            return np.array(h[0].data, np.float32), h[0].header.tostring()
+    data, text = get(url)
+    bad = float(np.mean(~(data > 0)))
+    if bad > DSS_MAX_BAD:
+        step(f'{short(fname)}: this scan is damaged here ({bad:.0%} of it): using the survey\'s color map instead')
+        data, text = get(re.sub(r'DSS2(%2F|/)(red|blue)', r'DSS2\1color', url))
+        data = data[2 if '_blue' in fname.lower() else 0]
+    return data, text
+
+
 def _fetch_euclid(fname, region, max_mp):
     plan = euclid_tile_plan(fname, region, max_mp)
     if plan:
         return _tiles_euclid(fname, region, plan)
     url, n = euclid_url(fname, region, max_mp)
-    step(f'{short(fname)}: Euclid cutout {n}x{n} from CDS hips2fits ({float(region[2]) * 120:.1f}\' wide)')
+    step(f'{short(fname)}: {"Sky survey" if is_dss(fname) else "Euclid"} cutout {n}x{n} from CDS hips2fits ({float(region[2]) * 120:.1f}\' wide)')
+    if is_dss(fname):
+        return _fetch_dss(fname, url)
     with urllib.request.urlopen(url) as r:
         raw = r.read()
     with fits.open(io.BytesIO(raw)) as h:
@@ -1078,7 +1109,7 @@ def read_sci(fname, max_mp, cosmic=False):
     in the drizzled product) are NaN before the block-average, so they leave no dark lines (no_data).
     Returns data, header text, factor, hit mask (fraction of hit pixels in each block, on the same grid as data;
     None when not cleaned)."""
-    if is_euclid(fname):
+    if is_cutout(fname):
         return read_euclid(fname, max_mp, cosmic)
     if is_roman(fname):
         return read_roman(fname, max_mp)
@@ -1176,6 +1207,8 @@ def skip_cosmic(name, hdr, detector=''):
         return 'JWST'
     if is_euclid(name):
         return 'Euclid'
+    if is_dss(name):
+        return 'photographic plates'
     if is_roman(name):
         return 'Roman'
     try:
@@ -1837,7 +1870,7 @@ def _add(name, data, header_text, factor, fill, mask=None, bg=True):
     if fill:
         t = time.time()
         hst = lambda d: fill_gaps(d, thin=max(2, int(np.ceil(GAP_THIN / factor))))  # noqa: E731
-        data, n, it = (fill_holes if os.path.basename(name).lower().startswith('jw') or is_roman(name) else fill_euclid_nisp if is_nisp(name) else fill_euclid if is_euclid(name) else hst)(data)
+        data, n, it = (fill_holes if os.path.basename(name).lower().startswith('jw') or is_roman(name) else fill_euclid_nisp if is_nisp(name) else fill_euclid if is_cutout(name) else hst)(data)
         step(f'{short(name)}: fill holes, {n} hole pixels, {it} iterations, {time.time() - t:.1f}s')
     wcs = binned_wcs(header_text, factor)
     mode = bg_mode(bg)
@@ -2568,7 +2601,7 @@ def layer_info():
     out = {}
     for k, v in RAW.items():
         out[k] = [v[3][0], v[3][1], v[2], pixscale(k) / v[2]]
-        if is_euclid(k) and k in EUCLID:
+        if is_cutout(k) and k in EUCLID:
             n = euclid_url(k, EUCLID[k])[1]
             out[k] = [n, n, v[2], 2 * float(EUCLID[k][2]) * 3600 / n]
     return out
