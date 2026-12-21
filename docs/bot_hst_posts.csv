@@ -488,3 +488,11 @@ CLUTCH-TARGET-OD,2026-12-20 17:32:15.000,ifq8od040_drc.fits;ifq8od030_drz.fits,,
 SMDG0518541-242942,2026-12-20 18:54:16.000,ifxl61020_drc.fits;ifxl61010_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
 DW1315P4123,2026-12-20 07:43:50.000,jfmy0w010_drc.fits;jfmy0w020_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
 PA30-NE,2026-12-20 03:43:14.000,ifod02010_drc.fits;ifod01010_drc.fits,,,failed: SIMBAD unavailable: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync?request=doQuery&lang=adql&format=json&query=SELECT+TOP+5000+b.oid%2C+b.ra%2C+b.dec%2C
+LEDA-129680,2026-12-21 16:08:07.000,jfob1n020_drz.fits;jfob1n010_drz.fits,f814w;f606w,LEDA 129680;LEDA 503164,https://bsky.app/profile/astrobothst.bsky.social/post/3n576s3uw2s2c
+DESI-160.0132+64.4470,2026-12-21 15:50:17.000,jf54ch010_drz.fits,f606w,,skip: no named objects
+MACS-J0417-SN,2026-12-20 21:31:46.000,if7c37020_drz.fits;if7c37010_drz.fits,f140w;f105w,LEDA 960232,https://bsky.app/profile/astrobothst.bsky.social/post/3n576sz5fvh2t
+CLUTCH-TARGET-OD,2026-12-20 20:45:59.000,jfq8od020_drc.fits;jfq8od010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-OD,2026-12-20 17:32:15.000,ifq8od040_drc.fits;ifq8od030_drz.fits,f098m;f275w,,skip: no named objects
+SMDG0518541-242942,2026-12-20 18:54:16.000,ifxl61020_drc.fits;ifxl61010_drc.fits,f814w;f606w,,skip: no named objects
+DW1315P4123,2026-12-20 07:43:50.000,jfmy0w010_drz.fits;jfmy0w020_drc.fits,f814w;f606w,,skip: no named objects
+PA30-NE,2026-12-20 03:43:14.000,ifod02010_drc.fits;ifod01010_drc.fits,f673n,,skip: no named objects
