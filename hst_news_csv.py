@@ -2,8 +2,8 @@
 
 Metadata comes from the CADC TAP service (fast; MAST was very slow in Nov 2026 and neither allows browser
 queries). Products on the public STScI S3 mirror (which the browser can read) are kept; the mirror lags MAST
-by days at times, so newer ones in MAST only are kept with MAST links (no Color Lab, the page says so) and
-switch to S3 links when a later run (--days 30) finds them there. Pipeline drizzled products, <obs_id>_drc.fits (CTE corrected) or else <obs_id>_drz.fits, with a preview jpg
+by days or weeks, so newer ones in MAST only are kept with MAST links (no Color Lab, the page says so) and
+switch to S3 links when a later run finds them there (recheck_mast: every run, whatever the release date). Pipeline drizzled products, <obs_id>_drc.fits (CTE corrected) or else <obs_id>_drz.fits, with a preview jpg
 (<file>.jpg; for WFPC2 <obs_id>_drw.jpg).
 Products whose SCI extension is empty (NAXIS = 0, seen in some old drizzled files) are skipped.
 
@@ -22,7 +22,6 @@ Usage:
 """
 import argparse
 import os
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -180,6 +179,27 @@ def merge_into(path, new):
     return both
 
 
+def recheck_mast():
+    """Rows of any age that still have MAST links switch to S3 links once S3 has the file."""
+    for f in sorted(os.listdir(OUT)):
+        if not (f[:4].isdigit() and f.endswith('.csv')):
+            continue
+        path = os.path.join(OUT, f)
+        df = pd.read_csv(path, dtype=str, keep_default_na=False)
+        idx = df.index[df['jpegURL'].str.startswith(MAST)]
+        if len(idx) == 0:
+            continue
+        with ThreadPoolExecutor(32) as ex:
+            names = list(ex.map(s3_file, df.loc[idx, 'obsid'], df.loc[idx, 'instrument_name']))
+        found = [(i, n) for i, n in zip(idx, names) if n]
+        for i, n in found:
+            df.loc[i, 'jpegURL'] = preview_url(df.loc[i, 'obsid'], n, df.loc[i, 'instrument_name'])
+            df.loc[i, 'dataURL'] = 'mast:HST/product/' + n
+        if found:
+            df.to_csv(path, index=False)
+        print(f'{f}: {len(idx)} images with MAST links, {len(found)} now on S3')
+
+
 def write_latest():
     now = datetime.now(timezone.utc)
     years = sorted({now.year, (now - timedelta(days=LATEST_DAYS)).year})
@@ -264,8 +284,8 @@ if __name__ == '__main__':
     else:
         try:
             update(now - timedelta(days=a.days or 10), now + timedelta(hours=1), 31)
-        except RuntimeError as e:  # CADC down: the files stay as they are, the next run covers these days again
-            print(f'{e}: nothing updated')
-            sys.exit(0)
+        except RuntimeError as e:  # CADC down: no new images, the next run covers these days again
+            print(f'{e}: no new images')
+    recheck_mast()
     write_latest()
     write_targets()
