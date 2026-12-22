@@ -1,5 +1,5 @@
 name: Roman news csv
-# docs/roman_latest.csv for roman_latest_release.html (MAST, Roman WFI level 2 and 3), then the astrobotroman Bluesky
+# docs/roman_latest.csv for roman_latest_release.html (MAST, Roman WFI level 3), then the astrobotroman Bluesky
 # tile lists of the science cards go to the Hugging Face dataset yuvharpaz/roman-tiles (token HF_ROMAN); the
 # bot announces new programs and posts a color mosaic of their level-3 tiles (log: docs/bot_roman_posts.csv)
 on:

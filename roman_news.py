@@ -2,8 +2,8 @@
 
 Runs in .github/workflows/roman_news.yml every 6 hours.
 
-CSV: MAST (CAOM, obs_collection ROMAN) level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s;
-level 2 single exposures are no longer listed, 2026-12-11; the level-2 code paths stay for old lists) released in the last
+CSV: MAST's Roman search, level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s;
+level 2 single exposures are no longer listed, 2026-12-11; the level-2 code paths stay for old lists) observed in the last
 KEEP_DAYS, rebuilt each run and merged with the earlier cards, which never age out: one row per program / title /
 target / field / level; tile lists: Hugging Face dataset HF_REPO
 of each science level-3 card (the page's tile grid and downloads). docs/roman_state.json: previews downloadable.
@@ -44,17 +44,19 @@ PNY = '/media/yuval/PNY'  # local data drive; GitHub runs use data/tmp
 OUT = os.environ.get('ROMAN_OUT') or (os.path.join(PNY, 'Roman', 'roman_bot') if os.path.isdir(PNY)
                                       else os.path.join(HERE, 'data', 'tmp', 'roman_bot'))
 PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
-MAST = 'https://mast.stsci.edu/api/v0/invoke'
+MAST = 'https://mast.stsci.edu/search/roman/api/v0.1/search'  # MAST's Roman search; the older catalog (CAOM) got no level 3 after 2026-12-02
+PAGE = 5000  # rows per request
 S3 = os.environ.get('ROMAN_S3', 'https://stpubdata.s3.amazonaws.com/roman/public/')  # {program}/L2 or L3/{name}_{suffix}
 MAST_FILE = 'https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:ROMAN/product/'  # {name}_{suffix}: programs not on S3 (yet)
 HANDLE = 'astrobotroman.bsky.social'
 CREDIT = 'Credit: NASA, STScI.'
-KEEP_DAYS = 30  # MAST query window of each run (late records); cards stay on the page for good
-ANNOUNCE_DAYS = 3  # announce programs with level-3 data released this recently (no flood after a pause)
-MAX_POSTS = 3  # announcements per run
+KEEP_DAYS = 14  # each run asks MAST for observations this recent (tiles come ~4 days later); cards stay on the page for good
+ANNOUNCE_DAYS = 10  # announce programs with level-3 data observed this recently (tiles come ~4 days later)
+MAX_POSTS = 2  # announcements per run, each followed by its mosaic post; newest first, the others wait for the next runs
 THUMBS = 8
 MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest the center
 MAX_SIDE = 3000  # mosaic pixels
+PIXEL = 0.055  # arcsec, of the coadds
 FIELD_DEG = 2.0  # level 2 joins a level-3 field of its program this close
 FIELD_LINK = 1.0  # degrees: level-3 projection regions of a program this close are one field
 FIELD_TOUCH = 0.2  # degrees: level-3 projection regions of a program with tiles this close (~3 tiles) are one field
@@ -65,10 +67,10 @@ CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'g
          'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
 COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
            'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews', 'tiles',
-           'radius', 'positions', 'base']  # radius: degrees around ra, dec that the files cover (the page's search by position);
+           'radius', 'positions', 'base', 'mast_visits']  # radius: degrees around ra, dec that the files cover (the page's search by position);
 # positions: level 3, distinct tile positions (a file per filter, visit and pipeline version at each), from the tile list;
 # base: where the page gets the files when the public S3 copy lacks the program (MAST_FILE; no CORS there: images and
-# downloads only), empty for S3
+# downloads only), empty for S3; mast_visits: visits of the card (v09001001001001;...) that S3 lacks so far, same consequences
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
 LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic']
 TFMT = '%Y-%m-%d %H:%M'
@@ -79,63 +81,65 @@ def log(msg):
 
 
 # ---------- MAST ----------
-def mast(params, pagesize=50000):
-    """One request; MAST pages are not stable without a sort (rows repeat and others go missing), so a result that
-    does not fit in one page is fetched by release-time ranges instead (see query)."""
-    req = {'service': 'Mast.Caom.Filtered', 'format': 'json', 'pagesize': pagesize, 'page': 1, 'params': params}
-    data = urllib.parse.urlencode({'request': json.dumps(req)}).encode()
-    import time
-    for wait in (60, 180, 600, None):  # MAST is slow or fails now and then: retry
+SEARCH_COLS = ['fileSetName', 'program', 'program_title', 'investigator_name', 'optical_element', 'exposure_time', 'exposure_start_time',
+               'ra', 'dec', 'calibration_software_version', 'access', 's_region']
+
+
+def search(conditions, offset=0):
+    """One page of MAST's Roman search -> (rows, total). It is slow (up to ~1 minute a page) and fails now and then: retry."""
+    body = {'select_cols': SEARCH_COLS, 'conditions': conditions, 'limit': PAGE, 'offset': offset,
+            'sort_by': ['fileSetName'], 'sort_desc': [False]}
+    for wait in (20, 60, 180, None):
         try:
-            r = json.load(urllib.request.urlopen(MAST, data, timeout=900))
-            if 'data' not in r:  # an error answer (status ERROR, msg)
-                raise RuntimeError(f"MAST: {r.get('status')} {str(r.get('msg'))[:200]}")
-            break
+            req = urllib.request.Request(MAST, json.dumps(body).encode(), {'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=300) as r:
+                if r.status == 204:  # nothing found
+                    return [], 0
+                j = json.load(r)
+            return j['results'], int(j['totalResults'])
         except Exception as e:
             if wait is None:
                 raise
             log(f'MAST request failed ({type(e).__name__}: {str(e)[:150]}), retry in {wait} s')
             time.sleep(wait)
-    return pd.DataFrame(r['data']), r['paging'].get('rowsFiltered', len(r['data']))
 
 
-def mast_range(cols, filters, lo, hi, pagesize=50000):
-    """All rows with t_obs_release in (lo, hi], halving the range until each part fits in one page."""
-    df, n = mast({'columns': cols, 'filters': filters + [{'paramName': 't_obs_release', 'values': [{'min': lo, 'max': hi}]}]},
-                 pagesize)
-    if n <= len(df) or hi - lo < 1e-5:
-        return df
-    mid = (lo + hi) / 2
-    return pd.concat([mast_range(cols, filters, lo, mid, pagesize), mast_range(cols, filters, mid + 1e-9, hi, pagesize)],
-                     ignore_index=True)
+def search_all(conditions):
+    """All rows of a search, page by page (sorted by name, so the pages do not overlap)."""
+    rows, n = search(conditions)
+    while len(rows) < n:
+        more, _ = search(conditions, len(rows))
+        if not more:
+            raise RuntimeError(f'MAST: {len(rows)} of {n} rows')
+        rows += more
+    return rows
 
 
-def query(since_mjd, levels=(3,)):
-    """Level 3 Roman observations released after since_mjd (MJD); level 2 (single exposures) is no longer listed."""
-    cols = 'obs_id,proposal_id,proposal_pi,obs_title,target_name,calib_level,filters,t_exptime,t_obs_release,t_min,s_region'
-    parts = []
-    for lev in levels:
-        df = mast_range(cols, [{'paramName': 'obs_collection', 'values': ['ROMAN']},
-                               {'paramName': 'calib_level', 'values': [lev]}], since_mjd + 1e-6, Time.now().mjd + 1)
-        df = df.drop_duplicates('obs_id') if len(df) else df
-        log(f'level {lev}: {len(df)} released since {Time(since_mjd, format="mjd").iso[:16]}')
-        parts.append(df)
-    df = pd.concat(parts, ignore_index=True)
-    if len(df):
-        for c in ('proposal_id', 'obs_title', 'target_name', 'proposal_pi', 'filters'):
-            df[c] = df[c].fillna('').astype(str)
-        # some early (September) records have no program or title in MAST: the program is in the name (r01043_...)
-        blank = df['proposal_id'] == ''
-        if blank.any():
-            df.loc[blank, 'proposal_id'] = df.loc[blank, 'obs_id'].str.extract(r'^r(\d{5})', expand=False).fillna('0').astype(int).astype(str)
-            df.loc[blank & (df['obs_title'] == ''), 'obs_title'] = 'untitled in MAST'
-            log(f'{blank.sum()} records without program in MAST: program from the file name')
-        df['level'] = df['calib_level'].astype(int)
-        spec = df['filters'].map(is_spectrum) | df['obs_id'].map(is_spectrum)
-        if spec.any():
-            log(f'{spec.sum()} spectra (GRISM / PRISM) skipped')
-        df = df[~spec].reset_index(drop=True)
-    return df
+def query(since_mjd):
+    """Level-3 tiles (skycells) of exposures taken since since_mjd. Roman data are public at once, so the observation time
+    stands for the release time (the file dates change whenever STScI reprocesses a tile). A request per day, 4 at a time."""
+    from concurrent.futures import ThreadPoolExecutor
+    days = [Time(d, format='mjd').iso[:10] for d in range(int(since_mjd), int(Time.now().mjd) + 2)]
+    with ThreadPoolExecutor(4) as ex:
+        parts = list(ex.map(lambda ab: search_all([{'dataset_category': 'skycell'}, {'exposure_start_time': f'{ab[0]}..{ab[1]}'}]),
+                            zip(days[:-1], days[1:])))
+    d = pd.DataFrame([r for p in parts for r in p])
+    log(f'level 3: {len(d)} rows observed since {days[0]}')
+    if not len(d):
+        return d
+    d = d[d['access'].fillna('PUBLIC') == 'PUBLIC'].drop_duplicates('fileSetName')
+    spec = d['optical_element'].map(is_spectrum) | d['fileSetName'].map(is_spectrum)
+    if spec.any():
+        log(f'{spec.sum()} spectra (GRISM / PRISM) skipped')
+    d = d[~spec & d['fileSetName'].map(cell_of).notna()]
+    t = Time([str(x)[:23] for x in d['exposure_start_time']], format='isot').mjd if len(d) else []
+    text = lambda c, empty='': d[c].fillna(empty).astype(str).values
+    # this search has no target name: 'FIELD', as MAST's older catalog has for every survey program
+    return pd.DataFrame({'obs_id': d['fileSetName'].values, 'proposal_id': d['program'].astype(int).astype(str).values,
+                         'proposal_pi': text('investigator_name'), 'obs_title': text('program_title', 'untitled in MAST'),
+                         'target_name': 'FIELD', 'filters': text('optical_element'),
+                         't_exptime': d['exposure_time'].astype(float).values, 't_obs_release': t, 't_min': t,
+                         's_region': text('s_region'), 'v': text('calibration_software_version'), 'level': 3})
 
 
 def is_spectrum(name):
@@ -160,24 +164,35 @@ def is_calib(title):
     return any(k in t for k in CALIB)
 
 
-def file_url(obs_id, suffix):
-    """Public S3 copy (level 3 names start with a 6-character part: r01060_p_..., level 2: r0106001001001001001_0001_...)."""
+def file_url(obs_id, suffix, row=None):
+    """The file on MAST when the csv row says S3 lacks it, else the public S3 copy (level 3 names start with a 6-character part: r01060_p_..., level 2: r0106001001001001001_0001_...)."""
+    if row is not None and (row['base'] or obs_id.split('_')[2] in str(row['mast_visits']).split(';')):
+        return f'{MAST_FILE}{obs_id}_{suffix}'
     level = 3 if len(obs_id.split('_')[0]) == 6 else 2
     return f'{S3}{int(obs_id[1:6])}/L{level}/{obs_id}_{suffix}'
 
 
-def preview_url(obs_id):
-    return file_url(obs_id, 'preview.png')
+def preview_url(obs_id, row=None):
+    return file_url(obs_id, 'preview.png', row)
 
 
-def downloadable(obs_id):
+def downloadable(obs_id, row=None):
     try:
-        req = urllib.request.Request(preview_url(obs_id), headers={'Range': 'bytes=0-15'})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        req = urllib.request.Request(preview_url(obs_id, row), headers={'Range': 'bytes=0-15'})
+        with OPENER.open(req, timeout=60) as r:
             return r.read(8).startswith(b'\x89PNG')
     except Exception as e:
         log(f'preview not downloadable ({e})')
         return False
+
+
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    """MAST answers with a signed Amazon address that spells out port 443; sent on in the Host header, it breaks the signature."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, newurl.replace('.amazonaws.com:443/', '.amazonaws.com/'))
+
+
+OPENER = urllib.request.build_opener(_Redirect)  # for the files (S3 or MAST)
 
 
 # ---------- csv ----------
@@ -284,7 +299,7 @@ def summarize(df, old=None):
                          observed_min=t(g['t_min'].min()), observed_max=t(g['t_min'].max()),
                          ra='' if np.isnan(ra) else round(ra, 5), dec='' if np.isnan(dec) else round(dec, 5),
                          middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles='', radius=cover_radius(c, ra, dec, lev),
-                         positions='', base=''))
+                         positions='', base='', mast_visits=''))
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
@@ -445,7 +460,7 @@ def tile_lists(df, csv, upload=True):
         for i, r in cards.iterrows():
             path = tile_file(prop, r['field'], r['title'], r['target'], lev)
             g = mast.get((prop, r['title'], r['target'], r['field'], lev))
-            rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'ra': g['ra'].round(3).values, 'dec': g['dec'].round(3).values}) \
+            rows = pd.DataFrame({'obs_id': g['obs_id'].values, 'ra': g['ra'].round(4).values, 'dec': g['dec'].round(4).values, 'v': g['v'].values}) \
                 if g is not None else pd.DataFrame(columns=TILE_COLUMNS)
             old = hf_get(path)
             if old:
@@ -545,6 +560,41 @@ def s3_arrived(csv, upload=True):
     return csv
 
 
+def mast_visits(csv, new):
+    """Fill mast_visits: S3 gets the files days to weeks after MAST, visit by visit. Checked every run: the visits of this
+    run's tiles, and those the earlier csv had as missing."""
+    from concurrent.futures import ThreadPoolExecutor
+    seen = {k: {o.split('_')[2] for o in g['obs_id']} for k, g in new.groupby(['proposal_id', 'obs_title', 'target_name', 'field'])} if len(new) else {}
+    old, todo = {}, {}
+    for i, r in csv.iterrows():
+        old[i] = {v for v in str(r['mast_visits']).split(';') if v}
+        if not r['base'] and int(r['level']) == 3:  # base: the whole program is only on MAST
+            todo[i] = old[i] | seen.get((r['proposal_id'], r['title'], r['target'], r['field']), set())
+
+    def on_s3(pv):  # None: the check failed
+        pre = f'roman/public/{int(pv[0])}/L3/r{int(pv[0]):05d}_p_{pv[1]}_'
+        for _ in range(3):
+            try:
+                x = urllib.request.urlopen('https://stpubdata.s3.amazonaws.com/?list-type=2&max-keys=1&prefix=' + pre, timeout=60).read()
+                return b'<Key>' in x
+            except Exception:
+                time.sleep(2)
+        return None
+    pairs = sorted({(csv.at[i, 'proposal_id'], v) for i, vs in todo.items() for v in vs})
+    with ThreadPoolExecutor(16) as ex:
+        there = dict(zip(pairs, ex.map(on_s3, pairs)))
+    csv = csv.copy()
+    arrived = []
+    for i in csv.index:
+        miss = {v for v in todo.get(i, ()) if there[csv.at[i, 'proposal_id'], v] is False or
+                (there[csv.at[i, 'proposal_id'], v] is None and v in old[i])}
+        csv.at[i, 'mast_visits'] = ';'.join(sorted(miss))
+        if old[i] - miss and not csv.at[i, 'base']:
+            arrived.append(f"{csv.at[i, 'proposal_id']} {csv.at[i, 'field']}")
+    log(f"S3: {sum(v is False for v in there.values())} of {len(pairs)} visits only on MAST" + (f"; arrived on S3: {', '.join(arrived)}" if arrived else ''))
+    return csv
+
+
 def keep_old(csv, old):
     """Cards never age out: cards of the previous csv that this run's window (KEEP_DAYS) did not see are kept as they
     were (file lists, counts), and cards seen in both keep the earliest / latest times and exposures of the two."""
@@ -565,6 +615,14 @@ def keep_old(csv, old):
         for c, f in (('exptime_min', min), ('exptime_max', max)):
             v = [float(x) for x in (csv.at[i, c], o[c]) if str(x) not in ('', 'nan')]
             csv.at[i, c] = f(v) if v else ''
+        # the query window holds only part of a long program: the larger count, the wider circle, all filters
+        if not csv.at[i, 'tiles']:
+            csv.at[i, 'files'] = max(int(csv.at[i, 'files']), int(o['files'] or 0))
+            csv.at[i, 'filters'] = ';'.join(sorted({x for y in (csv.at[i, 'filters'], o['filters']) for x in str(y).split(';') if x}, key=filter_wave))
+        if str(o['radius']) not in ('', 'nan') and float(o['radius']) > float(csv.at[i, 'radius'] or 0):
+            for c in ('ra', 'dec', 'radius'):
+                csv.at[i, c] = o[c]
+        csv.at[i, 'mast_visits'] = o['mast_visits']
     rest = old[~ko.isin(set(kn)) & (old['level'].astype(str) == '3')]  # level 2 is no longer listed
     return pd.concat([csv, rest], ignore_index=True) if len(rest) else csv
 
@@ -592,7 +650,7 @@ def read_state():
 # ---------- coadds ----------
 def _get(url, a, b):
     req = urllib.request.Request(url, headers={'Range': f'bytes={a}-{b}'})
-    with urllib.request.urlopen(req, timeout=600) as r:
+    with OPENER.open(req, timeout=600) as r:
         if r.status != 206:
             raise IOError('no range support')
         return r.read()
@@ -606,7 +664,7 @@ def read_coadd(url, path):
     warnings.simplefilter('ignore')  # Roman tags without roman_datamodels: plain dicts are enough here
     got = 0
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={'Range': 'bytes=0-0'}), timeout=120) as r:
+        with OPENER.open(urllib.request.Request(url, headers={'Range': 'bytes=0-0'}), timeout=120) as r:
             size = int(r.headers['Content-Range'].split('/')[-1])
         tail = _get(url, max(0, size - 65536), size - 1)
         offs = [int(x) for x in re.findall(rb'^- (\d+)', tail[tail.rfind(b'#ASDF BLOCK INDEX'):], re.M)]
@@ -640,7 +698,7 @@ def read_coadd(url, path):
             f.write(blk)
     except (IOError, ValueError, IndexError, KeyError, AttributeError) as e:
         log(f'  range read failed ({e}): whole file')
-        with urllib.request.urlopen(url, timeout=1800) as r, open(path, 'wb') as f:
+        with OPENER.open(url, timeout=1800) as r, open(path, 'wb') as f:
             while True:
                 b = r.read(1 << 24)
                 if not b:
@@ -671,44 +729,89 @@ def cell_of(obs_id):
 
 
 def choose_tiles(tiles):
-    """tiles: DataFrame obs_id, ra, dec of one program's level-3 data. -> {filter: [obs_id]}, projection region,
-    block factor. One projection region (the most common), per tile and filter one visit (the filter's most common),
-    at most MAX_TILES per filter nearest the center."""
+    """tiles: DataFrame obs_id, ra, dec of one card's level-3 data. -> {filter: [obs_id]}, projection regions, block
+    factor. Per filter one visit (its most common), at most MAX_TILES nearest the middle of the card, whatever their
+    projection region (Helix is on the border of two)."""
     c = tiles['obs_id'].map(cell_of)
-    t = tiles[c.notna()].assign(visit=c.str[0], region=c.str[1], cx=c.str[2], cy=c.str[3], filt=c.str[4])
-    region = t['region'].value_counts().index[0]
-    t = t[t['region'] == region]
-    cx, cy = t['cx'].median(), t['cy'].median()
+    t = tiles[c.notna()].assign(visit=c.str[0], region=c.str[1], filt=c.str[4]).dropna(subset=['ra', 'dec'])
+    x = (t['ra'] - t['ra'].iloc[0] + 180) % 360 - 180  # no jump at RA 0
+    x = (x - x.median()) * np.cos(np.radians(t['dec'].median()))
+    y = t['dec'] - t['dec'].median()
+    t = t.assign(x=x, y=y, d=np.hypot(x, y))
     out = {}
     for filt, g in t.groupby('filt'):
         g = g[g['visit'] == g['visit'].value_counts().index[0]]
-        g = g.assign(d=np.hypot(g['cx'] - cx, g['cy'] - cy)).sort_values('d').head(MAX_TILES)
-        out[filt] = list(g['obs_id'])
+        out[filt] = list(g.sort_values('d')['obs_id'].head(MAX_TILES))
     used = t[t['obs_id'].isin(sum(out.values(), []))]
-    span = max(used['cx'].max() - used['cx'].min(), used['cy'].max() - used['cy'].min()) + 1
-    span_px = span * TILE_STEP + 200
+    span_px = max(np.ptp(used['x']), np.ptp(used['y'])) * 3600 / PIXEL + TILE_STEP + 200
     f = next(d for d in range(2, TILE_STEP + 1) if TILE_STEP % d == 0 and span_px / d <= MAX_SIDE)
-    return out, region, f
+    return out, '+'.join(used['region'].value_counts().index), f
 
 
-def mosaic(obs_ids, f):
+def mosaic(obs_ids, f, row=None):
+    """Stitch level-3 coadds of one filter: each projection region on its own grid (region_mosaic), then, with more than
+    one, all on a common north-up grid (bilinear, overlaps averaged). -> data, FITS header text, MB downloaded."""
+    from astropy.wcs import WCS
+    from scipy.ndimage import map_coordinates
+    regions = {}
+    for o in obs_ids:
+        regions.setdefault(cell_of(o)[1], []).append(o)
+    parts, mb = [], 0
+    for obs in regions.values():
+        img, w, m = region_mosaic(obs, f, row)
+        parts.append((img, w))
+        mb += m
+    if len(parts) > 1:
+        s = abs(parts[0][1].wcs.cdelt[0])
+        corners = []
+        for img, w in parts:
+            ny, nx = img.shape
+            corners += [w.pixel_to_world_values(x, y) for x in (0, nx - 1) for y in (0, ny - 1)]
+        ra, dec = np.array(corners, float).T
+        w0 = WCS(naxis=2)
+        w0.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+        w0.wcs.crval = [(ra[0] + np.mean((ra - ra[0] + 180) % 360 - 180)) % 360, dec.mean()]
+        w0.wcs.crpix = [1, 1]
+        w0.wcs.cdelt = [-s, s]
+        x, y = w0.world_to_pixel_values(ra, dec)
+        w0.wcs.crpix = [1 - np.floor(x.min()), 1 - np.floor(y.min())]
+        nx, ny = int(np.ceil(np.ptp(x))) + 2, int(np.ceil(np.ptp(y))) + 2
+        yy, xx = np.mgrid[:ny, :nx]
+        sky = w0.pixel_to_world_values(xx, yy)
+        acc, cnt = np.zeros((ny, nx), np.float32), np.zeros((ny, nx), np.uint8)
+        for img, w in parts:
+            px, py = w.world_to_pixel_values(*sky)
+            v = map_coordinates(img, [py, px], order=1, cval=np.nan)
+            ok = np.isfinite(v)
+            acc[ok] += v[ok]
+            cnt += ok
+        parts = [(np.where(cnt > 0, acc / np.maximum(cnt, 1), np.nan).astype(np.float32), w0)]
+    img, w = parts[0]
+    hdr = w.to_header()
+    hdr['NAXIS1'], hdr['NAXIS2'] = img.shape[1], img.shape[0]
+    return img, hdr.tostring(), mb
+
+
+def region_mosaic(obs_ids, f, row=None):
     """Stitch level-3 coadds of one filter and projection region: each block-averaged by f and pasted at its pixel
     offset on the region's grid (u = x - x_ref, the same for all its tiles); overlaps averaged.
-    -> data (east left, north up, FITS row order), FITS header text, MB downloaded."""
+    -> data (east left, north up, FITS row order), WCS, MB downloaded."""
     from astropy.wcs import WCS
     os.makedirs(OUT, exist_ok=True)
-    tiles, mb = [], 0
-    for o in obs_ids:
-        data, info, got = read_coadd(file_url(o, 'coadd.asdf'), os.path.join(OUT, 'part.asdf'))
-        mb += got / 2 ** 20
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(o):
+        data, info, got = read_coadd(file_url(o, 'coadd.asdf', row), os.path.join(OUT, f'{o}.part.asdf'))
         data[data == 0] = np.nan
         rot = info.get('rotation_matrix')
         if rot is not None and np.asarray(rot, float)[0][0] < 0:  # pipeline 1.2.0: x runs west; flip to 1.0.3's grid
             data = data[:, ::-1]
             info['x_ref'] = data.shape[1] - 1 - info['x_ref']
-        tiles.append((block_mean(data, f), info))
         log(f'  {o}: {got / 2 ** 20:.0f} MB')
-        del data
+        return block_mean(data, f), info, got / 2 ** 20
+    with ThreadPoolExecutor(4) as ex:
+        read = list(ex.map(one, obs_ids))
+    tiles, mb = [r[:2] for r in read], sum(r[2] for r in read)
     info0 = tiles[0][1]
     u0 = [int(round(-i['x_ref'] - 0.5)) for _, i in tiles]  # u of pixel 0 (x_ref is a half-pixel value)
     v0 = [int(round(-i['y_ref'] - 0.5)) for _, i in tiles]
@@ -735,9 +838,7 @@ def mosaic(obs_ids, f):
     img = img[:, ::-1]  # east left
     w.wcs.crpix[0] = nx + 1 - w.wcs.crpix[0]
     w.wcs.cdelt[0] = -s * f
-    hdr = w.to_header()
-    hdr['NAXIS1'], hdr['NAXIS2'] = nx, ny
-    return img, hdr.tostring(), mb
+    return img, w, mb
 
 
 def color_image(row, tiles):
@@ -751,14 +852,14 @@ def color_image(row, tiles):
     if len(filts) > 3:
         mid = (int(filts[0][1:]) + int(filts[-1][1:])) / 2
         filts = [filts[0], min(filts[1:-1], key=lambda k: abs(int(k[1:]) - mid)), filts[-1]]
-    log(f'mosaic: region {region}, filters {filts}, tiles {[len(by[k]) for k in filts]}, block {f}')
+    log(f'mosaic: region(s) {region}, filters {filts}, tiles {[len(by[k]) for k in filts]}, block {f}')
     cl.clear()
     cl.reset_clock()
     names = [f'roman_{k}' for k in filts]
     cl.set_filters({n: [k, int(k[1:]) * 10.0] for n, k in zip(names, filts)})  # F213 = 2.13 um
     total = 0
     for n, k in zip(names, filts):
-        img, text, mb = mosaic(by[k], f)
+        img, text, mb = mosaic(by[k], f, row)
         total += mb
         cl._add(n, img, text, 1, True, bg=False)
     log(f'downloaded {total:.0f} MB')
@@ -850,22 +951,20 @@ def read_log():
 
 
 def tiles_of(row):
-    """Level-3 obs_id, ra, dec of a csv row's program (all its tiles, from MAST)."""
-    df = mast_range('obs_id,s_region,obs_title,target_name', [
-        {'paramName': 'obs_collection', 'values': ['ROMAN']}, {'paramName': 'calib_level', 'values': [3]},
-        {'paramName': 'proposal_id', 'values': [str(row['proposal_id'])]}], 0, Time.now().mjd + 1)
-    df = df.drop_duplicates('obs_id') if len(df) else df
-    df = df[(df['obs_title'].fillna('') == row['title']) & (df['target_name'].fillna('') == row['target']) &
-            df['obs_id'].str.contains(f"_{row['field']}x", regex=False)]
-    c = np.array([center(r) for r in df['s_region']]) if len(df) else np.zeros((0, 2))
-    return pd.DataFrame({'obs_id': df['obs_id'].values, 'ra': c[:, 0] if len(c) else [], 'dec': c[:, 1] if len(c) else []})
+    """Level-3 obs_id, ra, dec of a csv row: its file list, or (not uploaded) its field in MAST."""
+    import io
+    b = hf_get(row['tiles']) if row['tiles'] else None
+    if b:
+        return pd.read_csv(io.BytesIO(b), dtype={'v': str})[['obs_id', 'ra', 'dec']]
+    d = pd.DataFrame(search_all([{'fileSetName': f"r{int(row['proposal_id']):05d}_p_*_{row['field']}x*"}]))
+    return d.rename(columns={'fileSetName': 'obs_id'})[['obs_id', 'ra', 'dec']]
 
 
 def announce_text(row, objs):
     filt = ', '.join(x.lower() for x in str(row['filters']).split(';'))
     with_ = f" ({', '.join(objs)} in the field)" if objs else ''
     return fit(f"\U0001F52D New #Roman data: {row['title']}{with_}. Program {row['proposal_id']}, PI {row['pi']}. "
-               f"{row['files']} level-3 tiles, filters {filt}. {CREDIT}\nTake a look at the news page.")
+               f"{row['positions'] or row['files']} level-3 tiles, filters {filt}. {CREDIT}\nTake a look at the news page.")
 
 
 def run_bot(csv, previews):
@@ -885,13 +984,13 @@ def run_bot(csv, previews):
         log('no news: nothing posted')
         return
     client = None
-    for _, row in cand.sort_values('last_release').head(MAX_POSTS).iterrows():
+    for _, row in cand.sort_values('last_release', ascending=False).head(MAX_POSTS).iterrows():
         rec = {'proposal_id': row['proposal_id'], 'title': row['title'], 'target': row['target'], 'field': row['field'],
                'release': row['last_release'], 'announce': '', 'mosaic': ''}
         try:
             client = client or bsky()
             objs = objects_near(row)
-            img = urllib.request.urlopen(preview_url(row['middle']), timeout=300).read()
+            img = OPENER.open(preview_url(row['middle'], row), timeout=300).read()
             rec['announce'] = post(client, announce_text(row, objs), img,
                                    f"Roman preview of tile {row['middle']}, program {row['proposal_id']}: {row['title']}")
             log(f"announced {row['title']}: {rec['announce']}")
@@ -937,7 +1036,7 @@ def post_mosaic(client, row):
 # ---------- main ----------
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--since', help='query releases after this UTC time (ISO) instead of the state')
+    ap.add_argument('--since', help='query observations after this UTC time (ISO) instead of the last KEEP_DAYS')
     ap.add_argument('--dry', action='store_true', help='write the csv only: no posts, no state change')
     ap.add_argument('--no-bot', action='store_true')
     ap.add_argument('--intro', action='store_true', help='post the bot introduction (once; for pinning) and exit')
@@ -961,8 +1060,7 @@ def main():
         print('posted:', state['intro'])
         return
     now = Time.now()
-    # the whole window every run (~3 min): MAST adds some records later with earlier release times, and a rebuild
-    # needs no merging of counts
+    # the whole window every run: MAST adds tiles days after the observation
     since = Time(a.since).mjd if a.since else now.mjd - KEEP_DAYS
     try:
         new = query(since)
@@ -974,19 +1072,21 @@ def main():
             csv.to_csv(CSV, index=False)
         return
     if len(new):
+        log(f"{new['proposal_id'].nunique()} programs, {len(new)} tiles")
         new = assign_fields(new, read_csv())  # new files of a card on the page keep its field name
     csv = summarize(new) if len(new) else pd.DataFrame(columns=COLUMNS)
-    previews = bool(state.get('previews'))
-    if not previews and len(csv):
-        newest = csv.sort_values('last_release')
-        previews = downloadable(newest[newest['level'].astype(int) == 3]['middle'].iloc[-1]
-                                if (newest['level'].astype(int) == 3).any() else newest['middle'].iloc[-1])
-    csv = csv.assign(previews=int(previews)).sort_values(['calib', 'last_release'], ascending=[True, False])
+    csv = csv.sort_values(['calib', 'last_release'], ascending=[True, False])
     # file lists and the index for every card queried (--since earlier than KEEP_DAYS backfills them), then the cards
     # of earlier runs: none ages out
     csv = tile_lists(new, csv, upload=not a.dry)
     csv = keep_old(csv, read_csv()).sort_values(['calib', 'last_release'], ascending=[True, False])
     csv = s3_arrived(csv, upload=not a.dry)
+    csv = mast_visits(csv, new)
+    previews = bool(state.get('previews'))
+    if not previews and len(csv):
+        row = csv.sort_values('last_release').iloc[-1]
+        previews = downloadable(row['middle'], row)
+    csv['previews'] = int(previews)
     csv.to_csv(CSV, index=False)
     log(f'{CSV}: {len(csv)} rows, previews downloadable: {previews}')
     if a.dry:
