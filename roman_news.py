@@ -942,17 +942,46 @@ def fit(text, limit=BSKY_LIMIT):
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
-def objects_near(row):
-    """Up to 3 named objects (no LEDA / PGC) near the field center, best catalogs first."""
+def full_name(label):
+    """The label with its common name, so a search finds the post by either: NGC 7293 (Helix Nebula)."""
+    import catalogs
+    df = catalogs.openngc()
+    ids = next(iter(df.loc[df['label'] == label, 'ids']), [label])  # M 31 -> also NGC 224
+    name = catalogs.nickname([label, *ids])
+    return f'{label} ({name})' if name and name != label else label
+
+
+def objects_near(row, labels=()):
+    """Up to 3 named objects (no LEDA / PGC), with common names: nebulae and galaxies larger than the distance to their
+    center (NGC 7000 is 2 degrees wide), then those near the field center, best catalogs first, then labels (of a mosaic)."""
     sys.path.insert(0, HERE)
+    import catalogs
     import hst_bot as hb
+    ra, dec = float(row['ra']), float(row['dec'])
+    found = []
     try:
-        objs = hb.named_objects(float(row['ra']), float(row['dec']), 0.15)
-        objs = objs[~objs['label'].str.startswith(hb.FAINT)].sort_values('rank', kind='stable')
-        return list(objs['label'].head(3))
+        big = catalogs.openngc(ra, dec, 2)
+        size = pd.to_numeric(big['size'], errors='coerce').fillna(0) / 60
+        sep = np.hypot(((big['ra'] - ra + 180) % 360 - 180) * np.cos(np.radians(dec)), big['dec'] - dec)
+        found += list(big.assign(sep=sep)[(size > 0.15) & (sep < size / 2)].sort_values('sep')['label'])
+    except Exception as e:
+        log(f'OpenNGC failed: {e}')
+    try:
+        objs = hb.named_objects(ra, dec, 0.15)
+        found += list(objs.sort_values('rank', kind='stable')['label'])
     except Exception as e:
         log(f'SIMBAD failed: {e}')
-        return []
+    found = [x for x in dict.fromkeys([*found, *labels]) if not x.startswith(hb.FAINT)]
+    return [full_name(x) for x in found[:3]]
+
+
+def with_names(text, names):
+    """text(names) with as many of the names as fit in a post."""
+    for n in range(len(names), -1, -1):
+        t = text(', '.join(names[:n]))
+        if len(t) <= BSKY_LIMIT:
+            return t
+    return fit(t)
 
 
 def read_log():
@@ -988,9 +1017,8 @@ def small_enough(img, limit=1900000):
 
 def announce_text(row, objs):
     filt = ', '.join(x.lower() for x in str(row['filters']).split(';'))
-    with_ = f" ({', '.join(objs)} in the field)" if objs else ''
-    return fit(f"\U0001F52D New #Roman data: {row['title']}{with_}. Program {row['proposal_id']}, PI {row['pi']}. "
-               f"{row['positions'] or row['files']} level-3 tiles, filters {filt}. {CREDIT}\nTake a look at the news page.")
+    return with_names(lambda names: f"\U0001F52D New #Roman data{': ' + names if names else ''}. {row['title']}, program {row['proposal_id']}, PI {row['pi']}. "
+                      f"{row['positions'] or row['files']} level-3 tiles, filters {filt}. {CREDIT}\nTake a look at the news page.", objs)
 
 
 def run_bot(csv, previews):
@@ -1045,10 +1073,11 @@ def make_mosaic(row):
     size = hb.save_jpg(img, path)
     kind = 'RGB filters' if len(filts) > 1 else 'Filter'
     tiles = max(n.values())
-    text = fit(f"\U0001F916 Color mosaic of #Roman data: {row['title']}, stitched from {tiles} level-3 tiles"
-               f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
-               f"{CREDIT}\nMore on the news page.")
-    alt = f"Roman color mosaic, program {row['proposal_id']} ({row['title']}), filters {', '.join(filts)}" + \
+    names = objects_near(row, labels)
+    text = with_names(lambda names: f"\U0001F916 Color mosaic of #Roman data{': ' + names if names else ''}. {row['title']}, stitched from {tiles} level-3 tiles"
+                      f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
+                      f"{CREDIT}\nMore on the news page.", names)
+    alt = f"Roman color mosaic{' of ' + ', '.join(names) if names else ''}, program {row['proposal_id']} ({row['title']}), filters {', '.join(filts)}" + \
           (f", labels from {hb.LABEL_SOURCE}: {', '.join(labels)}" if labels else '') + '. Automatic processing.'
     return path, size, text, alt
 

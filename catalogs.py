@@ -59,7 +59,8 @@ def build():
 
 
 # famous galaxies whose Wikidata entry has no LEDA number
-MORE_NICKNAMES = {'LEDA 54559': "Hoag's Object", 'LEDA 29653': 'Sextans A', 'LEDA 27182': 'I Zwicky 18'}
+MORE_NICKNAMES = {'NGC 2070': 'Tarantula Nebula', 'NGC 4038': 'Antennae Galaxies',
+                  'LEDA 54559': "Hoag's Object", 'LEDA 29653': 'Sextans A', 'LEDA 27182': 'I Zwicky 18'}
 CATALOG_TITLE = re.compile(r'(NGC|IC|Messier|M|UGC|UGCA|ESO|PGC|LEDA|MCG|CGCG)[ -]*[\d+-]')
 
 
