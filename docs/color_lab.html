@@ -2503,9 +2503,11 @@ if __name__ == '__main__':
         const [idx, cards] = await Promise.all([romanCsv('index.csv'), getCSV('roman_latest.csv').then(t => t ? parseCSV(t) : [])]);
         const pi = Object.fromEntries(cards.map(c => [c.proposal_id, c.pi]));
         const notS3 = new Set(cards.filter(c => c.base).map(c => c.tiles));  // programs only on MAST: files not readable here
+        const lateVisits = Object.fromEntries(cards.filter(c => c.tiles && c.mast_visits).map(c => [c.tiles, new Set(c.mast_visits.split(';'))]));
         for (const c of idx) {
           if (c.level !== '3' || notS3.has(c.file) || !(+c.radius) || Sky.sep(pos.ra, pos.dec, +c.ra, +c.dec) > +c.radius + rad) continue;
-          const list = await romanCsv(c.file);
+          const late = lateVisits[c.file];  // visits only on MAST so far
+          const list = (await romanCsv(c.file)).filter(t => !late || !late.has(t.obs_id.split('_')[2]));
           // every tile whose square (4.6', about north up) reaches the circle of radius r: neighbouring tiles of a filter
           // are separate cards, and chosen together they become one mosaic layer ("mosaic same filter"). The same tile
           // (same centre) from both pipelines or several visits: one card, pipeline 1.2.0 and the latest visit first
