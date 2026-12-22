@@ -6,19 +6,21 @@ Mosaics of Roman (WFI) level-3 tiles on disk, like auto_plot (astro_utils.py) wi
     roman_plot('antennae', func='log1', adj_args={'factor': 1}, cmap='gray', plot=True)   # fast: from the pkl
 
 The tiles are averaged down while they are read, one block of pixels per mosaic pixel, so the RAM depends on the size of
-the mosaic (max_mp), not on the number of tiles: about 0.3 GB for each tile being read (workers of them at a time).
+the mosaic (max_mp), not on the number of tiles: about 0.5 GB for each tile being read (workers of them at a time).
 """
 import math
 import os
 import pickle
 import re
 import sys
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from glob import glob
 
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
+from scipy import ndimage
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs'))
 import color_lab as cl  # noqa: E402
@@ -27,7 +29,8 @@ DRIVE = '/media/yuval/PNY/Roman/'
 SCREENS = 4 * 1920 * 1080 / 1e6  # default size of a mosaic in megapixels: 4 full HD screens (one 4K screen)
 NAME = re.compile(r'(r\d{5})_p_(v\d+)_(\w{6})x(\d+)y(\d+)_(f\d{3}|prism|grism)', re.I)
 CMAPS = {'orange': 'afmhot', 'grey': 'gray'}  # afmhot: the colors of STScI's preview images
-PKL_VERSION = 1
+PKL_VERSION = 4
+CELL = 32  # pixels: the background is measured in blocks of this size
 
 
 def parse_name(path):
@@ -53,8 +56,8 @@ def read_tree(path):
         return f.read(offs[0]).decode('utf-8', 'replace'), offs
 
 
-def read_block(path, off, shape):
-    """One float32 array of the file, whole, unpacked."""
+def read_block(path, off, shape, dtype='<f4'):
+    """One array of the file, whole, unpacked."""
     with open(path, 'rb') as f:
         f.seek(off)
         h = f.read(64)
@@ -68,7 +71,7 @@ def read_block(path, off, shape):
         blk = cl._lz4_chunks(memoryview(blk), raw)
     elif comp:
         raise ValueError(f'compression {comp} not supported')
-    return np.frombuffer(blk, '<f4', shape[0] * shape[1]).reshape(shape)
+    return np.frombuffer(blk, dtype, int(np.prod(shape))).reshape(shape)
 
 
 def tile_info(path):
@@ -83,7 +86,30 @@ def tile_info(path):
     d = parse_name(path)
     d.update(path=path, ny=ny, nx=nx, off=offs[src], woff=offs[int(m[1])] if m else None, flip=flip, scale=hdr['CDELT2'],
              ref=(hdr['CRVAL1'], hdr['CRVAL2']), x0=round(0.5 - xr), y0=round(0.5 - hdr['CRPIX2']), exptime=hdr.get('EXPTIME'))
+    d['images'], d['levels'], d['coff'], d['cshape'] = image_info(tree, offs)
     return d
+
+
+def image_info(tree, offs):
+    """The detector images averaged in a tile: names, the sky level STScI took off each (found separately for every tile: the
+    reason why neighbour tiles differ), and where the context array is (bit i of a pixel: image i is in it).
+    Four times None if the file does not tell."""
+    i = re.search(r'\n *individual_image_meta:', tree)
+    c = re.search(r'\n  context: !core/ndarray-[\d.]+\s*\n    source: (\d+)\n    datatype: uint32\n    byteorder: little\n'
+                  r'    shape: \[(\d+), (\d+), (\d+)\]', tree)
+    if not i or not c:
+        return None, None, None, None
+    t = tree[i.start():]
+    b = re.search(r'\n( *)background:.*?(?=\n\1\w)', t, re.S)
+    lev = b and re.search(r'colnames: \[level\b.*?data: \[([^\]]*)\]', b[0], re.S)
+    names = re.search(r'\[((?:\s*r\d+_\d+_wfi\d+_\w+_cal\.asdf,?\s*)+)\]', t)
+    if not lev or not names:
+        return None, None, None, None
+    names = [x.strip() for x in names[1].split(',') if x.strip()]
+    lev = [float(x) for x in lev[1].split(',')]
+    if len(names) != len(lev):
+        return None, None, None, None
+    return names, lev, offs[int(c[1])], tuple(int(v) for v in c.groups()[1:])
 
 
 def bin_sum(a, x0, y0, f):
@@ -96,16 +122,63 @@ def bin_sum(a, x0, y0, f):
     return np.add.reduceat(np.add.reduceat(a, rows, axis=0), cols, axis=1)
 
 
-def read_tile(t, f):
-    """-> weighted sum and sum of weights of the tile's blocks (block = f x f pixels), float32"""
-    data = read_block(t['path'], t['off'], (t['ny'], t['nx']))
+def read_context(t):
+    """-> (index array: which combination of images is in each pixel, 0 = none; the combinations as tuples of images)"""
+    c = read_block(t['path'], t['coff'], t['cshape'], '<u4')
+    idx, bits = np.zeros(c.shape[1:], np.int32), [()]
+    for z, plane in enumerate(c):  # a plane for every 32 images
+        both = idx.astype(np.int64) << 32 | plane
+        flat = both.ravel()
+        u = np.unique(flat[np.r_[True, flat[1:] != flat[:-1]]])
+        idx = np.searchsorted(u, both).astype(np.int32)
+        bits = [bits[int(k) >> 32] + tuple(t['images'][32 * z + b] for b in range(32) if int(k) >> b & 1) for k in u]
+    return idx, bits
+
+
+def sky_blocks(d, idx, bits, t):
+    """The faint level in blocks of CELL pixels at fixed places of the region's grid: the median of the means of 8 x 8 pixels, so
+    stars and noise matter little, with the pipeline's levels put back; only blocks of one combination of images.
+    -> level, combination (index in bits, -1: none), x, y of the first block"""
+    n, y, x = CELL // 8, -t['y0'] % CELL, -t['x0'] % CELL
+    ny, nx = (t['ny'] - y) // CELL, (t['nx'] - x) // CELL
+    cut = np.s_[y:y + ny * CELL, x:x + nx * CELL]
+    q = np.where(d[cut] > 0, d[cut], np.nan).reshape(ny * n, 8, nx * n, 8).mean((1, 3))
+    q = np.sort(q.reshape(ny, n, nx, n).transpose(0, 2, 1, 3).reshape(ny, nx, n * n), -1)  # NaN last
+    good = np.isfinite(q).sum(-1)
+    m = np.where(good >= 0.75 * n * n, np.take_along_axis(q, np.maximum(good // 2, 0)[..., None].clip(0, n * n - 1), -1)[..., 0], np.nan)
+    c = idx[cut].reshape(ny, CELL, nx, CELL)
+    k = c[:, CELL // 2, :, CELL // 2]
+    k = np.where((c == k[:, None, :, None]).mean((1, 3)) > 0.9, k, 0)
+    lev = dict(zip(t['images'], t['levels']))
+    m = m + np.array([np.mean([lev[i] for i in b]) if b else np.nan for b in bits])[k]
+    k = np.where(np.isfinite(m), k, -1)
+    return m, k, (t['x0'] + x) // CELL, (t['y0'] + y) // CELL
+
+
+def read_tile(t, f, detectors=False):
+    """-> weighted sum and sum of weights of the tile's blocks (block = f x f pixels), float32. detectors: also what the matching
+    by detector needs: (combinations, [(combination, y, x, its share of the weights)], sky_blocks), else None"""
+    shape = (t['ny'], t['nx'])
+    data = read_block(t['path'], t['off'], shape)
     ok = data > 0  # empty (0, NaN) and bad pixels (isolated negative values; the sky is > 0), as in Color Lab
-    w = np.where(ok, read_block(t['path'], t['woff'], data.shape), 0) if t['woff'] else ok.astype(np.float32)
+    w = np.where(ok, read_block(t['path'], t['woff'], shape), 0) if t['woff'] else ok.astype(np.float32)
     w = np.where(np.isfinite(w), w, 0).astype(np.float32)
-    s = np.where(w > 0, data, 0) * w
     if t['flip']:
-        s, w = s[:, ::-1], w[:, ::-1]
-    return bin_sum(s, t['x0'], t['y0'], f), bin_sum(w, t['x0'], t['y0'], f)
+        data, w = data[:, ::-1], w[:, ::-1]
+    sw = bin_sum(w, t['x0'], t['y0'], f)
+    det = None
+    if detectors:
+        idx, bits = read_context(t)
+        if t['flip']:
+            idx = idx[:, ::-1]
+        shares = []
+        for k in range(1 if not bits[0] else 0, len(bits)):
+            b = bin_sum(np.where(idx == k, w, 0), t['x0'], t['y0'], f)
+            ys, xs = np.flatnonzero(b.any(1)), np.flatnonzero(b.any(0))
+            if len(ys):
+                shares.append((k, ys[0], xs[0], b[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1].copy()))
+        det = bits, shares, sky_blocks(data, idx, bits, t)
+    return bin_sum(np.where(w > 0, data, 0) * w, t['x0'], t['y0'], f), sw, det
 
 
 # ---------- background level of each file ----------
@@ -153,10 +226,208 @@ def offsets(tiles, parts):
     return o - o.mean()
 
 
+# ---------- background of each detector image ----------
+class Planes:
+    """A plane (level + tilt in x and y) for each detector image, so that the sky agrees between images; least squares of:
+    - two visits of the same sky: the median difference of the faint blocks, in every square of SQ blocks
+    - the two sides of an edge in one visit: the difference of a low percentile (LOW) of the blocks on each side in the square.
+      A star or galaxy on one side only barely moves a low percentile
+    All at once, so no image is matched to one neighbour at the cost of another; squares that disagree count less. Tilts are
+    near those of the other images of the visit (LEVEL, TILT: across an image): in the Antennae all detectors of a visit
+    brighten to the same side, and free tilts added up to false gradients. Compared in the mosaic of all visits too (EDGE)."""
+    SQ, LOW, LEVEL, TILT, WIDTH = 16, 12, 0.003, 0.003, 128
+    FREE, EDGE = 0.1, 0.001
+
+    def __init__(self, tiles, dets):
+        self.images = sorted({i for d in dets for b in d[0] for i in b})
+        self.n = len(self.images)
+        self.visit = {i: t['visit'] for t in tiles for i in t['images']}
+        num = {k: i for i, k in enumerate(self.images)}
+        x0, y0 = min(d[2][2] for d in dets), min(d[2][3] for d in dets)
+        nx = max(d[2][2] + d[2][0].shape[1] for d in dets) - x0
+        ny = max(d[2][3] + d[2][0].shape[0] for d in dets) - y0
+        self.x0, self.y0, self.combos, ids, vis = x0, y0, [], {}, {}
+        for t, (bits, _, (m, k, x, y)) in zip(tiles, dets):  # tiles of one visit agree once the pipeline's levels are back
+            M, K = vis.setdefault(t['visit'], (np.full((ny, nx), np.nan), np.full((ny, nx), -1)))
+            at = np.s_[y - y0:y - y0 + m.shape[0], x - x0:x - x0 + m.shape[1]]
+            for j in np.unique(k[k >= 0]):
+                c = tuple(sorted(num[i] for i in bits[j]))
+                if c not in ids:
+                    ids[c] = len(self.combos)
+                    self.combos.append(c)
+                M[at][k == j], K[at][k == j] = m[k == j], ids[c]
+        self.cx, self.cy = np.zeros(self.n), np.zeros(self.n)
+        pos = [[] for _ in range(self.n)]
+        for M, K in vis.values():
+            for j in np.unique(K[K >= 0]):
+                p = np.argwhere(K == j)
+                for i in self.combos[j]:
+                    pos[i].append(p)
+        for i, p in enumerate(pos):
+            if p:
+                self.cy[i], self.cx[i] = np.concatenate(p).mean(0)
+        vis = list(vis.values())
+        both = None
+        if len(vis) > 1:  # all visits averaged, as in the mosaic: edges where one ends and another goes on
+            M, K, num = np.zeros((ny, nx)), np.full((ny, nx), -1), np.zeros((ny, nx))
+            size = np.array([len(c) for c in self.combos] + [0])
+            now = np.full((ny, nx), -1)
+            for m, k in vis:
+                M += np.where(k >= 0, m, 0) * size[k]
+                num += size[k]
+                pair = now.astype(np.int64) * 2 ** 32 + k
+                for p in np.unique(pair[k >= 0]):
+                    q = (pair == p) & (k >= 0)
+                    a, b = now[q][0], k[q][0]
+                    c = tuple(sorted((self.combos[a] if a >= 0 else ()) + self.combos[b]))
+                    if c not in ids:
+                        ids[c] = len(self.combos)
+                        self.combos.append(c)
+                    K[q] = ids[c]
+                now = K.copy()
+            both = np.where(num > 0, M / np.maximum(num, 1), np.nan), K
+        self.solve(*self.equations(vis, both, ny, nx))
+
+    def row(self, c, x, y):
+        r = np.zeros((3, self.n))
+        for i in c:
+            r[:, i] = 1, (x - self.cx[i]) / self.WIDTH, (y - self.cy[i]) / self.WIDTH
+        return r.ravel() / len(c)
+
+    def equations(self, vis, both, ny, nx):
+        allv = np.concatenate([M[K >= 0] for M, K in vis])
+        lim, faint = np.quantile(allv, 0.7), np.quantile(allv, 0.9)
+        rows, rhs, w = [], [], []
+        for y in range(0, ny, self.SQ):
+            for x in range(0, nx, self.SQ):
+                sq = [(M[y:y + self.SQ, x:x + self.SQ], K[y:y + self.SQ, x:x + self.SQ]) for M, K in vis + ([both] if both else [])]
+                for a, (M, K) in enumerate(sq):
+                    side = []
+                    for k in np.unique(K[K >= 0]):
+                        q = K == k
+                        if q.sum() >= 40:
+                            v = np.percentile(M[q], self.LOW)
+                            if v < lim:
+                                p = np.argwhere(q).mean(0)
+                                side.append((v, self.row(self.combos[k], x + p[1], y + p[0])))
+                    for i in range(len(side)):
+                        for j in range(i):
+                            rows.append(side[i][1] - side[j][1])
+                            rhs.append(side[i][0] - side[j][0])
+                            w.append(1 / self.EDGE)
+                    for M2, K2 in sq[:a] if a < len(vis) else []:
+                        mean = (M + M2) / 2
+                        with np.errstate(invalid='ignore'):
+                            ok = (K >= 0) & (K2 >= 0) & (mean < faint)
+                        for k, k2 in set(zip(K[ok], K2[ok])):
+                            q = ok & (K == k) & (K2 == k2)
+                            if q.sum() < 30:
+                                continue
+                            q &= mean <= np.median(mean[q])
+                            p = np.argwhere(q).mean(0)
+                            rows.append(self.row(self.combos[k], x + p[1], y + p[0]) - self.row(self.combos[k2], x + p[1], y + p[0]))
+                            rhs.append(np.median((M - M2)[q]))
+                            w.append(1 / 0.0015)
+        return np.array(rows).reshape(-1, 3 * self.n), np.array(rhs), np.array(w)
+
+    def solve(self, A, b, w):
+        n = self.n
+        v = [self.visit[i] for i in self.images]
+        same = np.array([[a == b for a in v] for b in v], float)
+        near0 = np.zeros((3 * n, 3 * n))
+        own = np.eye(n) - same / same.sum(1)  # each image near the mean of its visit
+        for i, e in enumerate((self.LEVEL, self.TILT, self.TILT)):
+            near0[i * n:(i + 1) * n, i * n:(i + 1) * n] = own / e
+        near0 = np.vstack([near0, np.eye(3 * n) / self.FREE])
+        u = np.ones(len(b))
+        self.par = np.zeros(3 * n)
+        for _ in range(12 if len(b) else 0):
+            k = w * u
+            self.par = np.linalg.lstsq(np.vstack([A * k[:, None], near0]), np.r_[b * k, np.zeros(6 * n)], rcond=None)[0]
+            r = np.abs(b - A @ self.par) * w
+            s = max(1.4826 * np.median(r), 0.3)
+            u = np.sqrt(np.minimum(1, 1.5 * s / np.maximum(r, 1e-9)))
+        self.par[:n] -= self.par[:n].mean()
+        self.before, self.after = [float(1.4826 * np.median(np.abs(v))) if len(b) else 0.0 for v in (b, b - A @ self.par)]
+
+    def at(self, images, x, y):
+        """What to subtract where these images are averaged; x, y: pixels on the region's grid (arrays)"""
+        num = [self.images.index(i) for i in images]
+        x, y = (x + 0.5) / CELL - 0.5 - self.x0, (y + 0.5) / CELL - 0.5 - self.y0
+        c, gx, gy = self.par.reshape(3, -1)
+        return sum(c[i] + gx[i] * (x - self.cx[i]) / self.WIDTH + gy[i] * (y - self.cy[i]) / self.WIDTH for i in num) / len(num)
+
+
+# ---------- lowest visit and flat sky ----------
+def sky_surface(a, deg=3, high=0.004, b=32):
+    """A smooth surface (polynomial of degree deg) through the sky of a mosaic, and the objects left out of the fit: blocks of
+    b x b pixels that stand out over their surroundings by high. -> surface, objects (bool, by block); None, None if too little sky"""
+    ny, nx = a.shape[0] // b, a.shape[1] // b
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)  # empty blocks
+        q = np.nanpercentile(a[:ny * b, :nx * b].reshape(ny, b, nx, b).transpose(0, 2, 1, 3).reshape(ny, nx, b * b), 25, axis=-1)
+    good = np.isfinite(q)
+    if good.sum() < 100:
+        return None, None
+    fill = np.where(good, q, np.nanmedian(q))
+    obj = ndimage.maximum_filter(fill - ndimage.gaussian_filter(ndimage.percentile_filter(fill, 25, size=31), 8) > high, 3)
+    ok = good & ~obj
+    if ok.sum() < 100:
+        return None, None
+    ij = [(i, j) for i in range(deg + 1) for j in range(deg + 1 - i)]
+    y, x = np.mgrid[:ny, :nx]
+    y, x = (y + 0.5) * b / a.shape[0] * 2 - 1, (x + 0.5) * b / a.shape[1] * 2 - 1
+    A = np.stack([x ** i * y ** j for i, j in ij], -1)[ok]
+    u = np.ones(len(A))
+    for _ in range(20):
+        c = np.linalg.lstsq(A * u[:, None], q[ok] * u, rcond=None)[0]
+        d = np.abs(q[ok] - A @ c)
+        u = np.sqrt(np.minimum(1, 1.5 * 1.4826 * np.median(d) / np.maximum(d, 1e-9)))
+    y, x = np.linspace(-1, 1, a.shape[0])[:, None], np.linspace(-1, 1, a.shape[1])[None]
+    return sum(k * x ** i * y ** j for k, (i, j) in zip(c, ij)).astype(np.float32), obj
+
+
+def lowest(visits, keep=0, t0=0.002, t1=0.005):
+    """Visits ([sum, weight]) joined: their mean, but where they differ (smoothed: more than t0 to t1) the lowest one. The
+    lowest of every single pixel would follow the noise: darker wherever there are two visits. keep (0 to 1): the mean anyway"""
+    s, w = [a.copy() for a in visits[0]]
+    for s2, w2 in visits[1:]:
+        both = (w > 0) & (w2 > 0)
+        d = np.where(both, s / np.where(both, w, 1) - s2 / np.where(both, w2, 1), 0)
+        n = ndimage.gaussian_filter(both.astype(np.float32), 6)
+        d = ndimage.gaussian_filter(np.clip(d, -0.05, 0.05), 6) / np.maximum(n, 1e-3)
+        u = np.where(both, np.clip((np.abs(d) - t0) / (t1 - t0), 0, 1) * (1 - keep), 0).astype(np.float32)
+        a, b = np.where(d > 0, 1 - u, 1), np.where(d > 0, 1, 1 - u)
+        s, w = s * a + s2 * b, w * a + w2 * b
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.where(w > 0, s / w, np.nan).astype(np.float32)
+
+
+def clean_mosaic(visits):
+    """The lowest visit where they differ, the mean on the largest object and around it (one visit can be too dark next to it),
+    minus a smooth surface through the sky."""
+    a = lowest(visits)
+    g, obj = sky_surface(a)
+    if g is None:
+        print('too little empty sky: not flattened')
+        return a
+    lab, n = ndimage.label(obj)
+    if n and len(visits) > 1:
+        big = ndimage.binary_dilation(lab == np.argmax(np.bincount(lab.ravel())[1:]) + 1, iterations=3)
+        keep = np.kron(big, np.ones((32, 32), np.float32))
+        keep = np.pad(keep, [(0, i - j) for i, j in zip(a.shape, keep.shape)], mode='edge')
+        a = lowest(visits, ndimage.gaussian_filter(keep, 40))
+        g2 = sky_surface(a)[0]
+        g = g if g2 is None else g2
+    return a - g + np.float32(np.median(g))
+
+
 # ---------- mosaic ----------
 def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
-    """One filter's tiles of one projection region -> dict: data (background matched), raw (not matched), weight (float32,
-    north up in FITS order, east left), header (WCS text), files, offsets. block: pixels averaged in x and y; None: the
+    """One filter's tiles of one projection region -> dict: data (background matched by detector),
+    files (matched by file), raw (not matched), min (not matched, the lowest file at each pixel instead of the mean),
+    clean (see clean_mosaic), weight (float32,
+    north up in FITS order, east left), header (WCS text), offsets. block: pixels averaged in x and y; None: the
     least that fits in max_mp. Mosaics with the same block have pixels at the same places, whatever the tiles or filter."""
     tiles = [tile_info(p) for p in paths]
     x0, y0 = min(t['x0'] for t in tiles), min(t['y0'] for t in tiles)
@@ -166,21 +437,54 @@ def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
     X, Y = x0 // f, y0 // f
     NX, NY = (x0 + nx - 1) // f - X + 1, (y0 + ny - 1) // f - Y + 1
     print(f'{len(tiles)} files, {nx} x {ny} pixels averaged by {f} -> {NX} x {NY} ({NX * NY / 1e6:.1f} MP)')
-    parts = []
+    detectors = all(t['images'] for t in tiles)
+    if not detectors:
+        print('the files do not list their detector images: background matched by file only')
+    parts, dets = [], []
     with ThreadPoolExecutor(workers) as ex:
-        for i, (t, (s, w)) in enumerate(zip(tiles, ex.map(lambda t: read_tile(t, f), tiles)), 1):
+        for i, (t, (s, w, d)) in enumerate(zip(tiles, ex.map(lambda t: read_tile(t, f, detectors), tiles)), 1):
+            dets.append(d)
             parts.append((s, w, t['x0'] // f - X, t['y0'] // f - Y))
             print(f"  {i}/{len(tiles)} {t['cell']} visit {t['visit']}", flush=True)
     off = offsets(tiles, parts)
-    raw, data, weight = (np.zeros((NY, NX), np.float32) for _ in range(3))
-    for (s, w, x, y), o in zip(parts, off):
+    planes = Planes(tiles, dets) if detectors else None
+    if planes:
+        print(f'{planes.n} detector images matched: typical step {planes.before:.4f} -> {planes.after:.4f}')
+    raw, files, weight = (np.zeros((NY, NX), np.float32) for _ in range(3))
+    low = np.full((NY, NX), np.inf, np.float32)
+    visits = {}
+    for t, (s, w, x, y), o, d in zip(tiles, parts, off, dets):
         at = np.s_[y:y + s.shape[0], x:x + s.shape[1]]
+        low[at] = np.minimum(low[at], np.where(w > 0, s / np.where(w > 0, w, 1), np.inf))  # no empty (0, NaN) pixels in s, w
         raw[at] += s
-        data[at] += s - np.float32(o) * w
+        files[at] += s - np.float32(o) * w
+        one = visits.setdefault(t['visit'], np.zeros((2, NY, NX), np.float32))
+        one[0][at] += s if planes else s - np.float32(o) * w
+        one[1][at] += w
+        if planes:
+            lev = dict(zip(t['images'], t['levels']))
+            for k, i, j, b in d[1]:
+                yy, xx = np.ogrid[y + i:y + i + b.shape[0], x + j:x + j + b.shape[1]]
+                c = planes.at(d[0][k], (X + xx) * f + (f - 1) / 2, (Y + yy) * f + (f - 1) / 2) - np.mean([lev[n] for n in d[0][k]])
+                one[0, y + i:y + i + b.shape[0], x + j:x + j + b.shape[1]] -= (c * b).astype(np.float32)
         weight[at] += w
-    for a in (raw, data):
+    visits = list(visits.values())
+    data = sum(v[0] for v in visits) if planes else files.copy()
+    clean = clean_mosaic(visits)
+    del visits
+    for a in (raw, files, data):
         a[weight > 0] /= weight[weight > 0]
         a[weight <= 0] = np.nan
+    low[~np.isfinite(low)] = np.nan
+    if planes:  # a slope over the whole mosaic makes no steps, so the fit cannot know it: keep the slope of the files
+        n = max(1, max(NX, NY) // 400)
+        yy, xx = np.mgrid[:NY:n, :NX:n]
+        d = (data - raw)[::n, ::n]
+        ok = np.isfinite(d)
+        c, gx, gy = np.linalg.lstsq(np.c_[np.ones(ok.sum()), xx[ok], yy[ok]], d[ok], rcond=None)[0]
+        data -= (c + gx * np.arange(NX)[None] + gy * np.arange(NY)[:, None]).astype(np.float32)
+    data += np.float32(np.nanmedian(raw) - np.nanmedian(data))  # and the level of the sky
+    clean += np.float32(np.nanmedian(raw) - np.nanmedian(clean))
     w = WCS(naxis=2)
     w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
     w.wcs.crval = tiles[0]['ref']
@@ -189,7 +493,7 @@ def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
     w.wcs.cdelt = [-tiles[0]['scale'] * f, tiles[0]['scale'] * f]
     hdr = w.to_header()
     hdr['FILTER'] = tiles[0]['filt'].upper()
-    return {'data': data, 'raw': raw, 'weight': weight, 'header': hdr.tostring(), 'filt': tiles[0]['filt'], 'block': f,
+    return {'data': data, 'files': files, 'raw': raw, 'min': low, 'clean': clean, 'weight': weight, 'header': hdr.tostring(), 'filt': tiles[0]['filt'], 'block': f,
             'offsets': {os.path.basename(p): float(o) for p, o in zip(paths, off)}}
 
 
@@ -267,15 +571,18 @@ def roman_plot(folder, filt=None, func=None, adj_args={'factor': 2}, cmap='orang
     pkl: bool | str
         True (default): keep the mosaic, before func and level_adjust, in roman_<filter>.pkl in the folder and use it next
         time. It is made again when the tiles or the size changed. str: another file name
-    match: bool
-        True (default): the background of the files matched where they overlap. Both ways are in the pkl.
+    match: bool | 'file' | 'min' | 'clean'
+        True (default): the background matched between detector images (a plane for each, see Planes); 'file': one level for
+        each file; False: as in the files; 'min': as in the files, and where files overlap the lowest value (not 0 or NaN) instead
+        of the mean; 'clean': matched as True, the lowest visit where they differ, and the sky flattened (takes away real
+        light that is wider than the objects: not for a nebula that fills the picture). All five are in the pkl.
     crop: False | str
         'y1=<v>; y2=<v>; x1=<v>; x2=<v>' in mosaic pixels as shown by plot=True (y up); the stretch is of the cropped part
     max_mp: float
         size of the mosaic in megapixels at most (8.3: 3840 x 2160); block: or how many pixels to average, e.g. 4
     exp, region: which files, and which sky projection (the 180m18 of 180m18x44y37) if there is more than one
     workers: int
-        tiles read at the same time, about 0.4 GB of RAM each
+        tiles read at the same time, about 0.5 GB of RAM each
     Returns
     -------
     rgb: np.ndarray (ny, nx, 3) uint8, first row at the bottom (origin='lower')
@@ -286,7 +593,7 @@ def roman_plot(folder, filt=None, func=None, adj_args={'factor': 2}, cmap='orang
     if not os.path.isdir(folder):
         raise FileNotFoundError(f'cannot find {folder}')
     m = load(folder, filt, exp, region, max_mp, block, pkl, workers)
-    img = m['data' if match else 'raw'].copy()
+    img = m[{'file': 'files', 'min': 'min', 'clean': 'clean', False: 'raw'}.get(match, 'data')].copy()
     if crop:
         c = {k: int(v) for k, v in re.findall(r'([xy][12])\s*=\s*(\d+)', crop)}
         img = img[c['y1']:c['y2'], c['x1']:c['x2']].copy()
@@ -294,11 +601,12 @@ def roman_plot(folder, filt=None, func=None, adj_args={'factor': 2}, cmap='orang
     if isinstance(func, str):
         func = {'log1': cl.log1, 'log': cl.log1, 'asinh': cl.asinh}[func]
     if func:
-        img = func(img)
+        with np.errstate(invalid='ignore'):
+            img = func(img)
     img = np.nan_to_num(cl.level_adjust(img, **adj_args))
     rgb = (plt.get_cmap(CMAPS.get(cmap, cmap))(img)[..., :3] * 255).round().astype(np.uint8)
     if png is None:
-        bits = [f"roman_{m['filt']}", fname, f"fac{adj_args.get('factor', 4)}", cmap, '' if match else 'nomatch', 'crop' if crop else '']
+        bits = [f"roman_{m['filt']}", fname, f"fac{adj_args.get('factor', 4)}", cmap, {'file': 'filematch', 'min': 'min', 'clean': 'clean', False: 'nomatch'}.get(match, ''), 'crop' if crop else '']
         png = '_'.join(b for b in bits if b) + '.jpg'
     if png:
         path = png if os.path.dirname(png) else os.path.join(folder, png)

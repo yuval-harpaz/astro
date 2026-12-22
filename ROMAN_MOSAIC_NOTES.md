@@ -1,0 +1,50 @@
+# Roman mosaics: what we learned (Antennae, program 1089, F062, December 2026)
+
+Code: `roman_plot.py` (mosaics), `roman_seams/` (test scripts of the seam correction, not yet part of `roman_plot.py`).
+Data: `/media/yuval/PNY/Roman/antennae`, 12 tiles (180m18 x43-45, y35-38), 21 files per filter in two visits.
+
+## The files
+- Level-3 ASDF: 5000 x 5000 float32, lz4; tiles overlap by 200 pixels. In pipeline 1.2.0 x runs west, in 1.0.3 east.
+- Arrays: `data`, `weight`, `err`, `var_rnoise`, `var_poisson`, `context`. **`context` tells which detector images are averaged in
+  every pixel (bit i = image i), so it gives the seams exactly.** Weight and the noise arrays show the same lines, but not the size of a step.
+- `individual_image_meta` lists the detector images, the sky level the pipeline took off each, and their corners on the sky (`s_region`).
+- The pipeline finds the sky levels **separately for each tile**, so neighbour tiles of one visit differ by up to 0.012.
+  Adding the levels back makes them agree almost exactly (to about 0.0002 or better): no fit is needed between tiles of a visit.
+- The sky is about 0.21; the visible steps are only 0.002-0.012, but the stretch shows them.
+
+## Other filters
+Each filter has its own visits, so replacing only the filter in a file name gives 404. For this field:
+F062 v06043001001001/2, F158 v06043001002001/2, F184 v06043001003001/2, F087 v06043001004001/2.
+Find them in MAST's Roman search (`roman_news.MAST`) with `dataset_category: skycell`, `program: 1089`.
+
+## What was tried for the steps
+| method | result |
+|---|---|
+| one level per file (`match='file'`) | steps between detectors stay |
+| plane per detector image (`match=True`, default) | steps about halved, but the lower right became brighter (0.218, files 0.208) |
+| lowest file at each pixel (`match='min'`) | cleaner lower right, new steps at tile borders; the minimum also follows the noise (0.002 darker where two visits overlap) |
+| matched, lowest visit, sky surface subtracted (`match='clean'`) | flat, but the long edge at the lower right stays; not for measuring faint light |
+| free smooth correction per exposure | seams gone, but the lower right corner became too dark (a level took the place of the rim) |
+| **one gradient per detector, in the detector's frame** | **best: long edge gone, no dark corner** |
+
+Averaging the two visits hurts: visit 002 brightens strongly towards its lower-right edge and ends inside the picture.
+
+## Best method so far (`roman_seams/`, four tiles of visit 001)
+1. `seamload.py`: put the pipeline's levels back, join the tiles.
+2. `sf3.py`: seams from `context` (specks of rejected pixels removed); along every seam, pieces of 256 pixels; in each, a robust fit of
+   a step + a common slope within 80 pixels on both sides. The slope matters: the tail is steep.
+3. One pattern per detector (WFI number), the same in all its exposures: quadratic in detector coordinates + a rim at each edge,
+   exp(-distance / 0.1 of the half width). Plus a level per exposure, held within ~0.0005 of STScI's.
+4. `show.py`: before / subtracted / after pictures, and the pattern of each detector.
+
+Jumps x1000, median / 90th percentile: before 2.3 / 8.1, after 0.7 / 2.1, on pieces left out of the fit 0.8 / 2.2
+(plane 1.8 / 5.0, quadratic without rims 1.1 / 2.8, cubic 1.0 / 2.5). The error of one piece is about 0.8.
+
+## Cautions
+- Detectors seen only in part (WFI02 19%, WFI11 2%, WFI13 4% in the four tiles) have a poorly known pattern, and so has the corner next to the galaxy.
+- Slightly over-cleaned right of the bright star at the lower left; cause not checked yet.
+- An overall slope or a broad glow makes no jumps, so the seams cannot measure it.
+- Compare sides with medians after rejecting stars; low percentiles of single pixels are biased where the number of exposures differs.
+
+## Next
+All 21 files and both visits; F087, F158, F184; then a color image with filt05 at Blue % 50, 0 and 100.
