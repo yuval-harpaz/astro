@@ -342,6 +342,7 @@
           <div class="tel-row" data-tel="HST"><label class="tel"><input type="checkbox" data-tel="HST">HST</label></div>
           <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1, and Data Release 1: wide survey and deep fields, about 2,400 square degrees): a square cutout around the searched position, twice r wide (r up to 10′)."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
           <div class="tel-row" data-tel="Roman" title="NASA's Nancy Grace Roman Space Telescope (WFI): only in lists by position, like Euclid. Its cards are the released mosaic tiles (4.6′ square) within r of the searched position, one card per tile and filter; choose neighbouring tiles of a filter together and they become one mosaic layer; only the science image is downloaded (about 100 MB per tile, from STScI's ASDF files)."><label class="tel"><input type="checkbox" data-tel="Roman">Roman</label></div>
+          <div class="tel-row" data-tel="DSS2" title="Digitized Sky Survey 2: photographic plates of the whole sky (Palomar and UK Schmidt telescopes, 1″ per pixel), red and blue. Off by default; only in lists by position, like Euclid. Useful as a wide background, where a telescope has fewer than three filters, or where its images cover only part of the field. When nothing else is found, it is offered anyway. Its cards are cutouts around the searched position, twice r wide (15′ to 2°)."><label class="tel"><input type="checkbox" data-tel="DSS2">DSS2</label></div>
         </div>
         <div class="row">
           <input type="text" id="search-input" placeholder="Target, title, filter, or RA, Dec..." title="A name or words in the title, a filter, or a position: RA, Dec in degrees (13.6477, -37.6539) or RA in hours (00:54:35.4 -37:39:14). Names not in the list are looked up in SIMBAD.">
@@ -747,6 +748,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         $('intro').style.display = 'none';
         lastPixscale = d.pixscale;
         lastRef = d.ref;
+        lastGrid = [...(d.crval || []), d.pixscale].map(v => (+v).toFixed(6)).join(',');
         if ($('simbad').checked) ensureSimbad(); else drawAnnot();
         Object.assign(layerInfo, d.layers);
         updateRef();
@@ -1182,7 +1184,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     new ResizeObserver(() => { if (hasImage) { if (view.fitted) fitView(); else applyView(); } }).observe(wrap);
 
     // ---------- SIMBAD annotation (like annotate.py): objects queried once per reference grid, filtered and drawn here ----------
-    let lastRef = null;
+    let lastRef = null, lastGrid = '';  // the grid's sky position and pixel size: cutouts (Euclid, DSS2) keep one file name for every place
     const simbad = { key: null, objects: [], truncated: false, loading: false, req: 0, reqKey: null };
     const SIMBAD_SHOW = 400;
     // common SIMBAD object type codes, so e.g. "G" means galaxies even when the field has none
@@ -1194,7 +1196,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     const ISM = /^(PN|HII|SNR|RNe|MoC|ISM|Cld|GNe|DNe|bub|EmO|cor|SFR|glb|out|HVC|PoC)$/i;
     const annotColor = (o) => o.otype.includes('*') ? '#ffffff' : ISM.test(o.otype) ? '#ff6464' : '#64ffff';
     function ensureSimbad() {
-      const c = $('canvas'), source = $('label-src').value, key = `${lastRef}|${c.width}x${c.height}|${source}`;
+      const c = $('canvas'), source = $('label-src').value, key = `${lastRef}|${lastGrid}|${c.width}x${c.height}|${source}`;
       if (simbad.key === key || (simbad.loading && simbad.reqKey === key)) { drawAnnot(); return; }
       Object.assign(simbad, { loading: true, req: simbad.req + 1, reqKey: key, objects: [] });
       drawAnnot();
@@ -1815,7 +1817,7 @@ if __name__ == '__main__':
       if (!isFinite(ra)) { const c = await readCrval(fname).catch(() => null); if (c) [ra, dec] = c; }  // rows not back-filled yet
       if (!isFinite(ra)) { $('status').textContent = 'No coordinates for this image'; return; }
       if (!beforeNear) beforeNear = { isSearchMode, searchQuery, searchPos, input: $('search-input').value, enabled: new Set(enabled) };
-      Object.values(INSTRUMENTS).flat().forEach(i => enabled.add(i));
+      defaultInst().forEach(i => enabled.add(i));  // DSS2 stays as it was
       syncSourceBoxes();
       $('cards').scrollTop = 0;
       $('search-input').value = Sky.fmt(ra, dec);
@@ -2151,6 +2153,7 @@ if __name__ == '__main__':
           if (seq !== viewSeq) return;
           rows = rows.concat(ro.filter(sourceOn));
         }
+        if (telOn('DSS2')) rows = rows.concat(dssRows(searchPos, r).filter(sourceOn));
         $('near-label').textContent = `Near ${searchPos.label}, r = ${+(r * 60).toFixed(2)}′`;
         $('near-label').title = $('near-label').textContent;
         $('range').textContent = `${rows.length} images near`;
@@ -2159,16 +2162,18 @@ if __name__ == '__main__':
         rows = rows.filter(it => [it.target_name, it.obs_title, it.jpegURL, it.dataURL, it.filt, it.instrument_name].some(s => (s || '').toLowerCase().includes(q))
           || norm(it.target_name).includes(nq));
         $('range').textContent = `${rows.length} matches`;
-        if (!Sky.parse(searchQuery) && (!rows.length || telOn('Euclid'))) {  // not in the list: a name SIMBAD knows? Euclid: where is it?
+        if (!Sky.parse(searchQuery) && (!rows.length || telOn('Euclid') || telOn('DSS2'))) {  // not in the list: a name SIMBAD knows? Euclid, DSS2: where is it?
           if (!rows.length) container.textContent = `Looking up "${searchQuery}" in SIMBAD…`;
           const o = await resolveName(searchQuery);
           if (seq !== viewSeq) return;
           if (o && !rows.length) return setPos({ q: searchQuery, ra: o.ra, dec: o.dec, label: `${o.name.replace(/^NAME /, '')} (${Sky.fmt(o.ra, o.dec)})` });
           if (o) {  // the list has the name: Euclid cards of the object itself, as their own group at the top
-            const eu = (await euclidRows(o, radiusDeg())).filter(sourceOn)
-              .map(it => ({ ...it, target_name: `Euclid ${it.release} · ${o.name.replace(/^NAME /, '')}` }));  // copies: the cache is shared
+            const nm = o.name.replace(/^NAME /, '');
+            const eu = (telOn('Euclid') ? await euclidRows(o, radiusDeg()) : []).filter(sourceOn)
+              .map(it => ({ ...it, target_name: `Euclid ${it.release} · ${nm}` }));  // copies: the cache is shared
             if (seq !== viewSeq) return;
-            rows = eu.concat(rows);
+            const dss = telOn('DSS2') ? dssRows({ ...o, label: nm }, radiusDeg()).filter(sourceOn).map(it => ({ ...it, target_name: `DSS2 · ${nm}` })) : [];
+            rows = eu.concat(dss, rows);
             $('range').textContent = `${rows.length} matches`;
           }
         }
@@ -2188,7 +2193,7 @@ if __name__ == '__main__':
       rows.sort((a, b) => (newest[gkey(b)] - newest[gkey(a)]) || gkey(a).localeCompare(gkey(b))
         || (nearSort === 'date' && rel(b) - rel(a)) || (b.wave - a.wave) || fileOf(a).localeCompare(fileOf(b)));
       if (!rows.length && near) {  // nothing here: the sky survey, which covers every position (e.g. for labels)
-        container.appendChild(Object.assign(document.createElement('p'), { textContent: 'No images here from the checked telescopes. This is the Digitized Sky Survey, which covers the whole sky:' }));
+        container.appendChild(Object.assign(document.createElement('p'), { textContent: 'No images here from the checked telescopes. This is the Digitized Sky Survey, which covers the whole sky (check DSS2 above to list it always):' }));
         const dss = dssRows(searchPos, radiusDeg());
         container.appendChild(makeGroupHead('DSS2', `Near ${searchPos.label}`, dss.length));
         dss.forEach(it => container.appendChild(makeCard(it)));
@@ -2216,7 +2221,7 @@ if __name__ == '__main__':
         rows = [...rows].sort((a, b) => a._sep - b._sep).slice(0, 300).sort(nearSort === 'date'
           ? (a, b) => (rel(b) - rel(a)) || (b.wave - a.wave) || (a._sep - b._sep)
           : (a, b) => (b.wave - a.wave) || (a._sep - b._sep));
-        const tels = ['JWST', 'HST', 'Euclid', 'Roman'].filter(t => rows.some(it => it.tel === t)).join('+');
+        const tels = ['JWST', 'HST', 'Euclid', 'Roman', 'DSS2'].filter(t => rows.some(it => it.tel === t)).join('+');
         container.appendChild(makeGroupHead(tels, `Near ${searchPos.label}`, total));
         rows.forEach(it => container.appendChild(makeCard(it)));
         if (total > 300) container.appendChild(Object.assign(document.createElement('p'), { textContent: `…showing the 300 nearest of ${total}, lower r.` }));
@@ -2272,7 +2277,7 @@ if __name__ == '__main__':
     };
 
     // ---------- data sources: JWST (NIRCam, MIRI, NIRISS) and HST (ACS, WFC3/UVIS, WFC3/IR, WFPC2; NICMOS is not on the S3 mirror) ----------
-    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'], Euclid: ['VIS', 'NISP'], Roman: ['WFI'] };
+    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'], Euclid: ['VIS', 'NISP'], Roman: ['WFI'], DSS2: ['red', 'blue'] };
     const HST_LATEST_DAYS = 30;  // hst/latest.csv covers this many days (hst_news_csv.py)
     const instOf = (tel, name) => {
       const n = (name || '').toUpperCase();
@@ -2292,17 +2297,19 @@ if __name__ == '__main__':
       itemOf[f] = it;
       return it;
     }
-    const enabled = new Set(Object.values(INSTRUMENTS).flat());  // default: all (Euclid and Roman come in lists by position)
+    const OPTIONAL = new Set(['DSS2']);  // telescopes off by default (and not switched on by Show nearby)
+    const defaultInst = () => Object.entries(INSTRUMENTS).filter(([t]) => !OPTIONAL.has(t)).flatMap(([, l]) => l);
+    const enabled = new Set(defaultInst());  // default: all but DSS2 (Euclid, Roman and DSS2 come in lists by position)
     const sourceOn = (it) => enabled.has(it.inst);
     const telOn = (tel) => INSTRUMENTS[tel].some(i => enabled.has(i));
-    function sourcesParam() {  // '' for the default (all), else e.g. 'hst', 'jwst,hst', 'nircam,acs'
+    function sourcesParam() {  // '' for the default (all but DSS2), else e.g. 'hst', 'jwst,hst', 'nircam,acs'
       const parts = [];
       for (const [tel, list] of Object.entries(INSTRUMENTS)) {
         if (list.every(i => enabled.has(i))) parts.push(tel.toLowerCase());
         else list.filter(i => enabled.has(i)).forEach(i => parts.push(i.toLowerCase().replace('/', '')));
       }
       const v = parts.join(',');
-      return v === Object.keys(INSTRUMENTS).map(t => t.toLowerCase()).join(',') ? '' : v || 'none';
+      return v === Object.keys(INSTRUMENTS).filter(t => !OPTIONAL.has(t)).map(t => t.toLowerCase()).join(',') ? '' : v || 'none';
     }
     function setSources(param) {
       enabled.clear();
@@ -2419,7 +2426,7 @@ if __name__ == '__main__':
       const rad = Math.min(DSS_MAX_R, Math.max(DSS_MIN_R, r));
       return [['red', 650], ['blue', 450]].map(([filt, wave]) => {
         const hips = `CDS/P/DSS2/${filt}`, date = '2006-01-01 00:00:00';  // no single date; only for sorting
-        return { tel: 'DSS2', inst: 'DSS2', instrument_name: '', filt, wave, hips, target_name: pos.label, obs_title: `Digitized Sky Survey 2, ${filt}`,
+        return { tel: 'DSS2', inst: filt, instrument_name: '', filt, wave, hips, target_name: pos.label, obs_title: `Digitized Sky Survey 2, ${filt}`,
           proposal_id: '', proposal_pi: '', t_obs_release: date, t_max: date, dataURL: `DSS2_${filt}.fits`, s_ra: pos.ra, s_dec: pos.dec, s_rad: rad, _sep: 0,
           jpegURL: HIPS2FITS + '?' + new URLSearchParams({ hips: 'CDS/P/DSS2/color', ra: pos.ra.toFixed(6), dec: pos.dec.toFixed(6), fov: (2 * rad).toFixed(6),
             width: 300, height: 300, projection: 'TAN', format: 'jpg' }) };  // both cards: the color map (single scans have gaps)
