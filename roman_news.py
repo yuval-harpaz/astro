@@ -56,6 +56,7 @@ MAX_POSTS = 2  # announcements per run, each followed by its mosaic post; newest
 THUMBS = 8
 MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest the center
 MAX_SIDE = 3000  # mosaic pixels
+MAX_VISITS = 3  # visits of a tile position averaged in a mosaic
 PIXEL = 0.055  # arcsec, of the coadds
 FIELD_DEG = 2.0  # level 2 joins a level-3 field of its program this close
 FIELD_LINK = 1.0  # degrees: level-3 projection regions of a program this close are one field
@@ -739,21 +740,39 @@ def cell_of(obs_id):
     return (m.group(1), m.group(2), int(m.group(3)), int(m.group(4)), m.group(5)) if m else None
 
 
+def rgb_filters(filts):
+    """At most 3 filters, long to short: the longest, the one nearest the middle, the shortest."""
+    filts = sorted(filts, key=lambda k: -int(k[1:]))
+    if len(filts) > 3:
+        mid = (int(filts[0][1:]) + int(filts[-1][1:])) / 2
+        filts = [filts[0], min(filts[1:-1], key=lambda k: abs(int(k[1:]) - mid)), filts[-1]]
+    return filts
+
+
 def choose_tiles(tiles):
-    """tiles: DataFrame obs_id, ra, dec of one card's level-3 data. -> {filter: [obs_id]}, projection regions, block
-    factor. Per filter one visit (its most common), at most MAX_TILES nearest the middle of the card, whatever their
-    projection region (Helix is on the border of two)."""
+    """tiles: DataFrame obs_id, ra, dec of one card's level-3 data. -> {filter: [obs_id]}, projection regions, block factor.
+    The same sky positions in each of the (at most 3) filters: MAX_TILES of those that all the filters have, around the
+    position nearest the middle of the card with (nearly) the most of them close by. A large field takes many visits, each a
+    patch of its own: a position gets the tiles of all its visits (up to MAX_VISITS), averaged, as one may cover only a corner."""
     c = tiles['obs_id'].map(cell_of)
-    t = tiles[c.notna()].assign(visit=c.str[0], region=c.str[1], filt=c.str[4]).dropna(subset=['ra', 'dec'])
+    t = tiles[c.notna()].assign(visit=c.str[0], region=c.str[1], cell=[x[1:4] for x in c.dropna()], filt=c.str[4]).dropna(subset=['ra', 'dec'])
     x = (t['ra'] - t['ra'].iloc[0] + 180) % 360 - 180  # no jump at RA 0
-    x = (x - x.median()) * np.cos(np.radians(t['dec'].median()))
-    y = t['dec'] - t['dec'].median()
-    t = t.assign(x=x, y=y, d=np.hypot(x, y))
-    out = {}
-    for filt, g in t.groupby('filt'):
-        g = g[g['visit'] == g['visit'].value_counts().index[0]]
-        out[filt] = list(g.sort_values('d')['obs_id'].head(MAX_TILES))
-    used = t[t['obs_id'].isin(sum(out.values(), []))]
+    t = t.assign(x=(x - x.median()) * np.cos(np.radians(t['dec'].median())), y=t['dec'] - t['dec'].median(),
+                 pos=t['ra'].round(3).astype(str) + ' ' + t['dec'].round(3).astype(str))  # both pipelines' names of a tile
+    filts = rgb_filters(t['filt'].unique())
+    t = t[t['filt'].isin(filts)]
+    n = t.groupby('pos')['filt'].nunique()
+    if (n == len(filts)).any():
+        t = t[t['pos'].isin(n.index[n == len(filts)])]
+    p = t.groupby('pos')[['x', 'y']].first()
+    xy = p.to_numpy(float)
+    half = (np.sqrt(MAX_TILES) / 2 + 0.1) * TILE_STEP * PIXEL / 3600  # degrees: a square of MAX_TILES
+    near = np.array([min((np.abs(xy - q).max(1) < half).sum(), MAX_TILES) for q in xy])  # capped: regions overlap
+    good = np.nonzero(near >= 0.9 * near.max())[0]
+    mid = xy[good[np.argmin(np.hypot(*xy[good].T))]]
+    p = p.assign(d=np.abs(xy - mid).max(1) + 1e-3 * np.hypot(*(xy - mid).T)).sort_values('d').head(MAX_TILES)  # a square block
+    used = t[t['pos'].isin(p.index)].sort_values('visit', ascending=False)
+    out = {f: list(g.groupby('pos').head(MAX_VISITS)['obs_id']) for f, g in used.groupby('filt')}
     span_px = max(np.ptp(used['x']), np.ptp(used['y'])) * 3600 / PIXEL + TILE_STEP + 200
     f = next(d for d in range(2, TILE_STEP + 1) if TILE_STEP % d == 0 and span_px / d <= MAX_SIDE)
     return out, '+'.join(used['region'].value_counts().index), f
@@ -854,15 +873,12 @@ def region_mosaic(obs_ids, f, row=None):
 
 def color_image(row, tiles):
     """Color mosaic of a csv row's program. tiles: DataFrame obs_id, ra, dec (level 3). -> uint8 RGB (top row first),
-    filters (R, G, B), tiles per filter, arcsec per pixel, labels."""
+    filters (R, G, B), tile positions per filter, arcsec per pixel, labels, center."""
     sys.path.insert(0, HERE)
     import hst_bot as hb
     cl = hb.cl
     by, region, f = choose_tiles(tiles)
-    filts = sorted(by, key=lambda k: -int(k[1:]))  # long to short
-    if len(filts) > 3:
-        mid = (int(filts[0][1:]) + int(filts[-1][1:])) / 2
-        filts = [filts[0], min(filts[1:-1], key=lambda k: abs(int(k[1:]) - mid)), filts[-1]]
+    filts = rgb_filters(by)
     log(f'mosaic: region(s) {region}, filters {filts}, tiles {[len(by[k]) for k in filts]}, block {f}')
     cl.clear()
     cl.reset_clock()
@@ -895,7 +911,8 @@ def color_image(row, tiles):
     except Exception as e:
         log(f'labels failed: {e}')
     img = hb.draw_labels(rgb[::-1], labels) if len(labels) else rgb[::-1]
-    return img, filts, {k: len(by[k]) for k in filts}, f * 0.055, list(labels['label']) if len(labels) else []
+    n = {k: len({cell_of(o)[1:4] for o in by[k]}) for k in filts}
+    return img, filts, n, f * PIXEL, list(labels['label']) if len(labels) else [], (ra, dec)
 
 
 # ---------- bot ----------
@@ -975,6 +992,12 @@ def objects_near(row, labels=()):
     return [full_name(x) for x in found[:3]]
 
 
+def where(row, names):
+    """Start of a post: the objects and the center, so that posts of one program differ and can be found."""
+    pos = f"RA {float(row['ra']):.3f}, Dec {float(row['dec']):+.3f}"
+    return f'{names} at {pos}' if names else pos
+
+
 def with_names(text, names):
     """text(names) with as many of the names as fit in a post."""
     for n in range(len(names), -1, -1):
@@ -1017,7 +1040,7 @@ def small_enough(img, limit=1900000):
 
 def announce_text(row, objs):
     filt = ', '.join(x.lower() for x in str(row['filters']).split(';'))
-    return with_names(lambda names: f"\U0001F52D New #Roman data{': ' + names if names else ''}. {row['title']}, program {row['proposal_id']}, PI {row['pi']}. "
+    return with_names(lambda names: f"\U0001F52D New #Roman data: {where(row, names)}. {row['title']}, program {row['proposal_id']}, PI {row['pi']}. "
                       f"{row['positions'] or row['files']} level-3 tiles, filters {filt}. {CREDIT}\nTake a look at the news page.", objs)
 
 
@@ -1067,14 +1090,15 @@ def make_mosaic(row):
     """-> jpg path, image size, text, alt."""
     sys.path.insert(0, HERE)
     import hst_bot as hb
-    img, filts, n, scale, labels = color_image(row, tiles_of(row))
+    img, filts, n, scale, labels, (ra, dec) = color_image(row, tiles_of(row))
+    row = {**dict(row), 'ra': ra, 'dec': dec}  # of the mosaic: the names and the coordinates in the text
     os.makedirs(OUT, exist_ok=True)
-    path = os.path.join(OUT, re.sub(r'[^\w.+-]', '_', f"{row['proposal_id']}_{'_'.join(filts)}.jpg"))
+    path = os.path.join(OUT, re.sub(r'[^\w.+-]', '_', f"{row['proposal_id']}_{row['field']}_{'_'.join(filts)}.jpg"))
     size = hb.save_jpg(img, path)
     kind = 'RGB filters' if len(filts) > 1 else 'Filter'
     tiles = max(n.values())
     names = objects_near(row, labels)
-    text = with_names(lambda names: f"\U0001F916 Color mosaic of #Roman data{': ' + names if names else ''}. {row['title']}, stitched from {tiles} level-3 tiles"
+    text = with_names(lambda names: f"\U0001F916 Color mosaic of #Roman data: {where(row, names)}. {row['title']}, stitched from {tiles} level-3 tiles"
                       f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
                       f"{CREDIT}\nMore on the news page.", names)
     alt = f"Roman color mosaic{' of ' + ', '.join(names) if names else ''}, program {row['proposal_id']} ({row['title']}), filters {', '.join(filts)}" + \
