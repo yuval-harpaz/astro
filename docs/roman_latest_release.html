@@ -55,6 +55,12 @@
     .grid .cell span { position: absolute; left: 3px; top: 2px; }
     .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
     .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
+    .grid .cell[data-s]::before { content: '✓' attr(data-s); position: absolute; right: 3px; top: 2px; background: #d4a72c; color: #0b0c10; padding: 0 3px; font-weight: bold; }
+    .grid.batch .cell { cursor: cell; }
+    .tools button.on { background: #d4a72c; }
+    .tools button:disabled { opacity: 0.5; cursor: default; }
+    .batchbar { display: none; border-left: 3px solid #d4a72c; padding-left: 10px; }
+    .batchbar.on { display: flex; }
     .grid .cell.focus { outline: 3px solid #45e0ff; outline-offset: -3px; z-index: 1; }
     .map { display: block; margin: 4px 0; background: #000; cursor: crosshair; touch-action: none; }
     .grid .rowlab { font-size: 10px; color: #8899aa; align-self: center; padding-right: 4px; white-space: nowrap; }
@@ -357,7 +363,7 @@
       if (GRID[r.id]) return GRID[r.id];
       const { l3, files, fields } = fileInfo(await fileList(r.tiles));
       const filters = [...new Set(files.map(t => t.filter))].sort((a, b) => filtNum(a) - filtNum(b));
-      return GRID[r.id] = { l3, files, fields, fld: 0, filters, sel: new Set(), base: r.base || '', previews: r.previews === '1', level: l3 ? 3 : 2 };
+      return GRID[r.id] = { l3, files, fields, fld: 0, filters, sel: new Set(), done: new Set(), base: r.base || '', previews: r.previews === '1', level: l3 ? 3 : 2 };
     }
     function cellsOf(st, filt) {  // [{key, col, row, files, shown}] in reading order
       const f = st.files.filter(t => t.filter === filt && t.fld === st.fld);
@@ -398,10 +404,13 @@
           <label title="FITS: only the science image with a header (WCS, filter, exposure...), cut out of the ASDF file in the browser; ASDF: STScI's whole file with all arrays (errors, weights, context...)">Download as <select class="fmt">
             <option value="fits">FITS: image + header (${DATA[st.level].fits} each)</option><option value="asdf">ASDF: all arrays (${DATA[st.level].size} each)</option></select></label>
           <button class="all" title="Select every ${unit} of the shown filter">Select all in filter</button>
+          <button class="batch" title="Choose the filters first, then click tiles one after the other: each click selects all the tile's files in those filters, without opening it">Batch select</button>
           <button class="none">Clear</button>
           <span class="nsel"></span>
-          <button class="dl" title="The browser downloads the files one by one (it may ask to allow several downloads)">Download selected</button>
+          <button class="dl" title="One file after the other, into the folder you choose (where the browser allows it), else as ordinary browser downloads">Download selected</button>
+          <button class="dir" title="Files are saved straight into this folder, without asking for each one. Click to choose another">Save to: choose folder…</button>
           <button class="sh" title="A shell script with one curl line per file (always the whole ASDF files: curl cannot cut out the image)">curl script (ASDF)</button></div>
+          <div class="tools batchbar"><span>Batch select, filters:</span><span class="bf"></span><span class="wait">then click tiles to select them (click again to unselect)</span></div>
           <canvas class="map" title="The whole field, a dot per tile; the box is the part shown below. Click or drag to move there"></canvas>
           <div class="grid"></div><p class="wait">${st.l3 ? "North up, east left, as on the sky; each box is a 4.6' tile (skycell). Where STScI reprocessed a tile (pipeline 1.2.0), that version is shown; older previews (east right) are mirrored to match."
             : 'A row per exposure (in time order), a column per detector (WFI01-18).'} Click one for all its files.</p></div>`);
@@ -409,9 +418,18 @@
         p.querySelector('select.fld').addEventListener('change', e => go({ ...state(), field: e.target.value, tile: '', view: '', at: '' }));
         p.querySelector('select.filt').addEventListener('change', e => go({ ...state(), filter: e.target.value, tile: '', view: '', at: '' }));
         p.querySelector('select.fmt').addEventListener('change', e => go({ ...state(), fmt: e.target.value }, true));
-        p.querySelector('.all').addEventListener('click', () => { const f = state().filter; st.files.filter(t => t.filter === f && t.fld === st.fld).forEach(t => st.sel.add(t.obs_id)); drawCells(div, st, state()); });
-        p.querySelector('.none').addEventListener('click', () => { st.sel.clear(); drawCells(div, st, state()); });
+        p.querySelector('.all').addEventListener('click', () => { const f = state().filter; st.files.filter(t => t.filter === f && t.fld === st.fld).forEach(t => st.sel.add(t.obs_id)); markSel(div, st); });
+        p.querySelector('.none').addEventListener('click', () => { st.sel.clear(); st.done.clear(); PICK.clear(); markSel(div, st); });
         p.querySelector('.dl').addEventListener('click', () => downloadSel(st, state().fmt));
+        p.querySelector('.dir').addEventListener('click', () => pickDir().catch(() => {}));
+        if (!window.showDirectoryPicker) p.querySelector('.dir').style.display = 'none';
+        showDir();
+        p.querySelector('.batch').addEventListener('click', () => { st.batch = !st.batch; batchBar(p, st); });
+        p.querySelector('.bf').addEventListener('change', e => { e.target.checked ? BATCH.add(e.target.value) : BATCH.delete(e.target.value); });
+        p.querySelector('.grid').addEventListener('click', e => {  // batch: a click selects the tile instead of opening it
+          const a = e.target.closest('.cell'); if (!st.batch || !a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+          e.preventDefault(); e.stopPropagation(); batchClick(div, st, a.dataset.cell);
+        });
         p.querySelector('.sh').addEventListener('click', () => scriptSel(st));
         // overview map: a click or drag centers the grid there
         const m = p.querySelector('canvas.map'), g = p.querySelector('.grid');
@@ -427,6 +445,7 @@
       p.querySelector('select.fld').innerHTML = st.fields.map(f => `<option value="${esc(f.label)}">${esc(f.label)} (${f.n} tile${f.n > 1 ? 's' : ''})</option>`).join('');
       p.querySelector('select.fld').value = field || (st.fields[0] || {}).label || '';
       p.querySelector('select.fmt').value = s.fmt;
+      st.here = filters; st.filt = filt; batchBar(p, st);
       st.cells = cells;
       drawCells(div, st, s);
       if (s.at) {
@@ -442,15 +461,51 @@
       const labels = st.l3 ? '' : [...new Map(cells.map(c => [c.row, c.shown.visit]))].map(([r, v]) =>
         `<span class="rowlab" style="grid-column:1;grid-row:${r + 1}" title="visit ${esc(v)}">…${esc(v.slice(-11))}</span>`).join('');
       g.innerHTML = labels + cells.map(c => {
-        const t = c.shown, sel = c.files.some(x => st.sel.has(x.obs_id));
+        const t = c.shown;
         const name = st.l3 ? t.cell : t.cell.split('_').pop();
-        return `<a class="cell go${sel ? ' sel' : ''}${c.files.length > 1 ? ' multi' : ''}" data-n="${c.files.length}" data-cell="${esc(t.cell)}"
+        return `<a class="cell go${c.files.length > 1 ? ' multi' : ''}" data-n="${c.files.length}" data-cell="${esc(t.cell)}"
           href="${href({ ...s, tile: t.cell, view: '', at: '' })}"
           style="grid-column:${c.col + 1 + (st.l3 ? 0 : 1)};grid-row:${c.row + 1}" title="${esc(t.cell)} (${c.files.length} file${c.files.length > 1 ? 's' : ''} in ${s.filter})">${st.previews
           ? `<img loading="lazy"${t.flip ? ' class="flip"' : ''} src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</a>`;
       }).join('');
-      div.querySelector('.nsel').textContent = `${st.sel.size} selected`;
-      drawMap(div, st, nc, nr);
+      st.size = [nc, nr]; markSel(div, st);
+    }
+    // ---------- selecting files ----------
+    // PICK: filters ticked in the last tile (-> 'all' its files or only the 'newest'), ticked again in the next tiles opened;
+    // st.done: tiles already decided on (not ticked again). BATCH: the filters of batch select
+    const PICK = new Map(), BATCH = new Set();
+    const newest = ts => ts.reduce((a, x) => (x.v + x.visit) > (a.v + a.visit) ? x : a, ts[0]);
+    const byFilter = ts => { const o = new Map(); ts.forEach(t => o.set(t.filter, [...(o.get(t.filter) || []), t])); return o; };
+    function markSel(div, st) {  // the selected files of each tile, in any filter; the images are not reloaded
+      const n = new Map(); st.files.forEach(t => { if (st.sel.has(t.obs_id)) n.set(t.pos, (n.get(t.pos) || 0) + 1); });
+      st.nsel = n;
+      const els = div.querySelectorAll('.grid .cell');
+      st.cells.forEach((c, i) => {
+        const k = n.get(c.files[0].pos), el = els[i]; if (!el) return;
+        el.classList.toggle('sel', !!k); k ? el.dataset.s = k : delete el.dataset.s;
+      });
+      div.querySelector('.nsel').textContent = `${st.sel.size} file${st.sel.size === 1 ? '' : 's'} selected${n.size ? ` in ${n.size} tile${n.size > 1 ? 's' : ''}` : ''}`;
+      drawMap(div, st, ...st.size);
+    }
+    function pickNext(st, here) {  // a tile opened for the first time: tick the filters of the last one
+      const pos = here[0].pos; if (!PICK.size || st.done.has(pos) || here.some(t => st.sel.has(t.obs_id))) return false;
+      st.done.add(pos);
+      byFilter(here).forEach((ts, f) => { if (PICK.has(f)) (PICK.get(f) === 'all' ? ts : [newest(ts)]).forEach(t => st.sel.add(t.obs_id)); });
+      return here.some(t => st.sel.has(t.obs_id));
+    }
+    function batchBar(p, st) {
+      p.querySelector('.batch').classList.toggle('on', !!st.batch);
+      p.querySelector('.batchbar').classList.toggle('on', !!st.batch); p.querySelector('.grid').classList.toggle('batch', !!st.batch);
+      if (st.batch && !st.here.some(f => BATCH.has(f))) (PICK.size ? [...PICK.keys()] : [st.filt]).forEach(f => BATCH.add(f));
+      p.querySelector('.bf').innerHTML = st.here.map(f => `<label style="margin-right:10px"><input type="checkbox" value="${esc(f)}"${BATCH.has(f) ? ' checked' : ''}> ${esc(f)}</label>`).join('');
+    }
+    function batchClick(div, st, cell) {
+      const at = st.files.find(t => t.cell === cell && t.fld === st.fld), here = st.files.filter(t => t.fld === st.fld && (st.l3 ? t.pos === at.pos : t.cell === cell));
+      const ts = here.filter(t => BATCH.has(t.filter));
+      if (!ts.length) { toast(st.here.some(f => BATCH.has(f)) ? `This tile has no files in ${st.here.filter(f => BATCH.has(f)).join(', ')}.` : 'Tick at least one filter first.'); setTimeout(() => toast(''), 4000); return; }
+      const off = ts.every(t => st.sel.has(t.obs_id));
+      ts.forEach(t => off ? st.sel.delete(t.obs_id) : st.sel.add(t.obs_id));
+      st.done.add(at.pos); markSel(div, st);
     }
     // the overview map of a grid larger than its box: a dot per tile (gold: selected), the box shown outlined
     const CELL = 78;  // grid pitch: 76px cell + 2px gap
@@ -463,7 +518,7 @@
       const dot = Math.max(k * 0.85, 1);
       for (const sel of [false, true]) {
         c.fillStyle = sel ? '#d4a72c' : '#5b7a99';
-        st.cells.forEach(x => { if (x.files.some(t => st.sel.has(t.obs_id)) === sel) c.fillRect(x.col * k, x.row * k, dot, dot); });
+        st.cells.forEach(x => { if (st.nsel.has(x.files[0].pos) === sel) c.fillRect(x.col * k, x.row * k, dot, dot); });
       }
       m.style.display = ''; m.width = base.width; m.height = base.height; m.style.width = w + 'px'; m.style.height = h + 'px';
       mapView(div, st);
@@ -497,6 +552,7 @@
       if (st.previews) { img.style.display = ''; img.src = fileUrl(st.base, view.obs_id, 'preview.png'); img.classList.toggle('flip', !!view.flip); }
       else { img.style.display = 'none'; img.removeAttribute('src'); }
       const d = DATA[st.level];
+      if (st.l3 && pickNext(st, here)) { const div = document.querySelector(`.alltiles[data-card="${CSS.escape(s.card)}"]`); if (div) markSel(div, st); }
       // a click on a row shows its file; the checkbox selects it for download
       const rows = here.map(t => `<tr class="${t.obs_id === view.obs_id ? 'cur' : ''}" data-view="${esc(href({ ...s, view: t.obs_id }))}" title="Show this file">
         <td><input type="checkbox" data-id="${esc(t.obs_id)}"${st.sel.has(t.obs_id) ? ' checked' : ''} title="Select for download"></td>
@@ -511,7 +567,7 @@
       setNav(lb.querySelector('.prev'), nb(-1)); setNav(lb.querySelector('.next'), nb(1));
       lb.querySelector('.prev').dataset.replace = lb.querySelector('.next').dataset.replace = '1';
       lb.querySelector('.close').setAttribute('href', href({ ...s, tile: '', view: '' }));
-      lb.classList.add('on', 'patch'); lb._st = st;
+      lb.classList.add('on', 'patch'); lb._st = st; lb._here = here;
     }
     function showImg(s) {
       const r = ALL.find(r => r.thumbs.split(';').includes(s.img));
@@ -532,7 +588,11 @@
     lb.querySelector('.cap').addEventListener('change', e => {
       const cb = e.target.closest('input[type=checkbox]'); const st = lb._st; if (!cb || !st) return;
       cb.checked ? st.sel.add(cb.dataset.id) : st.sel.delete(cb.dataset.id);
-      const div = document.querySelector(`.alltiles[data-card="${CSS.escape(state().card)}"]`); if (div) drawCells(div, st, state());
+      if (st.l3) {  // remember the filters for the next tiles
+        st.done.add(lb._here[0].pos);
+        byFilter(lb._here).forEach((ts, f) => { const n = ts.filter(t => st.sel.has(t.obs_id)).length; n ? PICK.set(f, n === ts.length ? 'all' : 'newest') : PICK.delete(f); });
+      }
+      const div = document.querySelector(`.alltiles[data-card="${CSS.escape(state().card)}"]`); if (div) markSel(div, st);
     });
     lb.addEventListener('click', e => { if (e.target === lb) lb.querySelector('.close').click(); });
     lb.querySelector('.cap').addEventListener('click', e => {  // a row: show its file (not on the checkbox or the download link)
@@ -545,6 +605,52 @@
       if (k && lb.querySelector(k).getAttribute('href')) lb.querySelector(k).click();
     });
 
+    // ---------- the folder files are saved into (Chrome, Edge; in Brave behind a flag; not Firefox, Safari), kept for the next visits ----------
+    let DIR = null, BUSY = false, CLICKED = 0;  // CLICKED: the last ordinary download (its link must not look like leaving the page)
+    function dirDb(mode, fn) {
+      return new Promise((ok, no) => {
+        const o = indexedDB.open('roman-news', 1);
+        o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => no(o.error);
+        o.onsuccess = () => { const t = o.result.transaction('kv', mode), q = fn(t.objectStore('kv')); t.oncomplete = () => { o.result.close(); ok(q.result); }; t.onerror = () => no(t.error); };
+      });
+    }
+    function showDir() { document.querySelectorAll('button.dir').forEach(b => b.textContent = DIR ? `Save to: ${DIR.name}` : 'Save to: choose folder…'); }
+    if (window.showDirectoryPicker) dirDb('readonly', k => k.get('dir')).then(d => { if (d && !DIR) { DIR = d; showDir(); } }).catch(() => {});
+    async function pickDir() {
+      DIR = await window.showDirectoryPicker({ id: 'roman-files', mode: 'readwrite' }); showDir();
+      await dirDb('readwrite', k => k.put(DIR, 'dir')).catch(() => {});
+      return DIR;
+    }
+    // the folder, allowed for writing (after a reload the browser may ask once more); null: ordinary browser downloads
+    async function saveDir(ask) {
+      if (!window.showDirectoryPicker) return null;
+      if (!DIR) return ask ? pickDir() : null;
+      const o = { mode: 'readwrite' };
+      return await DIR.queryPermission(o) === 'granted' || await DIR.requestPermission(o) === 'granted' ? DIR : null;
+    }
+    async function inDir(dir, name) {  // is it there already? (a file appears under its name only once complete)
+      try { return (await (await dir.getFileHandle(name)).getFile()).size > 0; } catch (e) { if (e.name === 'NotFoundError') return false; throw e; }
+    }
+    async function toDir(dir, name, body) {  // body: a Blob or a stream
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      try { if (body instanceof Blob) { await w.write(body); await w.close(); } else await body.pipeTo(w); }
+      catch (e) { await w.abort().catch(() => {}); if (!await inDir(dir, name).catch(() => true)) await dir.removeEntry(name).catch(() => {}); throw e; }
+    }
+    async function saveAsdf(dir, base, id) {  // the whole file from S3, straight into the folder
+      const name = id + '_' + DATA[isL3(id) ? 3 : 2].file;
+      try {
+        if (await inDir(dir, name)) { toast(`${name} is already in ${dir.name}.`); return; }
+        toast(`${name}: saving into ${dir.name}…`);
+        const r = await fetch(fileUrl(base, id, DATA[isL3(id) ? 3 : 2].file)); if (!r.ok) throw new Error('HTTP ' + r.status);
+        const size = Number(r.headers.get('Content-Length')) || 0; let got = 0, last = 0;
+        await toDir(dir, name, r.body.pipeThrough(new TransformStream({ transform(b, c) {
+          got += b.length; if (got - last > 5e6) { last = got; toast(`${name}: ${(got / 1e6).toFixed(0)}${size ? ' of ' + (size / 1e6).toFixed(0) : ''} MB`); } c.enqueue(b); } })));
+        toast(`${name} saved into ${dir.name}.`);
+      } catch (e) { toast(`${name}: not saved (${e.message}).`); throw e; }
+      finally { setTimeout(() => { if (!BUSY) toast(''); }, 6000); }
+    }
+    window.addEventListener('beforeunload', e => { if (BUSY && Date.now() - CLICKED > 10000) e.preventDefault(); });
+
     // ---------- downloads ----------
     function selFiles(st) { const d = DATA[st.level]; return [...st.sel].map(id => [fileUrl(st.base, id, d.file), id + '_' + d.file, id]); }
     // programs not on STScI's open S3 copy yet: files from MAST, which allows no reading by the page (no FITS cutout)
@@ -553,13 +659,18 @@
       const d = DATA[level], url = fileUrl(base, id, d.file);
       return fmt === 'fits'
         ? `<a href="${url}" class="fitsdl" data-base="${esc(baseOf(base, id))}" data-id="${esc(id)}" title="Only the science image with a header (WCS, filter, exposure), cut out of the ASDF file in the browser">FITS: image + header (${d.fits})</a>`
-        : `<a href="${url}" download title="STScI's whole file: ${level === 3 ? 'image, error, weight and context arrays' : 'calibrated image with error and data-quality arrays'} (Python: asdf / roman_datamodels)">${d.what} ASDF (${d.size})</a>`;
+        : `<a href="${url}" class="asdfdl" data-base="${esc(baseOf(base, id))}" data-id="${esc(id)}" download title="STScI's whole file: ${level === 3 ? 'image, error, weight and context arrays' : 'calibrated image with error and data-quality arrays'} (Python: asdf / roman_datamodels)">${d.what} ASDF (${d.size})</a>`;
     }
     document.addEventListener('click', e => {
       const a = e.target.closest('a.fitsdl'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
       e.preventDefault();
       if (noCut(a.dataset.base)) return alert(NOT_S3 + '\n\nSo the page cannot cut the FITS image out of the file. Choose "Download as: ASDF" for the whole file (from MAST).');
-      saveFits(a.dataset.base, a.dataset.id).catch(() => {});
+      saveDir(false).catch(() => null).then(dir => saveFits(a.dataset.base, a.dataset.id, dir)).catch(() => {});
+    });
+    document.addEventListener('click', e => {  // a whole ASDF file: into the chosen folder, if there is one and the page can read the file
+      const a = e.target.closest('a.asdfdl'); if (!a || !DIR || noCut(a.dataset.base) || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      saveDir(false).catch(() => null).then(dir => dir ? saveAsdf(dir, a.dataset.base, a.dataset.id) : browserSave([[a.href, a.dataset.id + '.asdf']])).catch(() => {});
     });
     const NOT_S3 = "These files are public on MAST, but not yet on STScI's open copy on Amazon (S3), the only place a web page can read them from.";
     // Color Lab of a tile only on MAST: it cannot read the file; other telescopes' images of the place still come
@@ -567,19 +678,36 @@
       const a = e.target.closest('a.lablink'); if (!a || !noCut(a.dataset.base)) return;
       if (!confirm(NOT_S3 + "\n\nSo Color Lab cannot show this Roman tile yet (it will once STScI copies the files; the page checks every 6 hours). Open Color Lab anyway, for other telescopes' images of this place?")) e.preventDefault();
     });
-    async function downloadSel(st, fmt) {
-      const files = selFiles(st), d = DATA[st.level];
-      if (!files.length) return alert('Select files first (Select all in filter, or the boxes in a patch).');
-      if (fmt === 'fits' && files.some(f => noCut(f[0]))) alert(NOT_S3 + '\n\nSo FITS cutouts are not possible: the whole ASDF files (from MAST) are offered instead.');
-      else if (fmt === 'fits') {
-        if (!confirm(`Save ${files.length} FITS file${files.length > 1 ? 's' : ''} (image + header, ${d.fits} each), one after the other?`)) return;
-        for (const [, , id] of files) { try { await saveFits(st.base, id); } catch (e) { } }
-        return;
-      }
-      if (!confirm(`Download ${files.length} ${d.what} file${files.length > 1 ? 's' : ''} (${d.size} each)?`)) return;
+    function browserSave(files) {  // ordinary downloads: the browser decides where, and whether to ask
       files.forEach(([url, name], i) => setTimeout(() => {
-        const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); CLICKED = Date.now(); a.click(); a.remove();
       }, i * 1500));
+    }
+    const ASKS = 'If your browser asks where to save each file: turn off "Ask where to save each file before downloading" in its download settings and set the folder there, or use "curl script", which gets them all without asking.';
+    async function downloadSel(st, fmt) {
+      const files = selFiles(st), d = DATA[st.level], n = (k, w) => `${k} ${w} file${k > 1 ? 's' : ''}`;
+      if (!files.length) return alert('Select files first (Batch select, Select all in filter, or the boxes in a tile).');
+      if (BUSY) return;
+      const mast = files.filter(f => noCut(f[0])), s3 = files.filter(f => !noCut(f[0]));  // the page can only read those on S3
+      let dir = null;
+      if (s3.length) {
+        try { dir = await saveDir(files.length > 1); }
+        catch (e) { if (e.name === 'AbortError') return; }  // no folder chosen: cancelled
+      }
+      const parts = [];
+      if (s3.length) parts.push(`Save ${fmt === 'fits' ? `${n(s3.length, 'FITS')} (image + header, ${d.fits} each)` : `${n(s3.length, 'ASDF')} (${d.size} each)`}${dir ? ` into the folder "${dir.name}"` : ''}, one after the other?`);
+      if (mast.length) parts.push(`${s3.length ? 'Also download' : 'Download'} ${n(mast.length, 'whole ASDF')} (${d.size} each) from MAST? ${NOT_S3} So the page can neither cut out FITS images nor put them into a folder by itself: they come as ordinary browser downloads.${mast.length > 1 ? '\n\n' + ASKS : ''}`);
+      if (!confirm(parts.join('\n\n'))) return;
+      browserSave(mast);
+      if (!s3.length) return;
+      if (fmt !== 'fits' && !dir) return setTimeout(() => browserSave(s3), mast.length * 1500);
+      const bad = [], btns = document.querySelectorAll('button.dl');
+      BUSY = true; btns.forEach(b => b.disabled = true);
+      try {
+        for (const [, , id] of s3) { try { await (fmt === 'fits' ? saveFits(st.base, id, dir) : saveAsdf(dir, st.base, id)); } catch (e) { bad.push(id); } }
+      } finally { BUSY = false; document.querySelectorAll('button.dl').forEach(b => b.disabled = false); }
+      toast(`${s3.length - bad.length} of ${s3.length} files ${dir ? 'are in ' + dir.name : 'saved'}.${bad.length ? ' Not saved: ' + bad.join(', ') : ''}`);
+      if (!bad.length) setTimeout(() => { if (!BUSY) toast(''); }, 8000);
     }
 
     // ---------- FITS from ASDF in the browser: byte ranges of the S3 file (the header text, then only the image block) ----------
@@ -623,9 +751,10 @@
       return (k.padEnd(8) + '= ' + val + (c ? ' / ' + c : '')).slice(0, 80).padEnd(80);
     }
     const yamlNum = (txt, key) => { const m = new RegExp('\\b' + key + ':\\s*([-\\d.eE+]+)').exec(txt); return m ? Number(m[1]) : null; };
-    async function saveFits(base, id) {
+    async function saveFits(base, id, dir) {  // dir: the folder to save into, else a browser download
       const url = fileUrl(base, id, DATA[isL3(id) ? 3 : 2].file), l3 = isL3(id);
       try {
+        if (dir && await inDir(dir, id + '.fits')) { toast(`${id}.fits is already in ${dir.name}.`); setTimeout(() => { if (!BUSY) toast(''); }, 6000); return; }
         toast(`${id}: reading the file layout…`);
         const head = await fetch(url, { method: 'HEAD' });
         const size = Number(head.headers.get('Content-Length'));
@@ -697,19 +826,22 @@
         let hdr = cards.join(''); hdr = hdr.padEnd(Math.ceil(hdr.length / 2880) * 2880);
         const pad = new Uint8Array((2880 - data.length % 2880) % 2880);
         const blob = new Blob([new TextEncoder().encode(hdr), data, pad], { type: 'application/fits' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = id + '.fits';
-        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-        toast(`${id}.fits saved (${(blob.size / 1e6).toFixed(0)} MB).`); setTimeout(() => toast(''), 6000);
+        if (dir) await toDir(dir, id + '.fits', blob);
+        else {
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = id + '.fits';
+          document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        }
+        toast(`${id}.fits saved${dir ? ' into ' + dir.name : ''} (${(blob.size / 1e6).toFixed(0)} MB).`); setTimeout(() => { if (!BUSY) toast(''); }, 6000);
       } catch (e) {
         toast(`${id}: could not make the FITS (${e.message}). The ASDF link still works: right-click, open in a new tab.`);
-        setTimeout(() => toast(''), 12000); throw e;
+        setTimeout(() => { if (!BUSY) toast(''); }, 12000); throw e;
       }
     }
     function scriptSel(st) {
       const files = selFiles(st), d = DATA[st.level];
-      if (!files.length) return alert('Select files first (Select all in filter, or the boxes in a patch).');
-      const sh = `#!/bin/sh\n# ${files.length} Roman level-${st.level} ${d.what} files (ASDF), ${d.size} each. Credit: NASA, STScI.\n` +
-        files.map(([url, name]) => `curl -L -C - -o ${name} '${url}'`).join('\n') + '\n';
+      if (!files.length) return alert('Select files first (Batch select, Select all in filter, or the boxes in a tile).');
+      const sh = `#!/bin/sh\n# ${files.length} Roman level-${st.level} ${d.what} files (ASDF), ${d.size} each. Credit: NASA, STScI.\n# Run it in the folder the files should go to: sh roman_download.sh (run it again to resume)\n` +
+        files.map(([url, name]) => `curl -f -L -C - -o ${name} '${url}'`).join('\n') + '\n';
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([sh], { type: 'text/plain' }));
       a.download = 'roman_download.sh'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
