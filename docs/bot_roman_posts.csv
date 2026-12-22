@@ -1,0 +1,3 @@
+proposal_id,title,target,field,release,announce,mosaic
+1089,CAR-922: Gap Filling Opportunities 1,FIELD,315p46,2026-12-18 07:40,"failed: 400 InvalidRequest: Invalid app.bsky.feed.post record: blob too big (maximum 2000000, got 2855383) at $.record.embed.images[0].image",
+1089,CAR-922: Gap Filling Opportunities 1,FIELD,336m21,2026-12-17 15:38,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b4xxhlqv2r,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b5nzlxu623

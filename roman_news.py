@@ -960,6 +960,21 @@ def tiles_of(row):
     return d.rename(columns={'fileSetName': 'obs_id'})[['obs_id', 'ra', 'dec']]
 
 
+def small_enough(img, limit=1900000):
+    """A preview PNG over Bluesky's 2 MB limit -> JPEG of the same size in pixels, at the best quality that fits."""
+    import io
+    from PIL import Image
+    if len(img) <= limit:
+        return img
+    im = Image.open(io.BytesIO(img)).convert('RGB')
+    for q in (95, 90, 85, 75, 60, 40):
+        buf = io.BytesIO()
+        im.save(buf, 'JPEG', quality=q)
+        if buf.tell() <= limit:
+            break
+    return buf.getvalue()
+
+
 def announce_text(row, objs):
     filt = ', '.join(x.lower() for x in str(row['filters']).split(';'))
     with_ = f" ({', '.join(objs)} in the field)" if objs else ''
@@ -975,7 +990,9 @@ def run_bot(csv, previews):
         log('previews not downloadable yet: no posts')
         return
     lg = read_log()
-    done = set(zip(lg['proposal_id'], lg['title'], lg['target'], lg['field'])) if len(lg) else set()
+    # done: announced, or failed 3 times
+    tries = lg.groupby(['proposal_id', 'title', 'target', 'field'])['announce'].agg(list).to_dict() if len(lg) else {}
+    done = {k for k, a in tries.items() if len(a) >= 3 or any(x.startswith('http') for x in a)}
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     cand = csv[(csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)]
     cand = cand[np.array([now - dt.datetime.strptime(t, TFMT) < dt.timedelta(days=ANNOUNCE_DAYS) for t in cand['last_release']], bool)]
@@ -990,7 +1007,7 @@ def run_bot(csv, previews):
         try:
             client = client or bsky()
             objs = objects_near(row)
-            img = OPENER.open(preview_url(row['middle'], row), timeout=300).read()
+            img = small_enough(OPENER.open(preview_url(row['middle'], row), timeout=300).read())
             rec['announce'] = post(client, announce_text(row, objs), img,
                                    f"Roman preview of tile {row['middle']}, program {row['proposal_id']}: {row['title']}")
             log(f"announced {row['title']}: {rec['announce']}")
