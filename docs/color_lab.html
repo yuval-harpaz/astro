@@ -115,6 +115,8 @@
     #sources label.tel { font-weight: bold; color: var(--accent); min-width: 52px; }
     #sources input { margin: 0; }
     #sources .tel-row.off label:not(.tel) { display: none; }  /* instruments show once their telescope is selected */
+    #sources .tel-row.single label:not(.tel) { display: none; }  /* one sensor: the telescope box is enough */
+    #sources .tel-pair { display: flex; gap: 2px 18px; flex-wrap: wrap; }
     .group-head .tel { font-size: 11px; color: var(--bg); background: var(--accent2); border-radius: 3px; padding: 0 4px; }
     .group-head { display: flex; align-items: center; gap: 8px; margin: 14px 2px 6px; }
     .group-head:first-child { margin-top: 0; }
@@ -341,8 +343,10 @@
           <div class="tel-row" data-tel="JWST"><label class="tel"><input type="checkbox" data-tel="JWST">JWST</label></div>
           <div class="tel-row" data-tel="HST"><label class="tel"><input type="checkbox" data-tel="HST">HST</label></div>
           <div class="tel-row" data-tel="Euclid" title="ESA's Euclid: only in lists by position (a coordinate or name search, Show nearby, or after the first chosen image). Its cards are cutouts of the Euclid maps released so far (Early Release Observations, Q1, and Data Release 1: wide survey and deep fields, about 2,400 square degrees): a square cutout around the searched position, twice r wide (r up to 10′)."><label class="tel"><input type="checkbox" data-tel="Euclid">Euclid</label></div>
-          <div class="tel-row" data-tel="Roman" title="NASA's Nancy Grace Roman Space Telescope (WFI): only in lists by position, like Euclid. Its cards are the released mosaic tiles (4.6′ square) within r of the searched position, one card per tile and filter; choose neighbouring tiles of a filter together and they become one mosaic layer; only the science image is downloaded (about 100 MB per tile, from STScI's ASDF files)."><label class="tel"><input type="checkbox" data-tel="Roman">Roman</label></div>
-          <div class="tel-row" data-tel="DSS2" title="Digitized Sky Survey 2: photographic plates of the whole sky (Palomar and UK Schmidt telescopes, 1″ per pixel), red and blue. Off by default; only in lists by position, like Euclid. Useful as a wide background, where a telescope has fewer than three filters, or where its images cover only part of the field. When nothing else is found, it is offered anyway. Its cards are cutouts around the searched position, twice r wide (15′ to 2°)."><label class="tel"><input type="checkbox" data-tel="DSS2">DSS2</label></div>
+          <div class="tel-pair">
+            <div class="tel-row single" data-tel="Roman" title="NASA's Nancy Grace Roman Space Telescope (WFI): only in lists by position, like Euclid. Its cards are the released mosaic tiles (4.6′ square) within r of the searched position, one card per tile and filter; choose neighbouring tiles of a filter together and they become one mosaic layer; only the science image is downloaded (about 100 MB per tile, from STScI's ASDF files)."><label class="tel"><input type="checkbox" data-tel="Roman">Roman</label></div>
+            <div class="tel-row single" data-tel="DSS2" title="Digitized Sky Survey 2: photographic plates of the whole sky (Palomar and UK Schmidt telescopes, 1″ per pixel); its cards are the red and blue plates. Off by default; only in lists by position, like Euclid. Useful as a wide background, where a telescope has fewer than three filters, or where its images cover only part of the field. When nothing else is found, it is offered anyway. Its cards are cutouts around the searched position, twice r wide (15′ to 2°)."><label class="tel"><input type="checkbox" data-tel="DSS2">DSS2</label></div>
+          </div>
         </div>
         <div class="row">
           <input type="text" id="search-input" placeholder="Target, title, filter, or RA, Dec..." title="A name or words in the title, a filter, or a position: RA, Dec in degrees (13.6477, -37.6539) or RA in hours (00:54:35.4 -37:39:14). Names not in the list are looked up in SIMBAD.">
@@ -2277,7 +2281,7 @@ if __name__ == '__main__':
     };
 
     // ---------- data sources: JWST (NIRCam, MIRI, NIRISS) and HST (ACS, WFC3/UVIS, WFC3/IR, WFPC2; NICMOS is not on the S3 mirror) ----------
-    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'], Euclid: ['VIS', 'NISP'], Roman: ['WFI'], DSS2: ['red', 'blue'] };
+    const INSTRUMENTS = { JWST: ['NIRCam', 'MIRI', 'NIRISS'], HST: ['ACS', 'WFC3/UVIS', 'WFC3/IR', 'WFPC2'], Euclid: ['VIS', 'NISP'], Roman: ['WFI'], DSS2: ['DSS2'] };
     const HST_LATEST_DAYS = 30;  // hst/latest.csv covers this many days (hst_news_csv.py)
     const instOf = (tel, name) => {
       const n = (name || '').toUpperCase();
@@ -2426,7 +2430,7 @@ if __name__ == '__main__':
       const rad = Math.min(DSS_MAX_R, Math.max(DSS_MIN_R, r));
       return [['red', 650], ['blue', 450]].map(([filt, wave]) => {
         const hips = `CDS/P/DSS2/${filt}`, date = '2006-01-01 00:00:00';  // no single date; only for sorting
-        return { tel: 'DSS2', inst: filt, instrument_name: '', filt, wave, hips, target_name: pos.label, obs_title: `Digitized Sky Survey 2, ${filt}`,
+        return { tel: 'DSS2', inst: 'DSS2', instrument_name: '', filt, wave, hips, target_name: pos.label, obs_title: `Digitized Sky Survey 2, ${filt}`,
           proposal_id: '', proposal_pi: '', t_obs_release: date, t_max: date, dataURL: `DSS2_${filt}.fits`, s_ra: pos.ra, s_dec: pos.dec, s_rad: rad, _sep: 0,
           jpegURL: HIPS2FITS + '?' + new URLSearchParams({ hips: 'CDS/P/DSS2/color', ra: pos.ra.toFixed(6), dec: pos.dec.toFixed(6), fov: (2 * rad).toFixed(6),
             width: 300, height: 300, projection: 'TAN', format: 'jpg' }) };  // both cards: the color map (single scans have gaps)
