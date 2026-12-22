@@ -648,9 +648,20 @@ def read_state():
 
 
 # ---------- coadds ----------
-def _get(url, a, b):
+def _open_range(url, a, b):
+    """Open bytes a..b of a file; MAST now and then refuses one (403) among many: retry before giving up on ranges."""
     req = urllib.request.Request(url, headers={'Range': f'bytes={a}-{b}'})
-    with OPENER.open(req, timeout=600) as r:
+    for wait in (3, 10, 30, None):
+        try:
+            return OPENER.open(req, timeout=600)
+        except OSError:  # HTTPError, URLError, timeouts
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
+def _get(url, a, b):
+    with _open_range(url, a, b) as r:
         if r.status != 206:
             raise IOError('no range support')
         return r.read()
@@ -664,7 +675,7 @@ def read_coadd(url, path):
     warnings.simplefilter('ignore')  # Roman tags without roman_datamodels: plain dicts are enough here
     got = 0
     try:
-        with OPENER.open(urllib.request.Request(url, headers={'Range': 'bytes=0-0'}), timeout=120) as r:
+        with _open_range(url, 0, 0) as r:
             size = int(r.headers['Content-Range'].split('/')[-1])
         tail = _get(url, max(0, size - 65536), size - 1)
         offs = [int(x) for x in re.findall(rb'^- (\d+)', tail[tail.rfind(b'#ASDF BLOCK INDEX'):], re.M)]
