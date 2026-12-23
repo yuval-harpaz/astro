@@ -2,8 +2,10 @@
 Mosaics of Roman (WFI) level-3 tiles on disk, like auto_plot (astro_utils.py) with Color Lab's stretch (docs/color_lab.py).
 
     from roman_plot import roman_plot
-    roman_plot('antennae')                                    # every tile of the folder's filter, orange as the previews
-    roman_plot('antennae', func='log1', adj_args={'factor': 1}, cmap='gray', plot=True)   # fast: from the pkl
+    roman_plot('antennae', plot=True)                         # color (filt05) of all the filters in the folder
+    roman_plot('antennae', func='log1', blue=0, plot=True)    # fast: from the pkls
+    roman_plot('antennae', 'f062')                            # one filter, orange as the previews
+    roman_plot('M51', exp='*x50y71*', plot=True)              # one tile
 
 The tiles are averaged down while they are read, one block of pixels per mosaic pixel, so the RAM depends on the size of
 the mosaic (max_mp), not on the number of tiles: about 0.5 GB for each tile being read (workers of them at a time).
@@ -37,6 +39,14 @@ def parse_name(path):
     """-> dict visit, region, cell, filt of a level-3 file name, or None"""
     m = NAME.match(os.path.basename(path))
     return m and {'visit': m[2], 'region': m[3], 'cell': f'{m[3]}x{m[4]}y{m[5]}', 'filt': m[6].lower()}
+
+
+def exp_tag(exp):
+    """What a choice of files adds to the names of the pkl and the picture, so that they do not replace those of the whole
+    folder: '*x50y71*' -> '_x50y71', all the files -> ''"""
+    s = re.sub(r'(_coadd)?\.asdf$', '', exp)
+    s = re.sub(r'[^\w-]+', '_', s).strip('_')
+    return s and '_' + s
 
 
 # ---------- reading ----------
@@ -499,14 +509,14 @@ def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
 
 def load(folder, filt=None, exp='*_coadd.asdf', region=None, max_mp=SCREENS, block=None, pkl=True, workers=2):
     """The mosaic of a folder's tiles: from its pkl if that was made of the same files at the same size, else made (and
-    saved as roman_<filter>.pkl). See roman_plot for the arguments."""
+    saved as roman_<filter>.pkl, or roman_<filter>_x50y71.pkl for exp='*x50y71*'). See roman_plot for the arguments."""
     paths = [p for p in sorted(glob(os.path.join(folder, exp))) if parse_name(p)]
     have = sorted({parse_name(p)['filt'] for p in paths})
     if filt is None and len(have) > 1:
         raise ValueError(f'the folder has {", ".join(have)}: choose one with filt')
     filt = (filt or (have[0] if have else '')).lower()
     paths = [p for p in paths if parse_name(p)['filt'] == filt]
-    name = pkl if isinstance(pkl, str) else f'roman_{filt or "*"}.pkl'
+    name = pkl if isinstance(pkl, str) else f'roman_{filt or "f???"}{exp_tag(exp)}.pkl'
     name = os.path.join(folder, name)
     if not paths:  # the tiles are gone: the pkl is enough
         old = sorted(glob(name)) if pkl else []
@@ -548,29 +558,49 @@ def load(folder, filt=None, exp='*_coadd.asdf', region=None, max_mp=SCREENS, blo
     return m
 
 
-def roman_plot(folder, filt=None, func=None, adj_args={'factor': 2}, cmap='orange', png=None, plot=False, pkl=True,
-               match=True, crop=False, max_mp=SCREENS, block=None, exp='*_coadd.asdf', region=None, workers=2):
+def same_grid(ms):
+    """Mosaics of one block size and sky projection, cut to the pixels of the smallest rectangle with data in all of them."""
+    f = ms[0]['block']
+    at = []
+    for m in ms:
+        h = fits.Header.fromstring(m['header'])
+        at.append([round((-0.5 - (f - 1) / 2) / f + 1 - h[k]) for k in ('CRPIX2', 'CRPIX1')])  # Y, X of make_mosaic
+    lo = np.max(at, 0)
+    hi = np.min([np.add(a, m['data'].shape) for a, m in zip(at, ms)], 0)
+    if (hi <= lo).any():
+        raise ValueError('the filters do not overlap')
+    return [np.s_[lo[0] - y:hi[0] - y, lo[1] - x:hi[1] - x] for y, x in at]
+
+
+def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}, cmap='orange', png=None, plot=False, pkl=True,
+               match=True, crop=False, max_mp=SCREENS, block=None, exp='*_coadd.asdf', region=None, workers=2, blue=0.5,
+               fill=False):
     """
-    Mosaic of the level-3 tiles of one filter in a folder, stretched as in Color Lab.
+    Mosaic of the level-3 tiles in a folder, stretched as in Color Lab: the filters combined in color, as auto_plot does
+    for JWST, or one filter.
     Parameters
     ----------
     folder: str
         path, or name inside /media/yuval/PNY/Roman/
-    filt: str | None
-        e.g. 'f062'. Needed only when the folder has tiles of more than one filter.
+    filt: None | str | list
+        None: all the filters in the folder. 'f062': only this one. ['f062', 'f158', 'f213']: these, in any order
+    method: None | str
+        how to combine the filters:
+        'filt05' (None does this too, with more than one filter): a color for each filter by its wavelength
+        'rrgggbb': three groups by wavelength, the longest red; with three filters one each
     func: None | 'log1' | 'asinh' | callable
-        applied to the data before level_adjust
+        applied to the data of each filter before level_adjust
     adj_args: dict
         for Color Lab's level_adjust: factor (1 to 4, or None: linear), lims (lowest and highest quantile, [0.03, 0.98])
     cmap: str
-        'orange' (as the preview images), 'gray', or any matplotlib colormap
+        for one filter: 'orange' (as the preview images), 'gray', or any matplotlib colormap
     png: None | str | False
-        file name, jpg or png; None: a name made of the filter, func, factor and cmap; False: not saved
+        file name, jpg or png; None: a name made of the filter or method, func, factor and cmap; False: not saved
     plot: bool
         show it
     pkl: bool | str
-        True (default): keep the mosaic, before func and level_adjust, in roman_<filter>.pkl in the folder and use it next
-        time. It is made again when the tiles or the size changed. str: another file name
+        True (default): keep each filter's mosaic, before func and level_adjust, in roman_<filter>.pkl in the folder and use it
+        next time. It is made again when the tiles or the size changed. str: another file name (one filter only)
     match: bool | 'file' | 'min' | 'clean'
         True (default): the background matched between detector images (a plane for each, see Planes); 'file': one level for
         each file; False: as in the files; 'min': as in the files, and where files overlap the lowest value (not 0 or NaN) instead
@@ -580,33 +610,88 @@ def roman_plot(folder, filt=None, func=None, adj_args={'factor': 2}, cmap='orang
         'y1=<v>; y2=<v>; x1=<v>; x2=<v>' in mosaic pixels as shown by plot=True (y up); the stretch is of the cropped part
     max_mp: float
         size of the mosaic in megapixels at most (8.3: 3840 x 2160); block: or how many pixels to average, e.g. 4
-    exp, region: which files, and which sky projection (the 180m18 of 180m18x44y37) if there is more than one
+    exp: str
+        which files, as in auto_plot: '*x50y71*' is one tile in all its filters (the IDs are on the tiles of the news page's
+        grid), '*x50y7[01]*' two, '*y71*' a row. The pkl and the picture get the choice in their names.
+    region: str
+        which sky projection (the 180m18 of 180m18x44y37) if there is more than one
     workers: int
         tiles read at the same time, about 0.5 GB of RAM each
+    blue: float
+        for filt05: 0.5 (default), 0: the shortest filter less blue, 1: pure blue (Color Lab's Blue %)
+    fill: bool
+        fill small holes (centers of bright stars) from the pixels around them
     Returns
     -------
     rgb: np.ndarray (ny, nx, 3) uint8, first row at the bottom (origin='lower')
     """
     import matplotlib.pyplot as plt
+    if method not in (None, 'filt05', 'rrgggbb'):
+        raise ValueError("method: 'filt05' or 'rrgggbb'")
     if not os.path.isdir(folder):
         folder = os.path.join(DRIVE, folder)
     if not os.path.isdir(folder):
         raise FileNotFoundError(f'cannot find {folder}')
-    m = load(folder, filt, exp, region, max_mp, block, pkl, workers)
-    img = m[{'file': 'files', 'min': 'min', 'clean': 'clean', False: 'raw'}.get(match, 'data')].copy()
+    names = [parse_name(p) for p in sorted(glob(os.path.join(folder, exp))) if parse_name(p)]
+    if filt is None:
+        filts = {n['filt'] for n in names} or {m[1] for m in (re.fullmatch(rf'roman_(f\d{{3}}){re.escape(exp_tag(exp))}\.pkl', q) for q in os.listdir(folder)) if m}
+    else:
+        filts = {f.lower() for f in ([filt] if isinstance(filt, str) else filt)}
+    filts = sorted(filts)
+    if len(filts) < 2:
+        if method:
+            raise ValueError(f'{method} needs two filters or more, found: {", ".join(filts) or "none"}')
+        ms = [load(folder, filts[0] if filts else None, exp, region, max_mp, block, pkl, workers)]
+    else:
+        method = method or 'filt05'
+        if method == 'rrgggbb' and len(filts) < 3:
+            raise ValueError('rrgggbb needs three filters or more')
+        if isinstance(pkl, str):
+            raise ValueError('pkl: a file name is for one filter only')
+        regions = [n['region'] for n in names if n['filt'] in filts]
+        region = region or (max(sorted(set(regions)), key=regions.count) if regions else None)
+        ms = [load(folder, f, exp, region, max_mp, block, pkl, workers) for f in filts]
+        most = max(m['block'] for m in ms)
+        ms = [m if m['block'] == most else load(folder, f, exp, region, max_mp, most, pkl, workers) for f, m in zip(filts, ms)]
+        if len({fits.Header.fromstring(m['header'])['CRVAL1'] for m in ms}) > 1:
+            raise ValueError('the filters are on different sky projections')
+    key = {'file': 'files', 'min': 'min', 'clean': 'clean', False: 'raw'}.get(match, 'data')
+    imgs = [m[key][at].copy() for m, at in zip(ms, same_grid(ms))]
     if crop:
         c = {k: int(v) for k, v in re.findall(r'([xy][12])\s*=\s*(\d+)', crop)}
-        img = img[c['y1']:c['y2'], c['x1']:c['x2']].copy()
+        imgs = [a[c['y1']:c['y2'], c['x1']:c['x2']].copy() for a in imgs]
+    if fill:
+        imgs = [cl.fill_gaps(a)[0] for a in imgs]
     fname = func if isinstance(func, str) else getattr(func, '__name__', 'func') if func else ''
     if isinstance(func, str):
         func = {'log1': cl.log1, 'log': cl.log1, 'asinh': cl.asinh}[func]
-    if func:
-        with np.errstate(invalid='ignore'):
-            img = func(img)
-    img = np.nan_to_num(cl.level_adjust(img, **adj_args))
-    rgb = (plt.get_cmap(CMAPS.get(cmap, cmap))(img)[..., :3] * 255).round().astype(np.uint8)
+    full = np.all([np.isfinite(a) for a in imgs], 0)  # a pixel without one of the filters would have a false color
+    layers = []
+    for a in imgs:
+        a[~full] = np.nan
+        if func:
+            with np.errstate(invalid='ignore'):
+                a = func(a)
+        layers.append(np.nan_to_num(cl.level_adjust(a, **adj_args)).astype(np.float32))
+    if len(filts) > 1:
+        if method == 'filt05':
+            cols = cl.colors_by_filt([int(f[1:]) for f in filts], blue)
+        else:  # the middle group is the largest, as in auto_plot
+            n, k = len(filts), max(1, len(filts) // 3)
+            part = [2] * k + [1] * (n - 2 * k) + [0] * k  # short wavelengths first
+            cols = [np.eye(3)[c] / part.count(c) for c in part]
+        print(f'{method}:', ', '.join(f'{f} ({", ".join(f"{v:.2f}" for v in c)})' for f, c in zip(filts, cols)))
+        rgb = np.zeros(layers[0].shape + (3,), np.float32)
+        for a, c in zip(layers, cols):
+            rgb += a[..., None] * np.asarray(c, np.float32)
+        rgb = np.clip(cl.blc_image(rgb / rgb.max()), 0, 1)
+    else:
+        rgb = plt.get_cmap(CMAPS.get(cmap, cmap))(layers[0])[..., :3]
+    rgb = (rgb * 255).round().astype(np.uint8)
     if png is None:
-        bits = [f"roman_{m['filt']}", fname, f"fac{adj_args.get('factor', 4)}", cmap, {'file': 'filematch', 'min': 'min', 'clean': 'clean', False: 'nomatch'}.get(match, ''), 'crop' if crop else '']
+        color = [method, '-'.join(filts) if filt else '', f'blue{blue * 100:g}' if method == 'filt05' and blue != 0.5 else '']
+        bits = [*(color if len(filts) > 1 else [f"roman_{ms[0]['filt']}"]), fname, f"fac{adj_args.get('factor', 4)}", '' if len(filts) > 1 else cmap,
+                {'file': 'filematch', 'min': 'min', 'clean': 'clean', False: 'nomatch'}.get(match, ''), 'fill' if fill else '', 'crop' if crop else '', exp_tag(exp)[1:]]
         png = '_'.join(b for b in bits if b) + '.jpg'
     if png:
         path = png if os.path.dirname(png) else os.path.join(folder, png)
