@@ -60,3 +60,18 @@ Jumps x1000, median / 90th percentile: before 2.3 / 8.1, after 0.7 / 2.1, on pie
 
 ## Next
 Make this an option of `roman_plot.py`; look at the blue glow around the star at the top; maybe JWST.
+
+## Helix Nebula (NGC 7293), 2026-12-23: `roman_helix/`
+`python roman_helix/helix.py` runs all steps: 30 tiles (about 5 x 5, 0.37 degrees) in F184, F106, F062, one visit each.
+- Two projection regions meet in the field (336m21, 339m21): everything goes on one common grid; a sixth column of tiles bridges them.
+- Only the tree, data, weight and context of each file are fetched (a third of its size). The files in `helix/partial` have holes instead of the
+  other arrays.
+- STScI's sky levels, put back, make the tiles agree to 0.00006 or better. That alone was nearly enough for F184; F106 and F062 needed the detector gradients.
+- One visit and a nebula all over: the fit uses only the jumps along seams, no visit differences and no "empty sky is flat". Left-out pieces,
+  x1000 median: F062 6.6 -> 1.4, F106 3.9 -> 1.6, F184 3.9 -> 2.1.
+- Seams cannot tell a slope over the whole field: a plane through the faint outskirts is taken off each filter before the colors (up to 0.021
+  across), so very faint light that changes slowly across the field is not reliable.
+- Left as is: dark marks at the lower right (a detector flaw, worst in F106). Filled from the neighbors: about 1600 empty pixels a filter.
+- The PNY disk can write as slowly as 2-6 MB/s and then holds up downloads; `HELIX_TMP=/dev/shm/helix/` fetches into memory.
+
+`roman_seams/core.py` (after `build.py <filt> x44y37`): the Antennae cores from one tile at full resolution.
