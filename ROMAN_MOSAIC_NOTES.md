@@ -1,6 +1,6 @@
 # Roman mosaics: what we learned (Antennae, program 1089, F062, December 2026)
 
-Code: `roman_plot.py` (mosaics), `roman_seams/` (test scripts of the seam correction, not yet part of `roman_plot.py`).
+Code: `roman_plot.py` (mosaics; `match='gradient'` is the seam correction), `roman_seams/` (its parts, and the scripts of the Antennae).
 Data: `/media/yuval/PNY/Roman/antennae`, 12 tiles (180m18 x43-45, y35-38), 21 files per filter in two visits.
 
 ## The files
@@ -75,3 +75,11 @@ Make this an option of `roman_plot.py`; look at the blue glow around the star at
 - The PNY disk can write as slowly as 2-6 MB/s and then holds up downloads; `HELIX_TMP=/dev/shm/helix/` fetches into memory.
 
 `roman_seams/core.py` (after `build.py <filt> x44y37`): the Antennae cores from one tile at full resolution.
+
+## In roman_plot: `match='gradient'` (M51, 23 December 2026)
+- The same method for any folder; on the Antennae (F062) it gives the mosaic of `build.py` exactly. Own pkl (`_detgrad`), and `subtracted_<filter>.jpg`.
+- Objects larger than 6' (openngc.csv) are masked by their size when looking for empty sky: M51 is wider than the 3.5' window, which took it for sky.
+- One visit (M51): quadratic + one rim, `2r0.1`. On pieces left out it is as good as the Antennae's `3r0.05,0.2`: F062 0.94 / 0.98,
+  F158 1.83 / 1.76, F213 2.55 / 2.63 (median, x1000).
+- M51, typical step x1000: F062 1.7 -> 0.8, F158 2.6 -> 1.5, F213 4.2 -> 2.1 (F213 had too little empty sky: overall slope as in the files).
+- Not solved: a slope over the whole field differs between filters, so the sky goes from reddish (left) to bluish (right) when strongly brightened.
