@@ -46,5 +46,17 @@ Jumps x1000, median / 90th percentile: before 2.3 / 8.1, after 0.7 / 2.1, on pie
 - An overall slope or a broad glow makes no jumps, so the seams cannot measure it.
 - Compare sides with medians after rejecting stars; low percentiles of single pixels are biased where the number of exposures differs.
 
+## Whole field, four filters (`prep.py`, `gradients.py`, `build.py`, `color.py`; `run_all.sh` runs the first three for all filters)
+- All 21 files, both visits. **The same detector patterns fit both visits** (separate sets are no better); each filter needs its own.
+- Where the visits overlap, their difference is a strong extra constraint over whole detectors, not only at the seams.
+- Model: cubic + two rims per edge (0.05 and 0.2 of the half width) per detector, a level per exposure, an offset per visit.
+- Seams leave one broad slope undetermined. A weak "empty sky is flat" term (galaxy, tails, bright stars left out) settles it; no plane is subtracted afterwards.
+- x1000, median before -> after: between visits F062 15.1 -> 0.6, F087 5.5 -> 0.6, F158 14.2 -> 0.6, F184 7.8 -> 0.8.
+  Seams: F062 2.5 / 1.7 -> 0.9 / 1.0, F158 1.7 -> 1.4, F184 2.5 / 1.7 -> 1.7 (one piece is uncertain by 1.2-1.5 in F158 and F184).
+- The rise at a detector edge is followed by a small dip 60-120 pixels in (0.0005-0.0012): thin dark lines beside the star at the lower left.
+  In F087 they are visible in the files already. Narrower rims did not help on left-out pieces.
+- Color: filt05 with Color Lab's colors, log1, factor 2, all mosaics on one grid (block 6).
+- Very faint, broad light is not reliable: the flat-sky term can remove it.
+
 ## Next
-All 21 files and both visits; F087, F158, F184; then a color image with filt05 at Blue % 50, 0 and 100.
+Make this an option of `roman_plot.py`; look at the blue glow around the star at the top; maybe JWST.
