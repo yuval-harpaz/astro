@@ -12,7 +12,9 @@ REACH, PIECE = 10, 32  # blocks: how far from a seam, length of a piece
 
 class Maps:
     def __init__(self, filt):
-        z = np.load(W + f'prep_{filt}.npz')
+        """filt: 'f062' (the file of prep.py) or the dict of prep.maps"""
+        z = np.load(W + f'prep_{filt}.npz') if isinstance(filt, str) else filt
+        self.big = []  # large objects, never empty sky: x, y, radius in blocks of the maps
         self.filt, self.K, self.S = filt, z['K'], z['S']
         self.x0, self.y0, self.images, self.visit, self.level = int(z['x0']), int(z['y0']), list(z['images']), z['visit'], z['level']
         self.n = len(self.images)
@@ -22,7 +24,7 @@ class Maps:
         w = WCS(naxis=2)
         w.wcs.ctype, w.wcs.crval, w.wcs.crpix = ['RA---TAN', 'DEC--TAN'], z['ref'], [0, 0]
         w.wcs.cdelt = [-float(z['scale']), float(z['scale'])]
-        self.aff = []
+        self.w, self.scale, self.aff = w, float(z['scale']), []
         for c in z['corners']:  # pixels of the region's grid -> detector frame, -1 ... 1
             x, y = w.wcs_world2pix(c[:, 0], c[:, 1], 0)
             self.aff.append(np.linalg.lstsq(np.c_[x + 0.5, y + 0.5, np.ones(4)], np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], float), rcond=None)[0])
@@ -120,8 +122,8 @@ DT = [('a', 'i8'), ('b', 'i8'), ('y', 'f8'), ('x', 'f8'), ('j', 'f8'), ('e', 'f8
 
 def measure(m, M=None):
     M = m.M if M is None else M
-    J = [r + (v,) for v in range(len(M)) for r in seams(M[v], m.K[v], m.S[v])]
-    J += [r + (9,) for r in between(M[0], m.K[0], m.S[0], M[1], m.K[1], m.S[1])]
+    J = [r + (min(v, 7),) for v in range(len(M)) for r in seams(M[v], m.K[v], m.S[v])]
+    J += [r + (9,) for v in range(len(M)) for u in range(v) for r in between(M[u], m.K[u], m.S[u], M[v], m.K[v], m.S[v])]
     J = np.array(J, DT)
     return J[J['e'] < .003]
 
@@ -148,6 +150,9 @@ def empty_sky(m, C=None, b=16):
     f = np.where(np.isfinite(q), q, np.nanmedian(q))
     bg = gaussian_filter(percentile_filter(f, 25, size=max(9, 480 // b)), 160 / b)
     obj = maximum_filter(f - bg > .004, 5) | ~np.isfinite(q)
+    yy, xx = (np.mgrid[:ny, :nx] + .5) * b
+    for x, y, r in m.big:  # wider than the window of bg, which would take them for sky
+        obj |= (xx - x) ** 2 + (yy - y) ** 2 < r ** 2
     out = []
     for v in range(len(M)):
         k = m.K[v][b // 2::b, b // 2::b][:ny, :nx]
@@ -156,7 +161,8 @@ def empty_sky(m, C=None, b=16):
         for y, x in np.argwhere(np.isfinite(z) & ~obj & same & (k > 0)):
             out.append((k[y, x], 0, (y + .5) * b - .5, (x + .5) * b - .5, z[y, x], 0, 0, 8))
     out = np.array(out, DT)
-    out['j'] -= np.median(out['j'])
+    if len(out):
+        out['j'] -= np.median(out['j'])
     return out, obj
 
 

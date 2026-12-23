@@ -34,10 +34,8 @@ def small(t):
     return m, c, (k == c[:, None, :, None]).mean((1, 3)), bits, (t['x0'] + x) // B, (t['y0'] + y) // B
 
 
-def main(filt):
-    T = [rp.tile_info(p) for p in sorted(glob(D + f'*_{filt}_coadd.asdf'))]
-    with ThreadPoolExecutor(3) as ex:
-        R = list(ex.map(small, T))
+def maps(T, R, say=print):
+    """T: tile_info of the tiles, R: small() of each -> dict for gradients.Maps"""
     images = sorted({i for t in T for i in t['images']})
     n, num, vis = len(images), {k: i for i, k in enumerate(images)}, sorted({t['visit'] for t in T})
     # one level per detector image: the pipeline's, whose zero differs between tiles
@@ -58,14 +56,21 @@ def main(filt):
         f = ~np.isfinite(M[at]) & np.isfinite(m)
         both = np.isfinite(M[at]) & np.isfinite(m)
         if both.any():
-            print(t['cell'], t['visit'][-1], 'against its neighbours: median %.5f, 95%% within %.5f' % (np.median((m - M[at])[both]), np.percentile(np.abs(m - M[at])[both], 95)))
+            say(t['cell'], t['visit'][-1], 'against its neighbours: median %.5f, 95%% within %.5f' % (np.median((m - M[at])[both]), np.percentile(np.abs(m - M[at])[both], 95)))
         M[at][f], K[at][f], S[at][f] = m[f], c[f], s[f]
     C = {}
     for t in T:
         C.update(corners(t))
-    np.savez(W + f'prep_{filt}.npz', M=M, K=K, S=S, x0=x0, y0=y0, images=images, visit=[next(vis.index(t['visit']) for t in T if i in t['images']) for i in images],
-             level=sol[:n], corners=np.array([C[i] for i in images]), ref=T[0]['ref'], scale=T[0]['scale'])
-    print(filt, len(T), 'tiles', M.shape, n, 'images')
+    return dict(M=M, K=K, S=S, x0=x0, y0=y0, images=images, visit=np.array([next(vis.index(t['visit']) for t in T if i in t['images']) for i in images]),
+                level=sol[:n], corners=np.array([C[i] for i in images]), ref=T[0]['ref'], scale=T[0]['scale'])
+
+
+def main(filt):
+    T = [rp.tile_info(p) for p in sorted(glob(D + f'*_{filt}_coadd.asdf'))]
+    with ThreadPoolExecutor(3) as ex:
+        z = maps(T, list(ex.map(small, T)))
+    np.savez(W + f'prep_{filt}.npz', **z)
+    print(filt, len(T), 'tiles', z['M'].shape, len(z['images']), 'images')
 
 
 if __name__ == '__main__':

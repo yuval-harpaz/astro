@@ -7,6 +7,8 @@ Mosaics of Roman (WFI) level-3 tiles on disk, like auto_plot (astro_utils.py) wi
     roman_plot('antennae', 'f062')                            # one filter, orange as the previews
     roman_plot('M51', exp='*x50y71*', plot=True)              # one tile
     roman_plot('M51', exp='*x50y71*', size='bsky')            # the largest picture Bluesky takes
+    roman_plot('M51', match='gradient', plot=True)            # detector steps taken off, for faint light
+    roman_plot('M51', labels=True)                            # with the names of the NGC, IC and Messier objects
 
 The tiles are averaged down while they are read, one block of pixels per mosaic pixel, so the RAM depends on the size of
 the mosaic (max_mp), not on the number of tiles: about 0.5 GB for each tile being read (workers of them at a time).
@@ -492,13 +494,14 @@ def shrink(rgb, side):
     return np.asarray(Image.fromarray(rgb).resize((nx, ny), Image.LANCZOS))
 
 
-def bsky_jpg(rgb, side=BSKY_SIDE, limit=BSKY_BYTES):
-    """The largest jpg Bluesky takes, always at quality 95: fewer pixels until it fits. -> rgb as saved, bytes"""
+def bsky_jpg(rgb, side=BSKY_SIDE, limit=BSKY_BYTES, draw=lambda a: a):
+    """The largest jpg Bluesky takes, always at quality 95: fewer pixels until it fits. draw: puts the labels on.
+    -> rgb as saved, bytes"""
     import io
     from PIL import Image
     full = rgb
     while True:
-        rgb = shrink(full, side)
+        rgb = draw(shrink(full, side))
         buf = io.BytesIO()
         Image.fromarray(np.ascontiguousarray(rgb[::-1])).save(buf, 'JPEG', quality=95)
         n = buf.tell()
@@ -507,14 +510,84 @@ def bsky_jpg(rgb, side=BSKY_SIDE, limit=BSKY_BYTES):
         side = int(max(rgb.shape[:2]) * min(0.98, math.sqrt(limit / n)))  # the bytes go about as the number of pixels
 
 
+# ---------- labels ----------
+def find_objects(labels, wcs, shape):
+    """The objects to name in a picture (wcs, shape: ny, nx) -> [(text, x, y, size in pixels or 0)], x, y from 0, y up.
+    labels: see roman_plot. Tells which of the names asked for are unknown or outside."""
+    import catalogs
+    ny, nx = shape
+    ra, dec = (float(v) for v in wcs.wcs_pix2world((nx - 1) / 2, (ny - 1) / 2, 0))
+    scale = abs(wcs.wcs.cdelt[1])  # degrees per pixel
+    rad = math.hypot(nx, ny) / 2 * scale
+
+    def norm(t):
+        return re.sub(r'^messier(?=\d)', 'm', re.sub(r'[^a-z0-9]', '', t.lower()))
+
+    def place(o, text):
+        x, y = (float(v) for v in wcs.wcs_world2pix(o['ra'], o['dec'], 0))
+        size = pd_float(o['size']) / 60 / scale
+        return (text, x, y, size) if -0.5 <= x < nx - 0.5 and -0.5 <= y < ny - 0.5 else None
+
+    def pd_float(v):
+        try:
+            return float(v) if math.isfinite(float(v)) else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    if labels is True or labels == 'leda':
+        df = catalogs.nearby(ra, dec, rad) if labels == 'leda' else catalogs.openngc(ra, dec, rad)
+        found = [place(o, o['label']) for _, o in df.iterrows() if o['otype'] not in ('*', '**', '?')]  # some NGC numbers are stars
+        return [o for o in found if o]
+    asked = labels if isinstance(labels, dict) else {n: n for n in ([labels] if isinstance(labels, str) else labels)}
+    tables, out = [], []
+    for name, text in asked.items():
+        hit = None
+        for k, get in enumerate((lambda: catalogs.openngc(ra, dec, rad), lambda: catalogs.nearby(ra, dec, rad))):  # LEDA only if needed
+            if len(tables) <= k:
+                tables.append(get())
+            for _, o in tables[k].iterrows():
+                if norm(name) in {norm(i) for i in [*o['ids'], catalogs.nickname(o['ids'])] if i}:
+                    hit = place(o, text)
+                    break
+            if hit:
+                break
+        if hit:
+            out.append(hit)
+        else:
+            print(f'label {name}: not in the picture, or not in the lists (NGC, IC, Messier, LEDA)')
+    return out
+
+
+def draw_labels(rgb, objs, shape):
+    """Names in white with a dark outline beside the objects. rgb: first row at the bottom; objs from find_objects, in the
+    pixels of a picture of this shape (rgb may be that picture resized)."""
+    from matplotlib import font_manager
+    from PIL import Image, ImageDraw, ImageFont
+    ny, nx = rgb.shape[:2]
+    k, side = nx / shape[1], max(nx, ny)
+    font = ImageFont.truetype(font_manager.findfont('DejaVu Sans'), max(11, round(side * 0.018)))
+    edge = max(1, round(font.size / 10))
+    im = Image.fromarray(np.ascontiguousarray(rgb[::-1]))
+    d, boxes = ImageDraw.Draw(im), []
+    for text, x, y, size in sorted(objs, key=lambda o: -o[3]):  # the largest first, they keep their place
+        x, y = (x + 0.5) * k, ny - (y + 0.5) * k
+        off = max(font.size * 0.5, min(size * k / 2, side * 0.08))  # out of the bright core, but not at the edge of a large galaxy
+        l, t, r, b = d.textbbox((0, 0), text, font=font, stroke_width=edge)
+        w, h = r - l, b - t
+        x0 = x + off if x + off + w <= nx - 2 else x - off - w
+        x0 = min(max(x0, 2), max(2, nx - w - 2))
+        for step in (0, 1, -1, 2, -2, 3, -3):  # not on another name
+            y0 = min(max(y - h / 2 + step * h * 1.2, 2), max(2, ny - h - 2))
+            if not any(x0 < q[2] and q[0] < x0 + w and y0 < q[3] and q[1] < y0 + h for q in boxes):
+                break
+        boxes.append((x0, y0, x0 + w, y0 + h))
+        d.text((x0 - l, y0 - t), text, font=font, fill=(255, 255, 255), stroke_width=edge, stroke_fill=(0, 0, 0))
+    return np.asarray(im)[::-1].copy()
+
+
 # ---------- mosaic ----------
-def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
-    """One filter's tiles of one projection region -> dict: data (background matched by detector),
-    files (matched by file), raw (not matched), min (not matched, the lowest file at each pixel instead of the mean),
-    clean (see clean_mosaic), weight (float32,
-    north up in FITS order, east left), header (WCS text), offsets. block: pixels averaged in x and y; None: the
-    least that fits in max_mp. Mosaics with the same block have pixels at the same places, whatever the tiles or filter."""
-    tiles = [tile_info(p) for p in paths]
+def grid(tiles, max_mp=SCREENS, block=None):
+    """-> block f, the mosaic's first pixel X, Y and its size NX, NY, in blocks on the region's grid"""
     x0, y0 = min(t['x0'] for t in tiles), min(t['y0'] for t in tiles)
     nx = max(t['x0'] + t['nx'] for t in tiles) - x0
     ny = max(t['y0'] + t['ny'] for t in tiles) - y0
@@ -523,6 +596,128 @@ def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
     X, Y = x0 // f, y0 // f
     NX, NY = (x0 + nx - 1) // f - X + 1, (y0 + ny - 1) // f - Y + 1
     print(f'{len(tiles)} files, {nx} x {ny} pixels averaged by {f} -> {NX} x {NY} ({NX * NY / 1e6:.1f} MP)')
+    return f, X, Y, NX, NY
+
+
+def mosaic_header(t, f, X, Y):
+    w = WCS(naxis=2)
+    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w.wcs.crval = t['ref']
+    # block i covers the pixels (X + i) f ... (X + i) f + f - 1 of the region's grid; its reference point is at -0.5
+    w.wcs.crpix = [(-0.5 - (f - 1) / 2) / f - X + 1, (-0.5 - (f - 1) / 2) / f - Y + 1]
+    w.wcs.cdelt = [-t['scale'] * f, t['scale'] * f]
+    hdr = w.to_header()
+    hdr['FILTER'] = t['filt'].upper()
+    return hdr.tostring()
+
+
+class GradientError(ValueError):
+    """These files do not allow match='gradient'"""
+
+
+BIG = 6  # arcmin: larger objects are masked by their size in openngc.csv when looking for empty sky
+
+
+def make_gradient(paths, max_mp=SCREENS, block=None, workers=2):
+    """One filter's mosaic with a brightness pattern taken off each detector, in the detector's own frame, found from the jumps
+    along the seams (roman_seams/, ROMAN_MOSAIC_NOTES.md) -> dict: data, sub (what was subtracted), weight, header, filt, block.
+    Raises GradientError when the files do not allow it."""
+    import catalogs
+    from roman_seams import gradients as gr, prep
+    tiles = [tile_info(p) for p in paths]
+    images = {i for t in tiles for i in t['images'] or ()}
+    if not all(t['images'] for t in tiles):
+        raise GradientError('the files do not list their detector images')
+    if len(images) > 62:  # a bit for each in an int64
+        raise GradientError(f'{len(images)} detector images, 62 at most: choose fewer tiles (exp)')
+    f, X, Y, NX, NY = grid(tiles, max_mp, block)
+
+    def one(t):
+        r = read_tile(t, f, True)
+        return r, prep.small(t)  # the file is still in the computer's memory
+    parts, small = [], []
+    with ThreadPoolExecutor(workers) as ex:
+        for i, (t, (r, s)) in enumerate(zip(tiles, ex.map(one, tiles)), 1):
+            parts.append(r)
+            small.append(s)
+            print(f"  {i}/{len(tiles)} {t['cell']} visit {t['visit']}", flush=True)
+    try:
+        m = gr.Maps(prep.maps(tiles, small, lambda *a: None))
+    except AssertionError:
+        raise GradientError('the files do not tell where their detectors are')
+    J = gr.measure(m)
+    if len(J) < 5 * m.n:
+        raise GradientError(f'only {len(J)} places to compare {m.n} detector images')
+    B, (ny, nx) = prep.B, m.M.shape[1:]
+    ra, dec = (float(v) for v in m.w.wcs_pix2world((m.x0 + nx / 2) * B, (m.y0 + ny / 2) * B, 0))
+    for _, o in catalogs.openngc(ra, dec, 2).iterrows():
+        size = float(o['size'] or 0) / 60 / m.scale / B
+        if float(o['size'] or 0) > BIG:
+            x, y = (float(v) / B - s for v, s in zip(m.w.wcs_world2pix(o['ra'], o['dec'], 0), (m.x0, m.y0)))
+            m.big.append((x, y, 0.6 * size))
+    kind = '3r0.05,0.2' if len(m.M) > 1 else '2r0.1'  # one visit tells less about each detector
+    fit = gr.Fit(m, J, kind=kind)
+    sky = gr.empty_sky(m, np.array([fit.map(k) for k in m.K]), 32)[0]
+    flat = len(sky) >= 40
+    fit = gr.Fit(m, J, kind=kind, sky=sky if flat else None, flat=0.003)
+    print(f"{m.n} detector images, {len(J)} places along their edges: typical step {np.median(np.abs(J['j'])):.4f} -> "
+          f"{np.median(np.abs(J['j'] - fit.eqs(J) @ fit.p)):.4f}" + ('' if flat else '; little empty sky: the overall slope stays as in the files'))
+    num = {k: i for i, k in enumerate(m.images)}
+    step = max(1, round(24 / f))  # the pattern is smooth: calculated every 24 pixels, interpolated between
+    raw, sub, weight = (np.zeros((NY, NX), np.float32) for _ in range(3))
+    for t, (s, w, (bits, shares, _)) in zip(tiles, parts):
+        x, y, lev = t['x0'] // f, t['y0'] // f, dict(zip(t['images'], t['levels']))
+        at = np.s_[y - Y:y - Y + s.shape[0], x - X:x - X + s.shape[1]]
+        raw[at] += s
+        weight[at] += w
+        for k, i, j, b in shares:
+            yy, xx = np.mgrid[:b.shape[0] // step + 2, :b.shape[1] // step + 2] * float(step)
+            yy, xx, g = (yy + y + i) * f + (f - 1) / 2, (xx + x + j) * f + (f - 1) / 2, 0
+            for n in bits[k]:
+                q = np.stack([xx, yy, np.ones_like(xx)], -1) @ m.aff[num[n]]
+                g = g + fit.image(num[n], q) + m.level[num[n]] - lev[n]
+            g = ndimage.map_coordinates(g, np.meshgrid(*[np.arange(n) / step for n in b.shape], indexing='ij'), order=1)
+            sub[at][i:i + b.shape[0], j:j + b.shape[1]] += (g / len(bits[k]) * b).astype(np.float32)
+    for a in (raw, sub):
+        a[weight > 0] /= weight[weight > 0]
+        a[weight <= 0] = np.nan
+    if not flat:  # as in make_mosaic
+        n = max(1, max(NX, NY) // 400)
+        yy, xx = np.mgrid[:NY:n, :NX:n]
+        d = sub[::n, ::n]
+        ok = np.isfinite(d)
+        c, gx, gy = np.linalg.lstsq(np.c_[np.ones(ok.sum()), xx[ok], yy[ok]], d[ok], rcond=None)[0]
+        sub -= (c + gx * np.arange(NX)[None] + gy * np.arange(NY)[:, None]).astype(np.float32)
+    sub -= np.float32(np.nanmedian(raw) - np.nanmedian(raw - sub))  # the level of the sky stays
+    return {'data': raw - sub, 'sub': sub, 'weight': weight, 'header': mosaic_header(tiles[0], f, X, Y), 'filt': tiles[0]['filt'], 'block': f}
+
+
+def show_gradient(m, path):
+    """Picture of a make_gradient mosaic: before, what was subtracted, after, with the faint light brightened"""
+    from matplotlib.figure import Figure
+    n = max(1, max(m['data'].shape) // 1200)
+    a, s = m['data'][::n, ::n], m['sub'][::n, ::n]
+    lo, hi = np.nanpercentile(a, 3) - 0.01, np.nanpercentile(a, 3) + 0.035
+    lim = max(float(np.nanpercentile(np.abs(s), 98)), 1e-4)
+    fig = Figure(figsize=(24, 8.6 * a.shape[0] / a.shape[1] + 0.6), layout='tight')
+    for ax, d, name, kw in zip(fig.subplots(1, 3), (a + s, s, a), ('before (as in the files)', 'subtracted', 'after'),
+                               ({'cmap': 'gray', 'vmin': lo, 'vmax': hi}, {'cmap': 'RdBu_r', 'vmin': -lim, 'vmax': lim}, {'cmap': 'gray', 'vmin': lo, 'vmax': hi})):
+        im = ax.imshow(d, origin='lower', **kw)
+        ax.set_title(f"{m['filt'].upper()} {name}", fontsize=16)
+        ax.axis('off')
+        fig.colorbar(im, ax=ax, orientation='horizontal', fraction=0.04, pad=0.02)
+    fig.savefig(path, dpi=100)
+    print(f'saved {path}')
+
+
+def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
+    """One filter's tiles of one projection region -> dict: data (background matched by detector),
+    files (matched by file), raw (not matched), min (not matched, the lowest file at each pixel instead of the mean),
+    clean (see clean_mosaic), weight (float32,
+    north up in FITS order, east left), header (WCS text), offsets. block: pixels averaged in x and y; None: the
+    least that fits in max_mp. Mosaics with the same block have pixels at the same places, whatever the tiles or filter."""
+    tiles = [tile_info(p) for p in paths]
+    f, X, Y, NX, NY = grid(tiles, max_mp, block)
     detectors = all(t['images'] for t in tiles)
     if not detectors:
         print('the files do not list their detector images: background matched by file only')
@@ -571,21 +766,15 @@ def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
         data -= (c + gx * np.arange(NX)[None] + gy * np.arange(NY)[:, None]).astype(np.float32)
     data += np.float32(np.nanmedian(raw) - np.nanmedian(data))  # and the level of the sky
     clean += np.float32(np.nanmedian(raw) - np.nanmedian(clean))
-    w = WCS(naxis=2)
-    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
-    w.wcs.crval = tiles[0]['ref']
-    # block i covers the pixels (X + i) f ... (X + i) f + f - 1 of the region's grid; its reference point is at -0.5
-    w.wcs.crpix = [(-0.5 - (f - 1) / 2) / f - X + 1, (-0.5 - (f - 1) / 2) / f - Y + 1]
-    w.wcs.cdelt = [-tiles[0]['scale'] * f, tiles[0]['scale'] * f]
-    hdr = w.to_header()
-    hdr['FILTER'] = tiles[0]['filt'].upper()
-    return {'data': data, 'files': files, 'raw': raw, 'min': low, 'clean': clean, 'weight': weight, 'header': hdr.tostring(), 'filt': tiles[0]['filt'], 'block': f,
+    return {'data': data, 'files': files, 'raw': raw, 'min': low, 'clean': clean, 'weight': weight,
+            'header': mosaic_header(tiles[0], f, X, Y), 'filt': tiles[0]['filt'], 'block': f,
             'offsets': {os.path.basename(p): float(o) for p, o in zip(paths, off)}}
 
 
-def load(folder, filt=None, exp='*_coadd.asdf', region=None, max_mp=SCREENS, block=None, pkl=True, workers=2):
+def load(folder, filt=None, exp='*_coadd.asdf', region=None, max_mp=SCREENS, block=None, pkl=True, workers=2, gradient=False):
     """The mosaic of a folder's tiles: from its pkl if that was made of the same files at the same size, else made (and
-    saved as roman_<filter>.pkl, or roman_<filter>_x50y71.pkl for exp='*x50y71*'; with _block1 at its end for block=1). See roman_plot for the arguments."""
+    saved as roman_<filter>.pkl, or roman_<filter>_x50y71.pkl for exp='*x50y71*'; with _block1 at its end for block=1). gradient: that of make_gradient,
+    in its own pkl (_detgrad at its end), with a picture of what was subtracted. See roman_plot for the arguments."""
     paths = [p for p in sorted(glob(os.path.join(folder, exp))) if parse_name(p)]
     have = sorted({parse_name(p)['filt'] for p in paths})
     if filt is None and len(have) > 1:
@@ -593,9 +782,11 @@ def load(folder, filt=None, exp='*_coadd.asdf', region=None, max_mp=SCREENS, blo
     filt = (filt or (have[0] if have else '')).lower()
     paths = [p for p in paths if parse_name(p)['filt'] == filt]
     name = pkl if isinstance(pkl, str) else f'roman_{filt or "f???"}{exp_tag(exp)}{f"_block{block}" if block else ""}.pkl'
+    if gradient:
+        name = re.sub(r'(\.pkl)?$', '_detgrad.pkl', name, count=1)
     name = os.path.join(folder, name)
     if not paths:  # the tiles are gone: the pkl is enough
-        old = (sorted(glob(name)) or sorted(glob(re.sub(r'_block\d+(?=\.pkl$)', '', name)))) if pkl else []
+        old = (sorted(glob(name)) or sorted(glob(re.sub(r'_block\d+(?=(_detgrad)?\.pkl$)', '', name)))) if pkl else []
         if len(old) != 1:
             raise FileNotFoundError(f'no {filt} tiles ({exp}) in {folder}')
         print(f'no tiles in the folder, using {old[0]}')
@@ -624,7 +815,9 @@ def load(folder, filt=None, exp='*_coadd.asdf', region=None, max_mp=SCREENS, blo
             print(f'read {name}')
             return m
         print(f'{name} was made of other files or at another size: making it again')
-    m = make_mosaic(good, max_mp, block, workers)
+    m = (make_gradient if gradient else make_mosaic)(good, max_mp, block, workers)
+    if gradient and pkl:
+        show_gradient(m, re.sub(r'roman_(?=[^/]*$)|_detgrad\.pkl$', lambda q: 'subtracted_' if q[0] == 'roman_' else '.jpg', name))
     m['key'] = key
     if pkl:
         with open(name + '.part', 'wb') as f:
@@ -650,7 +843,7 @@ def same_grid(ms):
 
 def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}, cmap='orange', png=None, plot=False, pkl=True,
                match=True, crop=False, max_mp=SCREENS, block=None, exp='*_coadd.asdf', region=None, workers=2, blue=0.5,
-               fill=False, size='auto'):
+               fill=False, size='auto', labels=False):
     """
     Mosaic of the level-3 tiles in a folder, stretched as in Color Lab: the filters combined in color, as auto_plot does
     for JWST, or one filter.
@@ -677,11 +870,13 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
     pkl: bool | str
         True (default): keep each filter's mosaic, before func and level_adjust, in roman_<filter>.pkl in the folder and use it
         next time. It is made again when the tiles or the size changed. str: another file name (one filter only)
-    match: bool | 'file' | 'min' | 'clean'
+    match: bool | 'gradient' | 'file' | 'min' | 'clean'
         True (default): the background matched between detector images (a plane for each, see Planes); 'file': one level for
         each file; False: as in the files; 'min': as in the files, and where files overlap the lowest value (not 0 or NaN) instead
         of the mean; 'clean': matched as True, the lowest visit where they differ, and the sky flattened (takes away real
         light that is wider than the objects: not for a nebula that fills the picture). All five are in the pkl.
+        'gradient': a brightness pattern taken off each detector, found from the jumps along the detector edges (as for our
+        Antennae). In its own pkl; what was subtracted is in subtracted_<filter>.jpg, look at it. Where it cannot be done: as True.
     crop: False | str
         'y1=<v>; y2=<v>; x1=<v>; x2=<v>' in mosaic pixels as shown by plot=True (y up); the stretch is of the cropped part.
         With another size it is still in the pixels of size='auto', so the same crop works for every size.
@@ -691,6 +886,11 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
         int: the longest side in pixels, e.g. 4000 (not enlarged when the tiles, or the crop, have less)
         'bsky': the largest jpg Bluesky takes: up to 4000 pixels and 2 MB, at quality 95: fewer pixels until it fits
         The size is in the name of the picture, and each block has its own pkl.
+    labels: bool | 'leda' | list | dict
+        True: the names of the NGC, IC and Messier objects in the picture (from docs/openngc.csv, no server needed)
+        'leda': also the other galaxies of LEDA, by their UGC, ESO or LEDA number (from VizieR; can be many)
+        ['M 51', 'NGC 5195']: only these; {'M 51': 'Whirlpool Galaxy'}: with your own words
+        '_labels' is added to the name of the picture.
     max_mp: float
         size of the mosaic in megapixels at most (8.3: 3840 x 2160); block: or how many pixels to average, e.g. 4
     exp: str
@@ -709,6 +909,8 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
     rgb: np.ndarray (ny, nx, 3) uint8, first row at the bottom (origin='lower')
     """
     import matplotlib.pyplot as plt
+    if not (isinstance(match, bool) or match in ('gradient', 'file', 'min', 'clean')):
+        raise ValueError("match: True, False, 'gradient', 'file', 'min' or 'clean'")
     if method not in (None, 'filt05', 'rrgggbb'):
         raise ValueError("method: 'filt05' or 'rrgggbb'")
     if not os.path.isdir(folder):
@@ -752,6 +954,12 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
             raise FileNotFoundError(f"size='max' needs the tiles ({exp}) in {folder}")
 
     def get(f, block):  # only the image that is used: the others take five times its RAM
+        if match == 'gradient':
+            try:
+                m = load(folder, f, exp, region, max_mp, block, pkl, workers, True)
+                return {k: m[k] for k in ('data', 'header', 'block', 'filt')}
+            except GradientError as e:
+                print(f'{f}: no gradients by detector ({e}): matched as with match=True')
         m = load(folder, f, exp, region, max_mp, block, pkl, workers)
         return {'data': m[key], 'header': m['header'], 'block': m['block'], 'filt': m['filt']}
 
@@ -772,10 +980,13 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
         ms = [m if m['block'] == most else get(f, most) for f, m in zip(filts, ms)]
         if len({fits.Header.fromstring(m['header'])['CRVAL1'] for m in ms}) > 1:
             raise ValueError('the filters are on different sky projections')
-    imgs = [m['data'][at].copy() for m, at in zip(ms, same_grid(ms))]
+    cuts = same_grid(ms)
+    imgs = [m['data'][at].copy() for m, at in zip(ms, cuts)]
+    left, low = cuts[0][1].start, cuts[0][0].start  # first pixel of the picture in the first mosaic
     if crop:
         c = {k: round(v * zoom) for k, v in parse_crop(crop).items()}
         imgs = [a[c['y1']:c['y2'], c['x1']:c['x2']].copy() for a in imgs]
+        left, low = left + c['x1'], low + c['y1']
     if fill:
         imgs = [cl.fill_gaps(a)[0] for a in imgs]
     fname = func if isinstance(func, str) else getattr(func, '__name__', 'func') if func else ''
@@ -804,14 +1015,23 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
     else:
         rgb = plt.get_cmap(CMAPS.get(cmap, cmap))(layers[0])[..., :3]
     rgb = (rgb * 255).round().astype(np.uint8)
+    shape, objs = rgb.shape[:2], []
+    if labels:
+        w = WCS(fits.Header.fromstring(ms[0]['header']))
+        w.wcs.crpix = w.wcs.crpix - [left, low]
+        objs = [o for o in find_objects(labels, w, shape) if full[max(0, round(o[2]) - 20):round(o[2]) + 21, max(0, round(o[1]) - 20):round(o[1]) + 21].any()]
+        print('labels:', ', '.join(o[0] for o in objs) or 'none')
     if size == 'bsky':
-        rgb, jpg = bsky_jpg(rgb)
-    elif size not in ('auto', 'max'):
-        rgb = shrink(rgb, size)
+        rgb, jpg = bsky_jpg(rgb, draw=lambda a: draw_labels(a, objs, shape) if objs else a)
+    else:
+        if size not in ('auto', 'max'):
+            rgb = shrink(rgb, size)
+        if objs:
+            rgb = draw_labels(rgb, objs, shape)
     if png is None:
         color = [method, '-'.join(filts) if filt else '', f'blue{blue * 100:g}' if method == 'filt05' and blue != 0.5 else '']
         bits = [*(color if len(filts) > 1 else [f"roman_{ms[0]['filt']}"]), fname, f"fac{adj_args.get('factor', 4)}", '' if len(filts) > 1 else cmap,
-                {'file': 'filematch', 'min': 'min', 'clean': 'clean', False: 'nomatch'}.get(match, ''), 'fill' if fill else '', 'crop' if crop else '', exp_tag(exp)[1:], tag]
+                {'gradient': 'gradient', 'file': 'filematch', 'min': 'min', 'clean': 'clean', False: 'nomatch'}.get(match, ''), 'fill' if fill else '', 'crop' if crop else '', exp_tag(exp)[1:], tag, 'labels' if labels else '']
         png = '_'.join(b for b in bits if b) + '.jpg'
     if png:
         path = png if os.path.dirname(png) else os.path.join(folder, png)
