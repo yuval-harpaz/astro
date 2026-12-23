@@ -76,7 +76,7 @@
     #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
   <script src="nav.js" data-home="roman_latest_release.html" defer></script>
-  <script src="sky.js"></script>
+  <script src="sky.js?v=2"></script>
 </head>
 <body>
   <h1>Latest Nancy Grace Roman Space Telescope Data</h1>
@@ -247,7 +247,7 @@
         ? `<details${s.card ? ' open' : ''}><summary>Calibration and engineering programs (${new Set(cal.map(r => r.proposal_id + '|' + r.title)).size})</summary>${cal.map(r => card(r, s, hits[r.id])).join('')}</details>` : '');
     }
 
-    // ---------- search: card text, or a position (typed, or a name SIMBAD resolves); level-3 cards: the tile that holds it ----------
+    // ---------- search: card text, or a position (typed, or a name in our lists or that MAST / SIMBAD resolves); level-3 cards: the tile that holds it ----------
     const HIT = 0.045;  // degrees from a tile center: inside the 4.6' tile
     const SEARCHES = {};
     const qinfo = t => document.getElementById('qinfo').textContent = t;
@@ -256,12 +256,15 @@
       const match = new Set(), hits = {};
       let pos = Sky.parse(q), label = q;
       if (!pos) {
-        const n = norm(q);
+        const n = norm(q), own = Sky.known(q).find(o => o.keys.includes(n)) || await Sky.listed(q);  // our lists: no server to wait for
         ALL.forEach(r => { if ([r.title, r.target, r.proposal_id, r.pi, r.field, r.filters, r.id].some(x => norm(x).includes(n))) match.add(r.id); });
-        if (match.size) { qinfo(`Cards that mention “${q}”`); return { match, hits }; }
-        qinfo('Looking up ' + q + ' in SIMBAD…');
-        const o = await Sky.resolve(q).catch(() => null) || await Sky.resolveLoose(q).catch(() => null);
-        if (!o) { qinfo('Not in the cards, and SIMBAD does not know the name (or does not answer).'); return { match, hits }; }
+        if (own) {  // a sky object: the cards with data there, and those with the name as whole words (not M 5 in M 51)
+          const w = new RegExp('(^|[^a-z0-9])' + q.trim().split(/[^a-z0-9]+/i).filter(Boolean).join('[^a-z0-9]*') + '($|[^a-z0-9])', 'i');
+          ALL.forEach(r => { if (![r.title, r.target].some(x => w.test(x || ''))) match.delete(r.id); });
+        } else if (match.size) { qinfo(`Cards that mention “${q}”`); return { match, hits }; }
+        if (!own) qinfo('Looking up ' + q + ' at MAST and SIMBAD…');
+        const o = own || await Sky.resolve(q).catch(() => null) || await Sky.resolveLoose(q).catch(() => null);
+        if (!o) { qinfo('Not in the cards or in our lists, and MAST and SIMBAD do not know the name (or do not answer).'); return { match, hits }; }
         pos = o; label = o.name;
       } else label = Sky.fmt(pos.ra, pos.dec, 4);
       const { ra, dec } = pos;

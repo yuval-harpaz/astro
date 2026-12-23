@@ -1,6 +1,7 @@
 // Shared sky helpers for jwst_latest_release.html, hst_latest_release.html and color_lab.html:
 // coordinate parsing / formatting, angular distance, cone filters, SIMBAD name lookup and autocomplete.
-// Names are resolved by whichever answers first: MAST's resolver (STScI, the reliable one), Sesame at VizieR Harvard
+// Names are looked up first in our own lists (openngc.csv: NGC, IC, Messier; nicknames.csv: common names; both written by
+// catalogs.py), without any server. Others are resolved by whichever answers first: MAST's resolver (STScI, the reliable one), Sesame at VizieR Harvard
 // (on and off), Wikipedia for nicknames (article -> its NGC / SIMBAD name -> MAST) and the SIMBAD mirrors, which also serve the completions. The CDS main site is down since Nov 2026
 // (cybersecurity incident); in Dec 2026 the mirrors at IDIA (South Africa) and Harvard time out too. All CORS enabled.
 const Sky = (() => {
@@ -155,9 +156,47 @@ const Sky = (() => {
     const by = (f) => KNOWN.filter(o => o.keys.some(f));
     return [...new Set([...by(x => x.startsWith(k)), ...(k.length >= 3 ? by(x => x.includes(k)) : [])])];
   }
+  // Our own lists: [{name, ra, dec, otype, keys, nick}], read once, when first needed. An object with a common name is
+  // there under both names. Empty when the files cannot be read (tried again at the next search).
+  const BASE = new URL('.', document.currentScript?.src || location.href);
+  const listKey = (t) => knownKey(t).replace(/^messier(?=\d)/, 'm').replace(/^(ngc|ic|m)0+(?=\d)/, '$1');
+  let listJob = null;
+  function lists() {
+    const get = async (file) => {
+      const r = await fetch(new URL(file, BASE), { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
+      return (await r.text()).trim().split(/\r?\n/).slice(1);
+    };
+    return listJob ||= Promise.all([get('openngc.csv'), get('nicknames.csv').catch(() => [])]).then(([ngc, nick]) => {
+      const byId = new Map(), out = [];
+      for (const l of ngc) {
+        const [id, otype, ra, dec, , ids] = l.split(',');
+        const all = [...new Set([id, ...(ids || '').split(';')])].filter(Boolean);
+        const o = { name: id, ra: +ra, dec: +dec, otype: otype === '?' ? '' : otype, keys: all.map(listKey) };
+        all.forEach(n => { if (!byId.has(n)) byId.set(n, o); });
+        out.push(o);
+      }
+      for (const l of nick) {
+        const i = l.indexOf(','), o = byId.get(l.slice(0, i)), name = l.slice(i + 1).replace(/^"|"$/g, '');
+        if (o) out.push({ ...o, name, otype: o.name, keys: [listKey(name)], nick: true });
+      }
+      return out;
+    }).catch(() => { listJob = null; return []; });
+  }
+  // A whole name in our lists ("M51", "NGC 0253", "Whirlpool Galaxy", also just "whirlpool") -> object or null
+  async function listed(text) {
+    const k = listKey(text), all = k.length < 2 ? [] : await lists();
+    return all.find(o => o.keys.includes(k)) || all.find(o => o.nick && o.keys.some(x => x.startsWith(k) && /^(galaxy|galaxies|nebula|cluster)$/.test(x.slice(k.length)))) || null;
+  }
+  // Names in our lists for what was typed so far: common names first, then the shortest catalog names
+  async function listedLike(text, limit = 8) {
+    const k = listKey(text), all = k.length < 2 ? [] : await lists();
+    const rank = (o) => Math.min(...o.keys.map(x => x === k ? 0 : x.startsWith(k) ? (o.nick ? 1 : 2) : o.nick && k.length >= 3 && x.includes(k) ? 3 : 9));
+    return all.map(o => [rank(o), o]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length).slice(0, limit).map(([, o]) => o);
+  }
   // Resolve a name ("ngc628", "Pillars of Creation", "M74") -> {name, ra, dec, otype} or null
   async function resolve(name) {
-    const o = knownExact(name);
+    const o = knownExact(name) || await listed(name);
     if (o) return o;
     const p = cleanName(name);
     let found = false;
@@ -169,7 +208,7 @@ const Sky = (() => {
   async function resolveLoose(name) {
     const p = cleanName(name);
     if (p.length < 3) return null;
-    const o = known(p)[0];
+    const o = known(p)[0] || (await listedLike(p, 1)).find(o => o.nick);
     if (o) return o;
     const jobs = [script(['set limit 1', `query id wildcard NAME ${p}*`]).then(r => r[0])];
     if (!/\d|nebula|galaxy|cluster/i.test(p)) jobs.push(lookup(`${p} nebula`), lookup(`${p} galaxy`));
@@ -265,8 +304,9 @@ const Sky = (() => {
     };
     button.onclick = go;
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-    autocomplete(input, [  // known names, then SIMBAD (a pick searches by position), then names only in our lists
+    autocomplete(input, [  // known names, our lists, then SIMBAD (a pick searches by position), then names only in our lists
       async (t) => known(t).map(s => ({ label: s.name, hint: s.otype, ...s })),
+      async (t) => (await listedLike(t)).map(s => ({ label: s.name, hint: s.otype, ...s })),
       async (t) => (await exact(t)).map(s => ({ label: s.name, hint: `${s.otype} · SIMBAD`, ...s })),
       async (t) => (await complete(t)).map(s => ({ label: s.name, hint: `${s.otype} · SIMBAD`, ...s })),
       async (t) => (await localNames(t)).slice(0, 8).map(n => ({ label: n, hint: 'in list', local: true })),
@@ -283,5 +323,5 @@ const Sky = (() => {
       .sort((a, b) => a._sep - b._sep);
   }
 
-  return { fmt, sep, parse, known, resolve, resolveLoose, exact, complete, autocomplete, near, searchBox, cone };
+  return { fmt, sep, parse, known, listed, resolve, resolveLoose, exact, complete, autocomplete, near, searchBox, cone };
 })();
