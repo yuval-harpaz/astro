@@ -6,6 +6,7 @@ Mosaics of Roman (WFI) level-3 tiles on disk, like auto_plot (astro_utils.py) wi
     roman_plot('antennae', func='log1', blue=0, plot=True)    # fast: from the pkls
     roman_plot('antennae', 'f062')                            # one filter, orange as the previews
     roman_plot('M51', exp='*x50y71*', plot=True)              # one tile
+    roman_plot('M51', exp='*x50y71*', size='bsky')            # the largest picture Bluesky takes
 
 The tiles are averaged down while they are read, one block of pixels per mosaic pixel, so the RAM depends on the size of
 the mosaic (max_mp), not on the number of tiles: about 0.5 GB for each tile being read (workers of them at a time).
@@ -29,6 +30,7 @@ import color_lab as cl  # noqa: E402
 
 DRIVE = '/media/yuval/PNY/Roman/'
 SCREENS = 4 * 1920 * 1080 / 1e6  # default size of a mosaic in megapixels: 4 full HD screens (one 4K screen)
+BSKY_SIDE, BSKY_BYTES = 4000, 1_950_000  # Bluesky (since April 2026): 4000 x 4000 pixels, 2 MB
 NAME = re.compile(r'(r\d{5})_p_(v\d+)_(\w{6})x(\d+)y(\d+)_(f\d{3}|prism|grism)', re.I)
 CMAPS = {'orange': 'afmhot', 'grey': 'gray'}  # afmhot: the colors of STScI's preview images
 PKL_VERSION = 4
@@ -432,6 +434,79 @@ def clean_mosaic(visits):
     return a - g + np.float32(np.median(g))
 
 
+# ---------- size ----------
+def auto_block(nx, ny, max_mp=SCREENS):
+    """Pixels to average in x and y: the least that fits in max_mp"""
+    return max(1, math.ceil(math.sqrt(nx * ny / 1e6 / max_mp)))
+
+
+def parse_crop(crop):
+    c = {k: int(v) for k, v in re.findall(r'([xy][12])\s*=\s*(\d+)', crop)}
+    if len(c) < 4:
+        raise ValueError("crop: 'y1=<v>; y2=<v>; x1=<v>; x2=<v>'")
+    return c
+
+
+def choose_block(paths, size, max_mp=SCREENS, crop=False):
+    """-> block for a size other than 'auto', and the block of 'auto' (the crop is in its pixels). For a number (the longest side)
+    the picture is made at that size or larger, then resized; it is never enlarged beyond the pixels of the tiles."""
+    ext = {}
+    for p in paths:
+        t = tile_info(p)
+        ext.setdefault(t['filt'], []).append((t['x0'], t['y0'], t['x0'] + t['nx'], t['y0'] + t['ny']))
+    spans = [(max(b[2] for b in e) - min(b[0] for b in e), max(b[3] for b in e) - min(b[1] for b in e)) for e in ext.values()]
+    auto = max(auto_block(nx, ny, max_mp) for nx, ny in spans)
+    if size == 'max':
+        return 1, auto
+    side = max(max(n) for n in spans)
+    if crop:
+        c = parse_crop(crop)
+        side = min(side, max(c['y2'] - c['y1'], c['x2'] - c['x1']) * auto)
+    return max(1, side // size), auto
+
+
+def check_ram(nx, ny, f, tiles):
+    """Raise before a mosaic that this computer has no room for (a rough estimate, on the safe side)."""
+    n = nx * ny / f ** 2
+    if n < 2e6 * SCREENS:
+        return
+    depth = sum(t['nx'] * t['ny'] for t in tiles) / (nx * ny)  # files on each other
+    need = 3e9 + n * (40 + 32 * depth)
+    try:
+        with open('/proc/meminfo') as m:
+            free = int(re.search(r'MemAvailable:\s+(\d+)', m.read())[1]) * 1024
+    except (OSError, TypeError):
+        return
+    if need > 0.9 * free:
+        raise MemoryError(f'{nx // f} x {ny // f} pixels need about {need / 1e9:.0f} GB of RAM, {free / 1e9:.0f} GB are free: '
+                          'choose a smaller size (a number of pixels) or fewer tiles (exp)')
+
+
+def shrink(rgb, side):
+    """rgb with its longest side at most side"""
+    from PIL import Image
+    k = side / max(rgb.shape[:2])
+    if k >= 1:
+        return rgb
+    ny, nx = (max(1, round(n * k)) for n in rgb.shape[:2])
+    return np.asarray(Image.fromarray(rgb).resize((nx, ny), Image.LANCZOS))
+
+
+def bsky_jpg(rgb, side=BSKY_SIDE, limit=BSKY_BYTES):
+    """The largest jpg Bluesky takes, always at quality 95: fewer pixels until it fits. -> rgb as saved, bytes"""
+    import io
+    from PIL import Image
+    full = rgb
+    while True:
+        rgb = shrink(full, side)
+        buf = io.BytesIO()
+        Image.fromarray(np.ascontiguousarray(rgb[::-1])).save(buf, 'JPEG', quality=95)
+        n = buf.tell()
+        if n <= limit:
+            return rgb, buf.getvalue()
+        side = int(max(rgb.shape[:2]) * min(0.98, math.sqrt(limit / n)))  # the bytes go about as the number of pixels
+
+
 # ---------- mosaic ----------
 def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
     """One filter's tiles of one projection region -> dict: data (background matched by detector),
@@ -443,7 +518,8 @@ def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
     x0, y0 = min(t['x0'] for t in tiles), min(t['y0'] for t in tiles)
     nx = max(t['x0'] + t['nx'] for t in tiles) - x0
     ny = max(t['y0'] + t['ny'] for t in tiles) - y0
-    f = int(block or max(1, math.ceil(math.sqrt(nx * ny / 1e6 / max_mp))))
+    f = int(block or auto_block(nx, ny, max_mp))
+    check_ram(nx, ny, f, tiles)
     X, Y = x0 // f, y0 // f
     NX, NY = (x0 + nx - 1) // f - X + 1, (y0 + ny - 1) // f - Y + 1
     print(f'{len(tiles)} files, {nx} x {ny} pixels averaged by {f} -> {NX} x {NY} ({NX * NY / 1e6:.1f} MP)')
@@ -509,17 +585,17 @@ def make_mosaic(paths, max_mp=SCREENS, block=None, workers=2):
 
 def load(folder, filt=None, exp='*_coadd.asdf', region=None, max_mp=SCREENS, block=None, pkl=True, workers=2):
     """The mosaic of a folder's tiles: from its pkl if that was made of the same files at the same size, else made (and
-    saved as roman_<filter>.pkl, or roman_<filter>_x50y71.pkl for exp='*x50y71*'). See roman_plot for the arguments."""
+    saved as roman_<filter>.pkl, or roman_<filter>_x50y71.pkl for exp='*x50y71*'; with _block1 at its end for block=1). See roman_plot for the arguments."""
     paths = [p for p in sorted(glob(os.path.join(folder, exp))) if parse_name(p)]
     have = sorted({parse_name(p)['filt'] for p in paths})
     if filt is None and len(have) > 1:
         raise ValueError(f'the folder has {", ".join(have)}: choose one with filt')
     filt = (filt or (have[0] if have else '')).lower()
     paths = [p for p in paths if parse_name(p)['filt'] == filt]
-    name = pkl if isinstance(pkl, str) else f'roman_{filt or "f???"}{exp_tag(exp)}.pkl'
+    name = pkl if isinstance(pkl, str) else f'roman_{filt or "f???"}{exp_tag(exp)}{f"_block{block}" if block else ""}.pkl'
     name = os.path.join(folder, name)
     if not paths:  # the tiles are gone: the pkl is enough
-        old = sorted(glob(name)) if pkl else []
+        old = (sorted(glob(name)) or sorted(glob(re.sub(r'_block\d+(?=\.pkl$)', '', name)))) if pkl else []
         if len(old) != 1:
             raise FileNotFoundError(f'no {filt} tiles ({exp}) in {folder}')
         print(f'no tiles in the folder, using {old[0]}')
@@ -574,7 +650,7 @@ def same_grid(ms):
 
 def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}, cmap='orange', png=None, plot=False, pkl=True,
                match=True, crop=False, max_mp=SCREENS, block=None, exp='*_coadd.asdf', region=None, workers=2, blue=0.5,
-               fill=False):
+               fill=False, size='auto'):
     """
     Mosaic of the level-3 tiles in a folder, stretched as in Color Lab: the filters combined in color, as auto_plot does
     for JWST, or one filter.
@@ -607,7 +683,14 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
         of the mean; 'clean': matched as True, the lowest visit where they differ, and the sky flattened (takes away real
         light that is wider than the objects: not for a nebula that fills the picture). All five are in the pkl.
     crop: False | str
-        'y1=<v>; y2=<v>; x1=<v>; x2=<v>' in mosaic pixels as shown by plot=True (y up); the stretch is of the cropped part
+        'y1=<v>; y2=<v>; x1=<v>; x2=<v>' in mosaic pixels as shown by plot=True (y up); the stretch is of the cropped part.
+        With another size it is still in the pixels of size='auto', so the same crop works for every size.
+    size: 'auto' | 'max' | int | 'bsky'
+        'auto' (default): as max_mp and block say
+        'max': every pixel of the tiles (5000 x 5000 for one). Stops before it starts when the RAM is not enough
+        int: the longest side in pixels, e.g. 4000 (not enlarged when the tiles, or the crop, have less)
+        'bsky': the largest jpg Bluesky takes: up to 4000 pixels and 2 MB, at quality 95: fewer pixels until it fits
+        The size is in the name of the picture, and each block has its own pkl.
     max_mp: float
         size of the mosaic in megapixels at most (8.3: 3840 x 2160); block: or how many pixels to average, e.g. 4
     exp: str
@@ -632,16 +715,50 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
         folder = os.path.join(DRIVE, folder)
     if not os.path.isdir(folder):
         raise FileNotFoundError(f'cannot find {folder}')
-    names = [parse_name(p) for p in sorted(glob(os.path.join(folder, exp))) if parse_name(p)]
+    if not (size in ('auto', 'max', 'bsky') or isinstance(size, (int, np.integer)) and not isinstance(size, bool) and size > 0):
+        raise ValueError("size: 'auto', 'max', 'bsky' or the longest side in pixels")
+    if size != 'auto' and block:
+        raise ValueError('choose size or block, not both')
+    if size == 'bsky' and png and not png.lower().endswith(('.jpg', '.jpeg')):
+        raise ValueError("size='bsky' is saved as jpg")
+    paths = [p for p in sorted(glob(os.path.join(folder, exp))) if parse_name(p)]
+    names = [parse_name(p) for p in paths]
     if filt is None:
         filts = {n['filt'] for n in names} or {m[1] for m in (re.fullmatch(rf'roman_(f\d{{3}}){re.escape(exp_tag(exp))}\.pkl', q) for q in os.listdir(folder)) if m}
     else:
         filts = {f.lower() for f in ([filt] if isinstance(filt, str) else filt)}
     filts = sorted(filts)
+    key = {'file': 'files', 'min': 'min', 'clean': 'clean', False: 'raw'}.get(match, 'data')
+    tag, zoom = f'block{block}' if block else '', 1
+    if size != 'auto':
+        tag, side = str(size), BSKY_SIDE if size == 'bsky' else size
+        use = [(p, n) for p, n in zip(paths, names) if n['filt'] in filts]
+        regions = [n['region'] for _, n in use]
+        region = region or (max(sorted(set(regions)), key=regions.count) if regions else None)
+        good = []
+        for p, n in use:
+            try:
+                if n['region'] == region:
+                    read_tree(p)
+                    good.append(p)
+            except ValueError:
+                pass  # load tells
+        if good:
+            block, auto = choose_block(good, side, max_mp, crop)
+            zoom = auto / block
+            if block == auto:
+                block = None  # the pkls of 'auto'
+        elif size == 'max':
+            raise FileNotFoundError(f"size='max' needs the tiles ({exp}) in {folder}")
+
+    def get(f, block):  # only the image that is used: the others take five times its RAM
+        m = load(folder, f, exp, region, max_mp, block, pkl, workers)
+        return {'data': m[key], 'header': m['header'], 'block': m['block'], 'filt': m['filt']}
+
     if len(filts) < 2:
         if method:
             raise ValueError(f'{method} needs two filters or more, found: {", ".join(filts) or "none"}')
-        ms = [load(folder, filts[0] if filts else None, exp, region, max_mp, block, pkl, workers)]
+        ms = [get(filts[0] if filts else None, block)]
     else:
         method = method or 'filt05'
         if method == 'rrgggbb' and len(filts) < 3:
@@ -650,15 +767,14 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
             raise ValueError('pkl: a file name is for one filter only')
         regions = [n['region'] for n in names if n['filt'] in filts]
         region = region or (max(sorted(set(regions)), key=regions.count) if regions else None)
-        ms = [load(folder, f, exp, region, max_mp, block, pkl, workers) for f in filts]
+        ms = [get(f, block) for f in filts]
         most = max(m['block'] for m in ms)
-        ms = [m if m['block'] == most else load(folder, f, exp, region, max_mp, most, pkl, workers) for f, m in zip(filts, ms)]
+        ms = [m if m['block'] == most else get(f, most) for f, m in zip(filts, ms)]
         if len({fits.Header.fromstring(m['header'])['CRVAL1'] for m in ms}) > 1:
             raise ValueError('the filters are on different sky projections')
-    key = {'file': 'files', 'min': 'min', 'clean': 'clean', False: 'raw'}.get(match, 'data')
-    imgs = [m[key][at].copy() for m, at in zip(ms, same_grid(ms))]
+    imgs = [m['data'][at].copy() for m, at in zip(ms, same_grid(ms))]
     if crop:
-        c = {k: int(v) for k, v in re.findall(r'([xy][12])\s*=\s*(\d+)', crop)}
+        c = {k: round(v * zoom) for k, v in parse_crop(crop).items()}
         imgs = [a[c['y1']:c['y2'], c['x1']:c['x2']].copy() for a in imgs]
     if fill:
         imgs = [cl.fill_gaps(a)[0] for a in imgs]
@@ -688,16 +804,24 @@ def roman_plot(folder, filt=None, method=None, func=None, adj_args={'factor': 2}
     else:
         rgb = plt.get_cmap(CMAPS.get(cmap, cmap))(layers[0])[..., :3]
     rgb = (rgb * 255).round().astype(np.uint8)
+    if size == 'bsky':
+        rgb, jpg = bsky_jpg(rgb)
+    elif size not in ('auto', 'max'):
+        rgb = shrink(rgb, size)
     if png is None:
         color = [method, '-'.join(filts) if filt else '', f'blue{blue * 100:g}' if method == 'filt05' and blue != 0.5 else '']
         bits = [*(color if len(filts) > 1 else [f"roman_{ms[0]['filt']}"]), fname, f"fac{adj_args.get('factor', 4)}", '' if len(filts) > 1 else cmap,
-                {'file': 'filematch', 'min': 'min', 'clean': 'clean', False: 'nomatch'}.get(match, ''), 'fill' if fill else '', 'crop' if crop else '', exp_tag(exp)[1:]]
+                {'file': 'filematch', 'min': 'min', 'clean': 'clean', False: 'nomatch'}.get(match, ''), 'fill' if fill else '', 'crop' if crop else '', exp_tag(exp)[1:], tag]
         png = '_'.join(b for b in bits if b) + '.jpg'
     if png:
         path = png if os.path.dirname(png) else os.path.join(folder, png)
-        kw = {'pil_kwargs': {'quality': 95}} if path.lower().endswith(('jpg', 'jpeg')) else {}
-        plt.imsave(path, rgb, origin='lower', **kw)
-        print(f'saved {path}')
+        if size == 'bsky':
+            with open(path, 'wb') as f:
+                f.write(jpg)
+        else:
+            kw = {'pil_kwargs': {'quality': 95}} if path.lower().endswith(('jpg', 'jpeg')) else {}
+            plt.imsave(path, rgb, origin='lower', **kw)
+        print(f'saved {path} ({rgb.shape[1]} x {rgb.shape[0]}, {os.path.getsize(path) / 1e6:.1f} MB)')
     if plot:
         plt.figure()
         plt.imshow(rgb, origin='lower')
