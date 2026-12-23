@@ -507,3 +507,17 @@ CLUTCH-TARGET-OA,2026-12-22 22:33:06.000,jfq8oa020_drc.fits,f435w,,skip: no name
 CLUTCH-TARGET-OA,2026-12-22 20:29:49.000,ifq8oa040_drc.fits;ifq8oa030_drz.fits,f098m;f275w,,skip: no named objects
 DESI-179.5944+72.4798,2026-12-22 21:45:26.000,jf54bs010_drc.fits,f606w,,skip: no named objects
 CLUTCH-TARGET-NZ,2026-12-22 20:06:29.000,ifq8nz030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-OF,2026-12-23 03:34:38.000,ifq8of030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-OE,2026-12-23 03:34:15.000,ifq8oe030_drz.fits,f098m,,skip: no named objects
+CLUTCH-TARGET-OE,2026-12-23 02:58:03.000,jfq8oe010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-OC,2026-12-23 02:57:42.000,jfq8oc010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-OC,2026-12-23 02:39:22.000,ifq8oc040_drc.fits;ifq8oc030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-OB,2026-12-23 01:43:16.000,jfq8ob010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-OB,2026-12-23 01:04:27.000,ifq8ob040_drc.fits;ifq8ob030_drz.fits,f098m;f275w,LEDA 3346179,https://bsky.app/profile/astrobothst.bsky.social/post/3n5cxq7jfgh2a
+ATHENA,2026-12-23 01:24:58.000,ifu907020_drc.fits;ifu907010_drz.fits,f105w;f814w,LEDA 960232,https://bsky.app/profile/astrobothst.bsky.social/post/3n5cxqqe6nh2f
+Z118-36,2026-12-23 00:43:47.000,jf552o010_drc.fits,f435w,LEDA 22412,https://bsky.app/profile/astrobothst.bsky.social/post/3n5cxrci6af2g
+CLUTCH-TARGET-NZ,2026-12-23 00:02:30.000,jfq8nz020_drc.fits;jfq8nz010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NZ,2026-12-22 20:42:08.000,ifq8nz040_drc.fits;ifq8nz030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-OA,2026-12-22 22:33:06.000,jfq8oa020_drc.fits;jfq8oa010_drc.fits,f606w;f435w,,skip: no named objects
+ESO-346-7,2026-12-22 03:20:58.000,jfob1v020_drz.fits;jfob1v010_drc.fits,f814w;f606w,,skip: already posted
+SMDG0518541-242942,2026-12-20 18:54:16.000,ifxl61020_drc.fits;ifxl61010_drz.fits,f814w;f606w,,skip: no named objects
