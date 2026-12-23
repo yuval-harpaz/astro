@@ -1,6 +1,6 @@
 """Roman (WFI) news: docs/roman_latest.csv for docs/roman_latest_release.html, and the astrobotroman Bluesky bot.
 
-Runs in .github/workflows/roman_news.yml every 6 hours.
+Runs in .github/workflows/roman_news.yml every 3 hours.
 
 CSV: MAST's Roman search, level 3 (coadds on fixed 4.6' sky tiles, "skycells", north-aligned, thousands of s;
 level 2 single exposures are no longer listed, 2026-12-11; the level-2 code paths stay for old lists) observed in the last
@@ -54,9 +54,10 @@ HANDLE = 'astrobotroman.bsky.social'
 CREDIT = 'Credit: NASA, STScI.'
 KEEP_DAYS = 14  # each run asks MAST for observations this recent (tiles come ~4 days later); cards stay on the page for good
 ANNOUNCE_DAYS = 10  # announce programs with level-3 data observed this recently (tiles come ~4 days later)
-MAX_POSTS = 2  # announcements per run, each followed by its mosaic post; newest first, the others wait for the next runs
+MAX_POSTS = 1  # announcements per run (every 3 hours), each followed by its mosaic post; newest first, the others wait for the next runs
 THUMBS = 8
 MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest the center
+MAX_MAST_FILES = 27  # a mosaic on GitHub, files only on MAST: after ~20 (2 GB) MAST gets very slow there, 4 minutes a file
 MAX_SIDE = 3000  # mosaic pixels
 MOSAIC_MINUTES = 45  # a mosaic slower than this is given up (GitHub stops the whole job after 120)
 MAX_VISITS = 3  # visits of a tile position averaged in a mosaic
@@ -752,9 +753,9 @@ def rgb_filters(filts):
     return filts
 
 
-def choose_tiles(tiles):
+def choose_tiles(tiles, most=MAX_TILES):
     """tiles: DataFrame obs_id, ra, dec of one card's level-3 data. -> {filter: [obs_id]}, projection regions, block factor.
-    The same sky positions in each of the (at most 3) filters: MAX_TILES of those that all the filters have, around the
+    The same sky positions in each of the (at most 3) filters: `most` of those that all the filters have, around the
     position nearest the middle of the card with (nearly) the most of them close by. A large field takes many visits, each a
     patch of its own: a position gets the tiles of all its visits (up to MAX_VISITS), averaged, as one may cover only a corner."""
     c = tiles['obs_id'].map(cell_of)
@@ -769,16 +770,28 @@ def choose_tiles(tiles):
         t = t[t['pos'].isin(n.index[n == len(filts)])]
     p = t.groupby('pos')[['x', 'y']].first()
     xy = p.to_numpy(float)
-    half = (np.sqrt(MAX_TILES) / 2 + 0.1) * TILE_STEP * PIXEL / 3600  # degrees: a square of MAX_TILES
-    near = np.array([min((np.abs(xy - q).max(1) < half).sum(), MAX_TILES) for q in xy])  # capped: regions overlap
+    half = (np.sqrt(most) / 2 + 0.1) * TILE_STEP * PIXEL / 3600  # degrees: a square of `most`
+    near = np.array([min((np.abs(xy - q).max(1) < half).sum(), most) for q in xy])  # capped: regions overlap
     good = np.nonzero(near >= 0.9 * near.max())[0]
     mid = xy[good[np.argmin(np.hypot(*xy[good].T))]]
-    p = p.assign(d=np.abs(xy - mid).max(1) + 1e-3 * np.hypot(*(xy - mid).T)).sort_values('d').head(MAX_TILES)  # a square block
+    p = p.assign(d=np.abs(xy - mid).max(1) + 1e-3 * np.hypot(*(xy - mid).T)).sort_values('d').head(most)  # a square block
     used = t[t['pos'].isin(p.index)].sort_values('visit', ascending=False)
     out = {f: list(g.groupby('pos').head(MAX_VISITS)['obs_id']) for f, g in used.groupby('filt')}
     span_px = max(np.ptp(used['x']), np.ptp(used['y'])) * 3600 / PIXEL + TILE_STEP + 200
     f = next(d for d in range(2, TILE_STEP + 1) if TILE_STEP % d == 0 and span_px / d <= MAX_SIDE)
     return out, '+'.join(used['region'].value_counts().index), f
+
+
+def choose_affordable(tiles, row):
+    """choose_tiles; on GitHub a smaller square when more than MAX_MAST_FILES of its files are only on MAST."""
+    for most in (MAX_TILES, 16, 9, 4, 1):
+        if most > MAX_TILES:
+            continue
+        by, region, f = choose_tiles(tiles, most)
+        n = sum(file_url(o, '', row).startswith(MAST_FILE) for obs in by.values() for o in obs)
+        if n <= MAX_MAST_FILES or os.environ.get('GITHUB_ACTIONS') != 'true':
+            break
+    return by, region, f
 
 
 def mosaic(obs_ids, f, row=None):
@@ -880,7 +893,7 @@ def color_image(row, tiles):
     sys.path.insert(0, HERE)
     import hst_bot as hb
     cl = hb.cl
-    by, region, f = choose_tiles(tiles)
+    by, region, f = choose_affordable(tiles, row)
     filts = rgb_filters(by)
     log(f'mosaic: region(s) {region}, filters {filts}, tiles {[len(by[k]) for k in filts]}, block {f}')
     cl.clear()
@@ -976,7 +989,7 @@ def post_intro():
     tb = client_utils.TextBuilder()
     tb.text('A \U0001F916 by ').link('Yuval Harpaz', 'https://bsky.app/profile/yuvharpaz.bsky.social')
     tb.text(' for updates on ').tag('#Roman', 'Roman')
-    tb.text(' data. The NASA / STScI archive is checked every 6h, and new releases are announced here. Every release, with previews, tile maps and download links (ASDF and FITS), '
+    tb.text(' data. The NASA / STScI archive is checked every 3h, and new releases are announced here. Every release, with previews, tile maps and download links (ASDF and FITS), '
             'is on the ').link('web page', PAGE_URL).text('.')
     p = client.send_post(text=tb)
     return f"https://bsky.app/profile/{client.me.handle}/post/{p.uri.split('/')[-1]}"

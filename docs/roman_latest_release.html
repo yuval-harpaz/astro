@@ -90,7 +90,7 @@
     · <a class="txt" href="color_lab.html">Color Lab</a>
   </div>
   <p id="meta">Roman WFI data released in <a href="https://mast.stsci.edu/">MAST</a> since September 2026, one card per
-  program, field and level, with up to 8 previews spread over its files. Updated every 6 hours. Every view has its own
+  program, field and level, with up to 8 previews spread over its files. Updated every 3 hours. Every view has its own
   address: copy it from the address bar to share a card, a tile grid or a tile.<br>
   Credit: NASA, STScI. Roman is a NASA mission managed by NASA Goddard; its data are processed and archived by STScI
   (the Roman Science Operations Center, MAST).</p>
@@ -676,7 +676,7 @@
     // Color Lab of a tile only on MAST: it cannot read the file; other telescopes' images of the place still come
     document.addEventListener('click', e => {
       const a = e.target.closest('a.lablink'); if (!a || !noCut(a.dataset.base)) return;
-      if (!confirm(NOT_S3 + "\n\nSo Color Lab cannot show this Roman tile yet (it will once STScI copies the files; the page checks every 6 hours). Open Color Lab anyway, for other telescopes' images of this place?")) e.preventDefault();
+      if (!confirm(NOT_S3 + "\n\nSo Color Lab cannot show this Roman tile yet (it will once STScI copies the files; the page checks every 3 hours). Open Color Lab anyway, for other telescopes' images of this place?")) e.preventDefault();
     });
     function browserSave(files) {  // ordinary downloads: the browser decides where, and whether to ask
       files.forEach(([url, name], i) => setTimeout(() => {
