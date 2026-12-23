@@ -94,10 +94,12 @@ def simbad(adql):
     global SIMBAD_DOWN
     if SIMBAD_DOWN:
         raise SimbadDown('SIMBAD unavailable')
-    err = None
+    err, start = None, time.monotonic()
     for host in SIMBAD_HOSTS:
+        if time.monotonic() - start > 60:  # SIMBAD is down: enough waiting
+            break
         try:
-            r = requests.get(f'https://{host}/simbad/sim-tap/sync', timeout=(15, 60),
+            r = requests.get(f'https://{host}/simbad/sim-tap/sync', timeout=(5, 30),
                              params={'request': 'doQuery', 'lang': 'adql', 'format': 'json', 'query': adql})
             r.raise_for_status()
             j = r.json()

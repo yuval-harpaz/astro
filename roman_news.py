@@ -58,6 +58,7 @@ MAX_POSTS = 2  # announcements per run, each followed by its mosaic post; newest
 THUMBS = 8
 MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest the center
 MAX_SIDE = 3000  # mosaic pixels
+MOSAIC_MINUTES = 45  # a mosaic slower than this is given up (GitHub stops the whole job after 120)
 MAX_VISITS = 3  # visits of a tile position averaged in a mosaic
 PIXEL = 0.055  # arcsec, of the coadds
 FIELD_DEG = 2.0  # level 2 joins a level-3 field of its program this close
@@ -1102,7 +1103,10 @@ def run_bot(csv, previews):
         except Exception as e:
             rec['announce'] = f'failed: {e}'[:200]
             log(rec['announce'])
+        lg = pd.concat([lg, pd.DataFrame([rec])], ignore_index=True)
+        lg.to_csv(LOG, index=False)
         if rec['announce'].startswith('http'):
+            push_log()  # before the slow mosaic: a run stopped there must not announce again the next time
             try:
                 rec['mosaic'] = post_mosaic(client, row)
             except Exception as e:
@@ -1113,8 +1117,60 @@ def run_bot(csv, previews):
             except Exception as e:
                 rec['reply'] = f'failed: {e}'[:200]
                 log(rec['reply'])
-        lg = pd.concat([lg, pd.DataFrame([rec])], ignore_index=True)
-        lg.to_csv(LOG, index=False)
+            lg.loc[lg.index[-1], ['mosaic', 'reply']] = [rec['mosaic'], rec['reply']]
+            lg.to_csv(LOG, index=False)
+
+
+def push_log():
+    """On GitHub: commit and push the log now, and only it. A failure is logged; the workflow commits the log at the end too."""
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    import subprocess
+    git = ['git', '-C', HERE, '-c', 'user.name=actions', '-c', 'user.email=actions@github']
+    try:
+        for c in (['add', LOG], ['commit', '-m', 'auto update roman bot log', '--', LOG],
+                  ['pull', '--no-rebase', '--no-edit', '--autostash'], ['push']):
+            subprocess.run(git + c, check=True, capture_output=True, text=True, timeout=120)
+        log('bot log pushed')
+    except (subprocess.SubprocessError, OSError) as e:
+        log(f"bot log not pushed: {e} {getattr(e, 'stderr', '') or ''}"[:400])
+
+
+def _mosaic_child(row, conn):
+    try:
+        conn.send((True, make_mosaic(row)))
+    except Exception as e:
+        conn.send((False, f'{type(e).__name__}: {e}'))
+
+
+def mosaic_in_time(row, minutes=None):
+    """make_mosaic in a process of its own, stopped after MOSAIC_MINUTES (a slow or stuck download cannot be stopped otherwise)."""
+    import glob
+    import multiprocessing as mp
+    minutes = MOSAIC_MINUTES if minutes is None else minutes
+    ctx = mp.get_context('spawn')
+    here, there = ctx.Pipe(False)
+    p = ctx.Process(target=_mosaic_child, args=(row, there), daemon=True)
+    p.start()
+    there.close()
+    try:
+        if not here.poll(minutes * 60):
+            raise TimeoutError(f'mosaic not ready after {minutes} minutes')
+        try:
+            ok, res = here.recv()
+        except EOFError:
+            p.join(10)
+            raise RuntimeError(f'mosaic process died, exit code {p.exitcode}') from None
+    finally:
+        p.terminate()
+        p.join(10)
+        if p.is_alive():
+            p.kill()
+        for o in glob.glob(os.path.join(OUT, f"r{int(row['proposal_id']):05d}_*.part.asdf")):  # of a stopped download
+            os.remove(o)
+    if not ok:
+        raise RuntimeError(res)
+    return res
 
 
 def make_mosaic(row):
@@ -1138,7 +1194,7 @@ def make_mosaic(row):
 
 
 def post_mosaic(client, row):
-    path, size, text, alt = make_mosaic(row)
+    path, size, text, alt = mosaic_in_time(row)
     with open(path, 'rb') as fh:
         url = post(client, text, fh.read(), alt, size)
     log(f'mosaic posted: {url}')
