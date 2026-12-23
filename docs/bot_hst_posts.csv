@@ -502,3 +502,8 @@ Z147-20,2026-12-21 18:46:28.000,jf55ak010_drc.fits,f435w,LEDA 20977;LEDA 20988;L
 LEDA-129680,2026-12-21 16:08:07.000,jfob1n020_drc.fits;jfob1n010_drc.fits,f814w;f606w,,skip: already posted
 DESI-160.0132+64.4470,2026-12-21 15:50:17.000,jf54ch010_drc.fits,f606w,,skip: no named objects
 ESO-346-7,2026-12-22 03:20:58.000,jfob1v020_drc.fits;jfob1v010_drc.fits,f814w;f606w,ESO 346-7,https://bsky.app/profile/astrobothst.bsky.social/post/3n5ahhgswaq2u
+CLUTCH-TARGET-OB,2026-12-23 00:10:22.000,ifq8ob030_drz.fits,f098m,LEDA 3346179,https://bsky.app/profile/astrobothst.bsky.social/post/3n5cdttpcgn26
+CLUTCH-TARGET-OA,2026-12-22 22:33:06.000,jfq8oa020_drc.fits,f435w,,skip: no named objects
+CLUTCH-TARGET-OA,2026-12-22 20:29:49.000,ifq8oa040_drc.fits;ifq8oa030_drz.fits,f098m;f275w,,skip: no named objects
+DESI-179.5944+72.4798,2026-12-22 21:45:26.000,jf54bs010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-NZ,2026-12-22 20:06:29.000,ifq8nz030_drz.fits,f098m,,skip: no named objects
