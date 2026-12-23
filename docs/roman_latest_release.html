@@ -53,6 +53,7 @@
     .grid .cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
     img.flip { transform: scaleX(-1); }
     .grid .cell span { position: absolute; left: 3px; top: 2px; }
+    .grid .cell img + span { top: auto; bottom: 2px; left: 2px; background: #000a; color: #fff; padding: 0 2px; }
     .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
     .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
     .grid .cell[data-s]::before { content: '✓' attr(data-s); position: absolute; right: 3px; top: 2px; background: #d4a72c; color: #0b0c10; padding: 0 3px; font-weight: bold; }
@@ -466,7 +467,7 @@
         return `<a class="cell go${c.files.length > 1 ? ' multi' : ''}" data-n="${c.files.length}" data-cell="${esc(t.cell)}"
           href="${href({ ...s, tile: t.cell, view: '', at: '' })}"
           style="grid-column:${c.col + 1 + (st.l3 ? 0 : 1)};grid-row:${c.row + 1}" title="${esc(t.cell)} (${c.files.length} file${c.files.length > 1 ? 's' : ''} in ${s.filter})">${st.previews
-          ? `<img loading="lazy"${t.flip ? ' class="flip"' : ''} src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : `<span>${esc(name.replace(/^.*?x/, 'x'))}</span>`}</a>`;
+          ? `<img loading="lazy"${t.flip ? ' class="flip"' : ''} src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : ''}<span>${esc(name.replace(/^.*?x/, 'x'))}</span></a>`;
       }).join('');
       st.size = [nc, nr]; markSel(div, st);
     }
