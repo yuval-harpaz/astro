@@ -1,4 +1,6 @@
-proposal_id,title,target,field,release,announce,mosaic
-1089,CAR-922: Gap Filling Opportunities 1,FIELD,315p46,2026-12-18 07:40,"failed: 400 InvalidRequest: Invalid app.bsky.feed.post record: blob too big (maximum 2000000, got 2855383) at $.record.embed.images[0].image",
-1089,CAR-922: Gap Filling Opportunities 1,FIELD,336m21,2026-12-17 15:38,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b4xxhlqv2r,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b5nzlxu623
-1089,CAR-922: Gap Filling Opportunities 1,FIELD,315p46,2026-12-18 07:40,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b5tfvtju2f,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5bcymlhfk2g
+proposal_id,title,target,field,release,announce,mosaic,reply
+1089,CAR-922: Gap Filling Opportunities 1,FIELD,315p46,2026-12-18 07:40,"failed: 400 InvalidRequest: Invalid app.bsky.feed.post record: blob too big (maximum 2000000, got 2855383) at $.record.embed.images[0].image",,
+1089,CAR-922: Gap Filling Opportunities 1,FIELD,336m21,2026-12-17 15:38,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b4xxhlqv2r,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b5nzlxu623,
+1089,CAR-922: Gap Filling Opportunities 1,FIELD,315p46,2026-12-18 07:40,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5b5tfvtju2f,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5bcymlhfk2g,
+1084,CAR-917: PFAC Deep Field,FIELD,261p72,2026-12-22 16:54,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5cd6tzpjd2a,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5cei7cipy2c,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5ceiabe4w23
+1400,Roman High-Latitude Wide-Area Survey,FIELD,038m21,2026-12-17 07:56,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5ceid52lg23,https://bsky.app/profile/astrobotroman.bsky.social/post/3n5cg4yuuqt2a,failed: list index out of range
