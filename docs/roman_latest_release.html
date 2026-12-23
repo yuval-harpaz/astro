@@ -682,12 +682,29 @@
       const a = e.target.closest('a.lablink'); if (!a || !noCut(a.dataset.base)) return;
       if (!confirm(NOT_S3 + "\n\nSo Color Lab cannot show this Roman tile yet (it will once STScI copies the files; the page checks every 3 hours). Open Color Lab anyway, for other telescopes' images of this place?")) e.preventDefault();
     });
-    function browserSave(files) {  // ordinary downloads: the browser decides where, and whether to ask
-      files.forEach(([url, name], i) => setTimeout(() => {
-        const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); CLICKED = Date.now(); a.click(); a.remove();
-      }, i * 1500));
+    // Ordinary downloads: the browser decides where, and whether to ask. If it asks, its window takes the focus from the page: the
+    // next file waits until it is answered, so that its window opens in the folder just chosen (all at once would show the old one).
+    let QUEUE = false;
+    async function browserSave(files) {
+      if (!files.length) return;
+      if (QUEUE) { toast('Wait: the files before are still being started.'); return; }
+      const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+      const until = async (f, ms) => { for (const t = Date.now(); !f() && Date.now() - t < ms;) await sleep(100); return f(); };
+      QUEUE = true;
+      try {
+        let asks = files.length > 1;
+        for (const [i, [url, name]] of files.entries()) {
+          if (files.length > 1) toast(`Starting file ${i + 1} of ${files.length}: keep this page open.${asks && i ? ' The next one starts when you are back on this page.' : ''}`);
+          const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); CLICKED = Date.now(); a.click(); a.remove();
+          if (i === files.length - 1) break;
+          if (asks) asks = await until(() => !document.hasFocus(), 8000);  // MAST takes a few seconds; no window: it does not ask
+          if (asks) await until(() => document.hasFocus(), 3600000);
+          await sleep(asks ? 500 : 1500);
+        }
+        if (files.length > 1) { toast(`All ${files.length} downloads were started.`); setTimeout(() => { if (!BUSY && !QUEUE) toast(''); }, 6000); }
+      } finally { QUEUE = false; }
     }
-    const ASKS = 'If your browser asks where to save each file: turn off "Ask where to save each file before downloading" in its download settings and set the folder there, or use "curl script", which gets them all without asking.';
+    const ASKS = 'If your browser asks where to save each file, choose the folder for the first; the next ones should open there. To not be asked at all: turn off "Ask where to save each file before downloading" in its download settings and set the folder there, or use "curl script", which gets them all without asking.';
     async function downloadSel(st, fmt) {
       const files = selFiles(st), d = DATA[st.level], n = (k, w) => `${k} ${w} file${k > 1 ? 's' : ''}`;
       if (!files.length) return alert('Select files first (Batch select, Select all in filter, or the boxes in a tile).');
@@ -702,9 +719,9 @@
       if (s3.length) parts.push(`Save ${fmt === 'fits' ? `${n(s3.length, 'FITS')} (image + header, ${d.fits} each)` : `${n(s3.length, 'ASDF')} (${d.size} each)`}${dir ? ` into the folder "${dir.name}"` : ''}, one after the other?`);
       if (mast.length) parts.push(`${s3.length ? 'Also download' : 'Download'} ${n(mast.length, 'whole ASDF')} (${d.size} each) from MAST? ${NOT_S3} So the page can neither cut out FITS images nor put them into a folder by itself: they come as ordinary browser downloads.${mast.length > 1 ? '\n\n' + ASKS : ''}`);
       if (!confirm(parts.join('\n\n'))) return;
-      browserSave(mast);
+      const started = browserSave(mast);
       if (!s3.length) return;
-      if (fmt !== 'fits' && !dir) return setTimeout(() => browserSave(s3), mast.length * 1500);
+      if (fmt !== 'fits' && !dir) return started.then(() => browserSave(s3));
       const bad = [], btns = document.querySelectorAll('button.dl');
       BUSY = true; btns.forEach(b => b.disabled = true);
       try {
