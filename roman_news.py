@@ -72,10 +72,11 @@ CALIB = ['dark', 'cooldown', 'monitor', 'ghost', 'defocus', 'focus', 'prism', 'g
          'maintenance', 'standards', 'stability', 'rcs', 'mpa', 'checkout', 'calibration', 'linearity', 'bias']
 COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'files', 'filters', 'exptime_min', 'exptime_max',
            'first_release', 'last_release', 'observed_min', 'observed_max', 'ra', 'dec', 'middle', 'thumbs', 'previews', 'tiles',
-           'radius', 'positions', 'base', 'mast_visits']  # radius: degrees around ra, dec that the files cover (the page's search by position);
+           'radius', 'positions', 'base', 'mast_visits', 'objects']  # radius: degrees around ra, dec that the files cover (the page's search by position);
 # positions: level 3, distinct tile positions (a file per filter, visit and pipeline version at each), from the tile list;
 # base: where the page gets the files when the public S3 copy lacks the program (MAST_FILE; no CORS there: images and
-# downloads only), empty for S3; mast_visits: visits of the card (v09001001001001;...) that S3 lacks so far, same consequences
+# downloads only), empty for S3; mast_visits: visits of the card (v09001001001001;...) that S3 lacks so far, same consequences;
+# objects: the largest named objects in the tiles, for the card's title (NGC 1316 (Fornax A);NGC 1317)
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
 LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic', 'reply']
 TFMT = '%Y-%m-%d %H:%M'
@@ -145,6 +146,28 @@ def query(since_mjd):
                          'target_name': 'FIELD', 'filters': text('optical_element'),
                          't_exptime': d['exposure_time'].astype(float).values, 't_obs_release': t, 't_min': t,
                          's_region': text('s_region'), 'v': text('calibration_software_version'), 'level': 3})
+
+
+NOT_NAMED = ('*', '**', 'As*', '?')  # OpenNGC entries that are stars, or nothing
+
+
+def card_objects(ra, dec, n=3, smallest=1):
+    """The n largest named objects (OpenNGC, from `smallest` arcmin) in level-3 tiles with these centers, with common names,
+    joined by ';'. In: the center is in a tile, or a tile is well inside the object. The page does the same per tile."""
+    sys.path.insert(0, HERE)
+    import catalogs
+    c = np.unique(np.round(np.c_[np.asarray(ra, float), np.asarray(dec, float)], 3), axis=0)
+    c = np.radians(c[np.isfinite(c).all(1)])
+    if not len(c):
+        return ''
+    xyz = lambda a, d: np.c_[np.cos(d) * np.cos(a), np.cos(d) * np.sin(a), np.sin(d)]
+    df = catalogs.openngc()
+    df = df.assign(size=pd.to_numeric(df['size'], errors='coerce'))
+    df = df[(df['size'] >= smallest) & ~df['otype'].isin(NOT_NAMED)]
+    cos = (xyz(np.radians(df['ra'].to_numpy(float)), np.radians(df['dec'].to_numpy(float))) @ xyz(c[:, 0], c[:, 1]).T).max(1)
+    sep = np.degrees(np.arccos(np.clip(cos, -1, 1)))
+    df = df[sep <= np.maximum(0.045, 0.35 * df['size'] / 60)].sort_values('size', ascending=False, kind='stable')
+    return ';'.join(full_name(x) for x in df['label'][:n])
 
 
 def is_spectrum(name):
@@ -304,7 +327,7 @@ def summarize(df, old=None):
                          observed_min=t(g['t_min'].min()), observed_max=t(g['t_min'].max()),
                          ra='' if np.isnan(ra) else round(ra, 5), dec='' if np.isnan(dec) else round(dec, 5),
                          middle=mid, thumbs=';'.join(pick_thumbs(g, ra, dec)), previews=0, tiles='', radius=cover_radius(c, ra, dec, lev),
-                         positions='', base='', mast_visits=''))
+                         positions='', base='', mast_visits='', objects=''))
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
@@ -523,6 +546,7 @@ def tile_lists(df, csv, upload=True):
             filts = sorted({o.split('_')[-1].upper() for o in rows['obs_id']}, key=filter_wave)
             csv.at[i, 'files'], csv.at[i, 'filters'] = len(rows), ';'.join(filts)
             if lev == 3:  # distinct tile centers (both pipelines' names of a sky cell have the same center)
+                csv.at[i, 'objects'] = card_objects(rows['ra'], rows['dec'])
                 xy = rows[['ra', 'dec']].astype(float).round(3)
                 csv.at[i, 'positions'] = len(xy.dropna().drop_duplicates()) + rows.loc[xy['ra'].isna(), 'obs_id'].map(lambda o: o.split('_')[3] if o.count('_') > 3 else o).nunique()
             prev = idx[idx['file'] == path]
@@ -628,6 +652,7 @@ def keep_old(csv, old):
             for c in ('ra', 'dec', 'radius'):
                 csv.at[i, c] = o[c]
         csv.at[i, 'mast_visits'] = o['mast_visits']
+        csv.at[i, 'objects'] = csv.at[i, 'objects'] or o['objects']
     rest = old[~ko.isin(set(kn)) & (old['level'].astype(str) == '3')]  # level 2 is no longer listed
     return pd.concat([csv, rest], ignore_index=True) if len(rest) else csv
 

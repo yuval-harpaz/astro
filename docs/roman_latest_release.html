@@ -54,6 +54,8 @@
     img.flip { transform: scaleX(-1); }
     .grid .cell span { position: absolute; left: 3px; top: 2px; }
     .grid .cell img + span { top: auto; bottom: 2px; left: 2px; background: #000a; color: #fff; padding: 0 2px; }
+    .grid .cell .obj { display: none; position: absolute; inset: 0 0 auto; background: #000b; color: #fff; font-size: 11px; line-height: 1.15; padding: 2px 3px; overflow-wrap: anywhere; }
+    .grid .cell:hover .obj, .grid .cell:focus-visible .obj { display: block; }
     .grid .cell.sel { outline: 2px solid #d4a72c; outline-offset: -2px; }
     .grid .cell.multi::after { content: attr(data-n); position: absolute; right: 3px; bottom: 2px; background: #000a; color: #fff; padding: 0 3px; }
     .grid .cell[data-s]::before { content: '✓' attr(data-s); position: absolute; right: 3px; top: 2px; background: #d4a72c; color: #0b0c10; padding: 0 3px; font-weight: bold; }
@@ -76,7 +78,7 @@
     #demo-banner { display: none; background: #5a3d0a; border: 1px solid #d4a72c; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; }
   </style>
   <script src="nav.js" data-home="roman_latest_release.html" defer></script>
-  <script src="sky.js?v=2"></script>
+  <script src="sky.js?v=3"></script>
 </head>
 <body>
   <h1>Latest Nancy Grace Roman Space Telescope Data</h1>
@@ -200,7 +202,7 @@
       const all = r.tiles ? `<div class="alltiles" data-card="${esc(r.id)}"><a class="btn go" href="${open ? href({ card: r.id, level: s.level, q: s.q }) : href({ card: r.id, level: s.level, q: s.q, tiles: 1 })}">
         All ${ntiles} ${l3 ? 'tiles: grid by position' : 'exposures: grid by exposure and detector'} ${open ? '▾' : '▸'}</a></div>` : '';
       return `<div class="rcard${r.calib === '1' ? ' calib' : ''}" id="card-${esc(r.id)}">
-        <h2><span class="lvl lvl${r.level}">Level ${r.level}</span><a class="go" href="${href({ card: r.id, level: s.level, q: s.q })}" title="This card alone (an address to share)">${esc(r.title)}</a><span class="cid">?${esc(r.id)}</span></h2>
+        <h2><span class="lvl lvl${r.level}">Level ${r.level}</span><a class="go" href="${href({ card: r.id, level: s.level, q: s.q })}" title="This card alone (an address to share)">${esc(r.title)}${r.objects ? ' · ' + esc(r.objects.split(';').join(', ')) : ''}</a><span class="cid">?${esc(r.id)}</span></h2>
         <p>Program ${esc(r.proposal_id)}${r.pi ? ' · PI ' + esc(r.pi) : ''}${target} · ${what} ·
         filters ${esc(r.filters.split(';').join(', '))} · exposure ${exp} s<br>Observed ${obs} UTC${pos}</p>
         ${hitLine(r, s, hit)}<div class="thumbs">${imgs}</div>${all}</div>`;
@@ -473,6 +475,22 @@
           ? `<img loading="lazy"${t.flip ? ' class="flip"' : ''} src="${fileUrl(st.base, t.obs_id, 'thumb.png')}" alt="">` : ''}<span>${esc(name.replace(/^.*?x/, 'x'))}</span></a>`;
       }).join('');
       st.size = [nc, nr]; markSel(div, st);
+      if (st.l3 && !g.dataset.names) {  // the objects in a tile, over it while the pointer is there
+        g.dataset.names = '1';
+        g.addEventListener('pointerover', e => nameTile(st, e.target.closest('.cell')));
+        g.addEventListener('focusin', e => nameTile(st, e.target.closest('.cell')));
+      }
+    }
+    const TILE_HALF = 2.3 / 60;
+    async function nameTile(st, el) {
+      if (!el || el.dataset.named) return;
+      const t = st.files.find(t => t.cell === el.dataset.cell && isFinite(t.ra) && isFinite(t.dec)); if (!t) return;
+      el.dataset.named = '1';
+      const names = await Sky.inTile(t.ra, t.dec, TILE_HALF);
+      if (!names.length) return;
+      const b = document.createElement('b'); b.className = 'obj';
+      b.textContent = names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+      el.append(b);
     }
     // ---------- selecting files ----------
     // PICK: filters ticked in the last tile (-> 'all' its files or only the 'newest'), ticked again in the next tiles opened;

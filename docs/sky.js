@@ -170,18 +170,29 @@ const Sky = (() => {
     return listJob ||= Promise.all([get('openngc.csv'), get('nicknames.csv').catch(() => [])]).then(([ngc, nick]) => {
       const byId = new Map(), out = [];
       for (const l of ngc) {
-        const [id, otype, ra, dec, , ids] = l.split(',');
+        const [id, otype, ra, dec, size, ids] = l.split(',');
         const all = [...new Set([id, ...(ids || '').split(';')])].filter(Boolean);
-        const o = { name: id, ra: +ra, dec: +dec, otype: otype === '?' ? '' : otype, keys: all.map(listKey) };
+        const o = { name: id, ra: +ra, dec: +dec, otype: otype === '?' ? '' : otype, size: +size || 0, keys: all.map(listKey) };
         all.forEach(n => { if (!byId.has(n)) byId.set(n, o); });
         out.push(o);
       }
       for (const l of nick) {
         const i = l.indexOf(','), o = byId.get(l.slice(0, i)), name = l.slice(i + 1).replace(/^"|"$/g, '');
+        if (o && !o.common) o.common = name;
         if (o) out.push({ ...o, name, otype: o.name, keys: [listKey(name)], nick: true });
       }
       return out;
     }).catch(() => { listJob = null; return []; });
+  }
+  // Objects of our lists in a tile (half: its half width in degrees), those centered in it first, then by size: the center
+  // is in the tile, or the tile's center in the object (sizes are the long axis, taken as a circle). No stars.
+  async function inTile(ra, dec, half) {
+    const all = (await lists()).filter(o => !o.nick && o.otype && !/\*$/.test(o.otype) && Math.abs(o.dec - dec) < half + o.size / 120);
+    return all.map(o => {
+      const x = Math.abs(((o.ra - ra + 540) % 360) - 180) * Math.cos(dec * d2r), y = Math.abs(o.dec - dec);
+      return { o, own: x <= half && y <= half, over: sep(o.ra, o.dec, ra, dec) <= o.size / 120 };
+    }).filter(t => t.own || t.over).sort((a, b) => b.own - a.own || b.o.size - a.o.size)
+      .map(({ o }) => o.common && o.common !== o.name ? `${o.name} (${o.common})` : o.name);
   }
   // A whole name in our lists ("M51", "NGC 0253", "Whirlpool Galaxy", also just "whirlpool") -> object or null
   async function listed(text) {
@@ -323,5 +334,5 @@ const Sky = (() => {
       .sort((a, b) => a._sep - b._sep);
   }
 
-  return { fmt, sep, parse, known, listed, resolve, resolveLoose, exact, complete, autocomplete, near, searchBox, cone };
+  return { fmt, sep, parse, known, listed, inTile, resolve, resolveLoose, exact, complete, autocomplete, near, searchBox, cone };
 })();
