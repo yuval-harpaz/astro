@@ -545,3 +545,9 @@ CLUTCH-TARGET-ON,2026-12-23 22:43:54.000,jfq8on020_drc.fits;jfq8on010_drc.fits,f
 CLUTCH-TARGET-OE,2026-12-23 04:09:38.000,ifq8oe040_drz.fits;ifq8oe030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-OB,2026-12-23 04:23:53.000,jfq8ob020_drc.fits;jfq8ob010_drz.fits,f606w;f435w,,skip: no named objects
 CLUTCH-TARGET-NZ,2026-12-23 00:02:30.000,jfq8nz020_drz.fits;jfq8nz010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-OO,2026-12-24 06:23:35.000,jfq8oo020_drc.fits;jfq8oo010_drc.fits,f606w;f435w,,skip: no named objects
+GRW+70,2026-12-24 04:13:29.000,ifvo06030_drc.fits;ifvo060a0_drc.fits;ifvo060c0_drc.fits;ifvo06010_drc.fits;ifvo060b0_drc.fits;ifvo060d0_drc.fits;ifvo06090_drc.fits;ifvo06020_drc.fits;ifvo06070_drc.fits;ifvo06040_drc.fits;ifvo06060_drc.fits;ifvo06080_drc.fits;ifvo06050_drc.fits;ifvo06t4q_drz.fits,f814w;f475w;f218w,,skip: no named objects
+DW1303P4222,2026-12-24 03:53:27.000,jfmy0l010_drc.fits;jfmy0l020_drc.fits,f814w;f606w,,skip: no named objects
+ATHENA,2026-12-23 01:24:58.000,ifu907020_drz.fits;ifu907010_drz.fits,f105w;f814w,,skip: already posted
+CLUTCH-TARGET-NZ,2026-12-23 00:02:30.000,jfq8nz020_drc.fits;jfq8nz010_drz.fits,f606w;f435w,,skip: no named objects
+Z147-20,2026-12-21 18:46:28.000,jf55ak010_drz.fits,f435w,,skip: already posted
