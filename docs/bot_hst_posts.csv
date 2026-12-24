@@ -537,3 +537,11 @@ CLUTCH-TARGET-OG,2026-12-23 10:38:09.000,ifq8og040_drc.fits;ifq8og030_drz.fits,f
 CLUTCH-TARGET-OF,2026-12-23 08:46:57.000,jfq8of020_drc.fits;jfq8of010_drc.fits,f606w;f435w,,skip: no named objects
 CLUTCH-TARGET-ON,2026-12-23 20:39:43.000,ifq8on040_drc.fits;ifq8on030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-OM,2026-12-23 14:13:36.000,ifq8om040_drc.fits;ifq8om030_drz.fits,f098m;f275w,,skip: no named objects
+GRW+70,2026-12-24 04:09:48.000,ifvo06t4q_drz.fits,f300x,,skip: UV only
+DW1303P4222,2026-12-24 03:53:27.000,jfmy0l010_drz.fits;jfmy0l020_drz.fits,f814w;f606w,,skip: no named objects
+CLUTCH-TARGET-OO,2026-12-24 02:20:14.000,ifq8oo040_drc.fits;ifq8oo030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-OO,2026-12-24 01:52:49.000,jfq8oo010_drc.fits,f606w,,skip: no named objects
+CLUTCH-TARGET-ON,2026-12-23 22:43:54.000,jfq8on020_drc.fits;jfq8on010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-OE,2026-12-23 04:09:38.000,ifq8oe040_drz.fits;ifq8oe030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-OB,2026-12-23 04:23:53.000,jfq8ob020_drc.fits;jfq8ob010_drz.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-NZ,2026-12-23 00:02:30.000,jfq8nz020_drz.fits;jfq8nz010_drc.fits,f606w;f435w,,skip: no named objects
