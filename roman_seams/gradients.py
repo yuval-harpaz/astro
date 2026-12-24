@@ -41,9 +41,32 @@ class Maps:
         return np.stack([X, Y, np.ones_like(X)], -1) @ self.aff[i]
 
 
+BIG, SETS = 1 << 62, []  # more than 62 images do not fit in the bits of an int64: BIG + the place of the set of images in SETS
+
+
+def code(images, n):
+    """The set of images of a pixel (numbers below n) as one int64: a bit for each, or with n > 62 a number for the set"""
+    images = sorted(images)
+    if n <= 62 or not images:
+        return sum(1 << i for i in images)
+    if images not in SETS:
+        SETS.append(images)
+    return BIG + SETS.index(images)
+
+
 def bits(k):
     k = int(k)
+    if k >= BIG:
+        return SETS[k - BIG]
     return [i for i in range(k.bit_length()) if k >> i & 1]
+
+
+def having(K, n):
+    """For each image below n: where it is in K (bool array)"""
+    u, inv = np.unique(K, return_inverse=True)
+    sets = [set(bits(k)) for k in u]
+    for i in range(n):
+        yield np.array([i in s for s in sets], bool)[inv].reshape(K.shape)
 
 
 def seams(M, K, S):
@@ -182,9 +205,9 @@ class Fit:
         m = self.m
         E = np.zeros((len(J), m.n + self.nv + self.np))
         for sg, f in (1, 'a'), (-1, 'b'):
-            c = np.array([bin(int(k)).count('1') for k in J[f]])
-            for i in range(m.n):
-                h = np.flatnonzero(J[f] >> i & 1)
+            c = np.array([len(bits(k)) for k in J[f]])
+            for i, h in enumerate(having(J[f], m.n)):
+                h = np.flatnonzero(h)
                 if len(h):
                     E[h, i] += sg / c[h]
                     E[h, m.n + m.visit[i]] += sg / c[h]
@@ -216,8 +239,7 @@ class Fit:
     def map(self, K):
         t = np.zeros(K.shape)
         c = np.zeros(K.shape)
-        for i in range(self.m.n):
-            h = (K >> i & 1) > 0
+        for i, h in enumerate(having(K, self.m.n)):
             if h.any():
                 y, x = np.nonzero(h)
                 t[h] += self.image(i, self.m.uv(i, y, x))

@@ -186,11 +186,16 @@ def read_tile(t, f, detectors=False):
         if t['flip']:
             idx = idx[:, ::-1]
         shares = []
+        where = ndimage.find_objects(idx + 1, max_label=len(bits))  # only the part of the tile with the combination: there may be hundreds
         for k in range(1 if not bits[0] else 0, len(bits)):
-            b = bin_sum(np.where(idx == k, w, 0), t['x0'], t['y0'], f)
+            if where[k] is None:
+                continue
+            sy, sx = where[k]
+            y, x = t['y0'] + sy.start, t['x0'] + sx.start
+            b = bin_sum(np.where(idx[sy, sx] == k, w[sy, sx], 0), x, y, f)
             ys, xs = np.flatnonzero(b.any(1)), np.flatnonzero(b.any(0))
             if len(ys):
-                shares.append((k, ys[0], xs[0], b[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1].copy()))
+                shares.append((k, ys[0] + y // f - t['y0'] // f, xs[0] + x // f - t['x0'] // f, b[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1].copy()))
         det = bits, shares, sky_blocks(data, idx, bits, t)
     return bin_sum(np.where(w > 0, data, 0) * w, t['x0'], t['y0'], f), sw, det
 
@@ -628,8 +633,6 @@ def make_gradient(paths, max_mp=SCREENS, block=None, workers=2):
     images = {i for t in tiles for i in t['images'] or ()}
     if not all(t['images'] for t in tiles):
         raise GradientError('the files do not list their detector images')
-    if len(images) > 62:  # a bit for each in an int64
-        raise GradientError(f'{len(images)} detector images, 62 at most: choose fewer tiles (exp)')
     f, X, Y, NX, NY = grid(tiles, max_mp, block)
 
     def one(t):

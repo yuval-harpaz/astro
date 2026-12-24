@@ -7,6 +7,7 @@ from glob import glob
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import roman_plot as rp
+from roman_seams.gradients import code
 warnings.simplefilter('ignore', RuntimeWarning)
 D, W, B = '/media/yuval/PNY/Roman/antennae/', '/media/yuval/PNY/Roman/work/', 8
 
@@ -51,7 +52,7 @@ def maps(T, R, say=print):
     for t, (m, c, s, bits, x, y) in zip(T, R):
         lev, v = dict(zip(t['images'], t['levels'])), vis.index(t['visit'])
         m = m + np.array([np.mean([lev[i] for i in b]) if b else 0 for b in bits], np.float32)[c]
-        c = np.array([sum(1 << num[i] for i in b) for b in bits], np.int64)[c]
+        c = np.array([code([num[i] for i in b], n) for b in bits], np.int64)[c]
         at = np.s_[v, y - y0:y - y0 + m.shape[0], x - x0:x - x0 + m.shape[1]]
         f = ~np.isfinite(M[at]) & np.isfinite(m)
         both = np.isfinite(M[at]) & np.isfinite(m)

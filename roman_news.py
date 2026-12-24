@@ -79,7 +79,7 @@ COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'f
 # downloads only), empty for S3; mast_visits: visits of the card (v09001001001001;...) that S3 lacks so far, same consequences;
 # objects: the largest named objects in the tiles, for the card's title (NGC 1316 (Fornax A);NGC 1317)
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
-LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic', 'reply']
+LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic', 'reply', 'objects']  # objects: only for roman_ngc.py's posts of older data
 TFMT = '%Y-%m-%d %H:%M'
 
 
@@ -1126,7 +1126,7 @@ def with_names(text, names):
 
 def read_log():
     if os.path.isfile(LOG):
-        return pd.read_csv(LOG, dtype=str, keep_default_na=False)
+        return pd.read_csv(LOG, dtype=str, keep_default_na=False).reindex(columns=LOG_COLUMNS, fill_value='')
     return pd.DataFrame(columns=LOG_COLUMNS)
 
 
@@ -1170,7 +1170,8 @@ def run_bot(csv, previews):
         return
     lg = read_log()
     # done: announced, or failed 3 times
-    tries = lg.groupby(['proposal_id', 'title', 'target', 'field'])['announce'].agg(list).to_dict() if len(lg) else {}
+    news = lg[lg['objects'] == '']  # not the posts of older data (roman_ngc.py)
+    tries = news.groupby(['proposal_id', 'title', 'target', 'field'])['announce'].agg(list).to_dict() if len(news) else {}
     done = {k for k, a in tries.items() if len(a) >= 3 or any(x.startswith('http') for x in a)}
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     cand = csv[(csv['level'].astype(int) == 3) & (csv['calib'].astype(int) == 0)]
@@ -1182,7 +1183,7 @@ def run_bot(csv, previews):
     client = None
     for _, row in cand.sort_values('last_release', ascending=False).head(MAX_POSTS).iterrows():
         rec = {'proposal_id': row['proposal_id'], 'title': row['title'], 'target': row['target'], 'field': row['field'],
-               'release': row['last_release'], 'announce': '', 'mosaic': '', 'reply': ''}
+               'release': row['last_release'], 'announce': '', 'mosaic': '', 'reply': '', 'objects': ''}
         try:
             client = client or bsky()
             objs = objects_near(row)
