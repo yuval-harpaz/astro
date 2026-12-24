@@ -59,6 +59,7 @@ THUMBS = 8
 MAX_TILES = int(os.environ.get('ROMAN_MAX_TILES', 25))  # per filter, nearest the center
 MAX_MAST_FILES = 27  # a mosaic on GitHub, files only on MAST: after ~20 (2 GB) MAST gets very slow there, 4 minutes a file
 MAX_SIDE = 3000  # mosaic pixels
+LEDA_MIN = 0.5  # arcmin: a mosaic is centered on a LEDA galaxy from this size, when the field has no NGC / IC object of 1' or more
 MOSAIC_MINUTES = 45  # a mosaic slower than this is given up (GitHub stops the whole job after 120)
 MAX_VISITS = 3  # visits of a tile position averaged in a mosaic
 PIXEL = 0.055  # arcsec, of the coadds
@@ -778,28 +779,79 @@ def rgb_filters(filts):
     return filts
 
 
-def choose_tiles(tiles, most=MAX_TILES):
-    """tiles: DataFrame obs_id, ra, dec of one card's level-3 data. -> {filter: [obs_id]}, projection regions, block factor.
-    The same sky positions in each of the (at most 3) filters: `most` of those that all the filters have, around the
-    position nearest the middle of the card with (nearly) the most of them close by. A large field takes many visits, each a
-    patch of its own: a position gets the tiles of all its visits (up to MAX_VISITS), averaged, as one may cover only a corner."""
+def card_tiles(tiles):
+    """tiles: DataFrame obs_id, ra, dec of one card's level-3 data. -> the tiles in its (at most 3) mosaic filters, only at sky
+    positions that all these filters have (if there are any), with visit, region, cell, filt and pos."""
     c = tiles['obs_id'].map(cell_of)
     t = tiles[c.notna()].assign(visit=c.str[0], region=c.str[1], cell=[x[1:4] for x in c.dropna()], filt=c.str[4]).dropna(subset=['ra', 'dec'])
-    x = (t['ra'] - t['ra'].iloc[0] + 180) % 360 - 180  # no jump at RA 0
-    t = t.assign(x=(x - x.median()) * np.cos(np.radians(t['dec'].median())), y=t['dec'] - t['dec'].median(),
-                 pos=t['ra'].round(3).astype(str) + ' ' + t['dec'].round(3).astype(str))  # both pipelines' names of a tile
+    t = t.assign(pos=t['ra'].round(3).astype(str) + ' ' + t['dec'].round(3).astype(str))  # both pipelines' names of a tile
     filts = rgb_filters(t['filt'].unique())
     t = t[t['filt'].isin(filts)]
     n = t.groupby('pos')['filt'].nunique()
     if (n == len(filts)).any():
         t = t[t['pos'].isin(n.index[n == len(filts)])]
+    return t
+
+
+def main_object(tiles):
+    """The object to center a card's mosaic on: the largest of OpenNGC (from 1 arcmin), else the largest LEDA galaxy (from
+    LEDA_MIN), with its center in one of the tiles. -> (label, ra, dec) or None."""
+    sys.path.insert(0, HERE)
+    import catalogs
+    t = card_tiles(tiles).drop_duplicates('pos')
+    if not len(t):
+        return None
+    ra, dec = t['ra'].to_numpy(float), t['dec'].to_numpy(float)
+    ra0, dec0 = (ra[0] + np.median((ra - ra[0] + 180) % 360 - 180)) % 360, np.median(dec)
+    half = 1.4 * TILE_STEP * PIXEL / 7200  # to the corners of a tile: the Tarantula's center is where four tiles meet
+
+    def largest(df, smallest):
+        df = df.assign(size=pd.to_numeric(df['size'], errors='coerce'))
+        df = df[(df['size'] >= smallest) & ~df['otype'].isin(NOT_NAMED)].sort_values('size', ascending=False, kind='stable')
+        for _, o in df.iterrows():
+            if (np.hypot(((ra - o['ra'] + 180) % 360 - 180) * np.cos(np.radians(o['dec'])), dec - o['dec']) < half).any():
+                return full_name(catalogs.short_label(o['label'], o['ids'])), float(o['ra']), float(o['dec'])
+    rad = np.hypot(((ra - ra0 + 180) % 360 - 180) * np.cos(np.radians(dec0)), dec - dec0).max() + half
+    found = largest(catalogs.openngc(ra0, dec0, rad), 1)
+    if not found:
+        try:
+            found = largest(catalogs.leda(ra0, dec0, min(rad, 1.5)), LEDA_MIN)
+        except Exception as e:
+            log(f'LEDA failed, mosaic at the middle of the field: {e}')
+    return found
+
+
+def choose_tiles(tiles, most=MAX_TILES, at=None):
+    """tiles: DataFrame obs_id, ra, dec of one card's level-3 data. -> {filter: [obs_id]}, projection regions, block factor.
+    The same sky positions in each of the (at most 3) filters: a square of `most` (25, 16, 9, 4, 1), the one nearest to `at`
+    (ra, dec; None: the middle of the card) of those with (nearly) all their tiles. A large field takes many visits, each a
+    patch of its own: a position gets the tiles of all its visits (up to MAX_VISITS), averaged, as one may cover only a corner."""
+    t = card_tiles(tiles)
+    x = (t['ra'] - t['ra'].iloc[0] + 180) % 360 - 180  # no jump at RA 0
+    ra0, dec0 = t['ra'].iloc[0] + x.median(), t['dec'].median()
+    cos, step = np.cos(np.radians(dec0)), TILE_STEP * PIXEL / 3600
+    t = t.assign(x=((t['ra'] - ra0 + 180) % 360 - 180) * cos, y=t['dec'] - dec0)
     p = t.groupby('pos')[['x', 'y']].first()
     xy = p.to_numpy(float)
-    half = (np.sqrt(most) / 2 + 0.1) * TILE_STEP * PIXEL / 3600  # degrees: a square of `most`
-    near = np.array([min((np.abs(xy - q).max(1) < half).sum(), most) for q in xy])  # capped: regions overlap
-    good = np.nonzero(near >= 0.9 * near.max())[0]
-    mid = xy[good[np.argmin(np.hypot(*xy[good].T))]]
-    p = p.assign(d=np.abs(xy - mid).max(1) + 1e-3 * np.hypot(*(xy - mid).T)).sort_values('d').head(most)  # a square block
+    goal = np.zeros(2) if at is None else np.array([((at[0] - ra0 + 180) % 360 - 180) * cos, at[1] - dec0])
+    # far from its reference point a region's grid is turned on the sky: the angle, from the neighbours near the goal
+    close = xy[np.hypot(*(xy - goal).T).argsort()[:49]]
+    d = (close[:, None] - close[None]).reshape(-1, 2)
+    d = d[np.abs(np.hypot(*d.T) / step - 1) < 0.1]
+    turn = np.angle(np.exp(4j * np.arctan2(d[:, 1], d[:, 0])).sum()) / 4 if len(d) else 0
+    rot = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+    uv, goal = xy @ rot, goal @ rot  # along the rows and columns of the tiles
+    side = round(np.sqrt(most))
+    # the center of a square of an even side is the corner of a tile
+    mids = uv if side % 2 else np.concatenate([uv + step / 2 * np.array(q) for q in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
+    if at is not None:  # squares with the object in them
+        inside = np.abs(mids - goal).max(1) < step * side / 2
+        mids = mids[inside] if inside.any() else mids
+    near = np.array([min((np.abs(uv - q).max(1) < side / 2 * step).sum(), most) for q in mids])  # capped: regions overlap
+    good = mids[near >= 0.9 * near.max()]
+    mid = good[np.argmin(np.hypot(*(good - goal).T))]
+    d = np.abs(uv - mid).max(1)
+    p = p.assign(d=d + 1e-3 * np.hypot(*(uv - mid).T))[d < side / 2 * step].sort_values('d').head(most)
     used = t[t['pos'].isin(p.index)].sort_values('visit', ascending=False)
     out = {f: list(g.groupby('pos').head(MAX_VISITS)['obs_id']) for f, g in used.groupby('filt')}
     span_px = max(np.ptp(used['x']), np.ptp(used['y'])) * 3600 / PIXEL + TILE_STEP + 200
@@ -807,12 +859,12 @@ def choose_tiles(tiles, most=MAX_TILES):
     return out, '+'.join(used['region'].value_counts().index), f
 
 
-def choose_affordable(tiles, row):
+def choose_affordable(tiles, row, at=None):
     """choose_tiles; on GitHub a smaller square when more than MAX_MAST_FILES of its files are only on MAST."""
     for most in (MAX_TILES, 16, 9, 4, 1):
         if most > MAX_TILES:
             continue
-        by, region, f = choose_tiles(tiles, most)
+        by, region, f = choose_tiles(tiles, most, at)
         n = sum(file_url(o, '', row).startswith(MAST_FILE) for obs in by.values() for o in obs)
         if n <= MAX_MAST_FILES or os.environ.get('GITHUB_ACTIONS') != 'true':
             break
@@ -912,13 +964,13 @@ def region_mosaic(obs_ids, f, row=None):
     return img, w, mb
 
 
-def color_image(row, tiles):
-    """Color mosaic of a csv row's program. tiles: DataFrame obs_id, ra, dec (level 3). -> uint8 RGB (top row first),
+def color_image(row, tiles, at=None):
+    """Color mosaic of a csv row's program. tiles: DataFrame obs_id, ra, dec (level 3). at: (ra, dec) to center on. -> uint8 RGB (top row first),
     filters (R, G, B), tile positions per filter, arcsec per pixel, labels, center."""
     sys.path.insert(0, HERE)
     import hst_bot as hb
     cl = hb.cl
-    by, region, f = choose_affordable(tiles, row)
+    by, region, f = choose_affordable(tiles, row, at)
     filts = rgb_filters(by)
     log(f'mosaic: region(s) {region}, filters {filts}, tiles {[len(by[k]) for k in filts]}, block {f}')
     cl.clear()
@@ -1215,14 +1267,17 @@ def make_mosaic(row):
     """-> jpg path, image size, text, alt."""
     sys.path.insert(0, HERE)
     import hst_bot as hb
-    img, filts, n, scale, labels, (ra, dec) = color_image(row, tiles_of(row))
+    tiles = tiles_of(row)
+    main = main_object(tiles)
+    log(f'mosaic centered on {main[0] if main else "the middle of the field"}')
+    img, filts, n, scale, labels, (ra, dec) = color_image(row, tiles, main and main[1:])
     row = {**dict(row), 'ra': ra, 'dec': dec}  # of the mosaic: the names and the coordinates in the text
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, re.sub(r'[^\w.+-]', '_', f"{row['proposal_id']}_{row['field']}_{'_'.join(filts)}.jpg"))
     size = hb.save_jpg(img, path)
     kind = 'RGB filters' if len(filts) > 1 else 'Filter'
     tiles = max(n.values())
-    names = objects_near(row, labels)
+    names = objects_near(row, labels) or ([main[0]] if main else [])
     text = with_names(lambda names: f"\U0001F916 Color mosaic of #Roman data: {where(row, names)}. {row['title']}, stitched from {tiles} level-3 tiles"
                       f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
                       f"{CREDIT}\nMore on the news page.", names)
