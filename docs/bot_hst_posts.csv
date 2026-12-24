@@ -535,3 +535,5 @@ CLUTCH-TARGET-OM,2026-12-23 17:45:15.000,jfq8om020_drc.fits;jfq8om010_drc.fits,f
 CLUTCH-TARGET-OG,2026-12-23 12:32:41.000,jfq8og020_drc.fits;jfq8og010_drc.fits,f606w;f435w,,skip: no named objects
 CLUTCH-TARGET-OG,2026-12-23 10:38:09.000,ifq8og040_drc.fits;ifq8og030_drz.fits,f098m;f275w,,skip: no named objects
 CLUTCH-TARGET-OF,2026-12-23 08:46:57.000,jfq8of020_drc.fits;jfq8of010_drc.fits,f606w;f435w,,skip: no named objects
+CLUTCH-TARGET-ON,2026-12-23 20:39:43.000,ifq8on040_drc.fits;ifq8on030_drz.fits,f098m;f275w,,skip: no named objects
+CLUTCH-TARGET-OM,2026-12-23 14:13:36.000,ifq8om040_drc.fits;ifq8om030_drz.fits,f098m;f275w,,skip: no named objects
