@@ -1,4 +1,5 @@
 release_date,collected_from,collected_to,NGC,target_name,filters,jpeg,proposal,title,obsid,posted,target_classification
+2026-12-22,2026-12-22 00:22:58.193,2026-12-22 14:16:42.136,598,M-33-South,770,mast:JWST/product/jw09622-o011_t007_miri_f770w_i2d.jpg,9622,A Complete Mapping of Stellar Evolution and the Interstellar Medium across M33,456396953,not yet,
 2026-12-24,2025-12-24 10:26:49.432,2025-12-24 10:46:51.976,0,3C66B, 70 444,mast:JWST/product/jw09226-o002_t002_nircam_clear-f070w_i2d.jpg,9226,A legacy epoch for Hubbles optical jets: a reference for the future,368834994,not yet,Galaxy; Active galactic nuclei; Galaxy jets
 2026-12-24,2025-12-24 11:29:39.477,2025-12-24 11:49:42.021,0,3C78, 70 444,mast:JWST/product/jw09226-o003_t003_nircam_clear-f070w_i2d.jpg,9226,A legacy epoch for Hubbles optical jets: a reference for the future,368835018,not yet,Galaxy; Active galactic nuclei; Galaxy jets
 2026-12-22,2026-12-20 23:23:51.718,2026-12-21 17:33:43.337,598,M-33-Mortar4, 90 150 212 360 430 444,mast:JWST/product/jw09622-o009_t004_nircam_clear-f090w_i2d.jpg,9622,A Complete Mapping of Stellar Evolution and the Interstellar Medium across M33,456292041,not yet,
