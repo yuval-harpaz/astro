@@ -561,3 +561,5 @@ CLUTCH-TARGET-OP,2026-12-24 17:07:06.000,ifq8op040_drc.fits;ifq8op030_drz.fits,f
 J0140+234,2026-12-24 20:46:42.000,ifpz02030_drc.fits;ifpz02020_drc.fits;ifpz02010_drz.fits,f160w;f689m,,skip: no named objects
 GRW+70,2026-12-24 04:13:29.000,ifvo06030_drc.fits;ifvo060a0_drc.fits;ifvo060c0_drc.fits;ifvo06010_drc.fits;ifvo060b0_drc.fits;ifvo060d0_drc.fits;ifvo06090_drc.fits;ifvo06020_drc.fits;ifvo06070_drc.fits;ifvo06040_drc.fits;ifvo06060_drz.fits;ifvo06080_drc.fits;ifvo06050_drc.fits;ifvo06t4q_drz.fits,f814w;f475w;f218w,,skip: no named objects
 CLUTCH-TARGET-OF,2026-12-23 08:46:57.000,jfq8of020_drc.fits;jfq8of010_drz.fits,f606w;f435w,,skip: no named objects
+PICTORA-WEST-POL,2026-12-25 11:18:09.000,jff901030_drz.fits;jff901010_drz.fits;jff901020_drz.fits,f606w,,skip: no named objects
+ESO-348-9,2026-12-25 11:11:21.000,jfob1r010_drc.fits,f814w,ESO 348-9,https://bsky.app/profile/astrobothst.bsky.social/post/3n5imlbm4xb2f
