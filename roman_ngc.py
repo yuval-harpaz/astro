@@ -49,6 +49,7 @@ CIRCLE_SIDE = 1000  # pixels, the picture of the reply
 CLUSTERS = ('OpC', 'GlC')  # stars all over: no gradients by detector, matched with planes
 NEBULOUS = ('M 42', 'NGC 1977', 'NGC 1980', 'NGC 1981', 'NGC 3293', 'NGC 3324')  # listed as clusters, but in nebulae
 MOST_FILES = 50  # per filter: in memory at the same time, about 150 MB each
+SEEN = 0.4  # least part of an object with data: tiles may be mostly empty
 HOLE = 400  # pixels of the mosaic: larger gaps in the data are left black
 COLUMNS = ['name', 'objects', 'otype', 'size', 'ra', 'dec', 'side', 'filters', 'proposal_id', 'title', 'target', 'field',
            'released', 'files', 'tiles', 'image', 'width', 'height', 'text', 'alt', 'status', 'made', 'minutes', 'post', 'reply', 'note', 'tries', 'posted', 'post_tries']
@@ -323,6 +324,17 @@ def clean_image(p, row, folder, match, objs):
     return rgb, filts[::-1], scale, marks
 
 
+def covered(rgb, marks):
+    """How much of each object's circle has data in the picture -> {label: 0 to 1}"""
+    data = ndimage.maximum_filter(rgb.max(2), 9) > 0  # the sky may be black, but not without any light around
+    y, x = np.ogrid[:rgb.shape[0], :rgb.shape[1]]
+    out = {}
+    for label, cx, cy, rad in marks:
+        c = max(int(np.pi * max(rad, 8) ** 2), 1)  # the whole circle, also what is outside the picture
+        out[label] = float((data & ((x - cx) ** 2 + (y - cy) ** 2 < max(rad, 8) ** 2)).sum() / c)
+    return out
+
+
 def bot_image(row, p, side, at, objs):
     """The bot's mosaic, without labels -> as clean_image"""
     import hst_bot as hb
@@ -335,13 +347,17 @@ def bot_image(row, p, side, at, objs):
     def draw(img, labels):
         kept.update(labels=labels, height=img.shape[0])
         return img
-    old = hb.named_objects, hb.select_labels, hb.draw_labels
-    hb.named_objects, hb.select_labels, hb.draw_labels = named, lambda labels, _: labels, draw
+
+    def frame(ref, labels):  # also those in a gap of the data
+        x, y = cl.grid(ref)[1].world_to_pixel_values(labels['ra'].to_numpy(float), labels['dec'].to_numpy(float))
+        return labels.assign(x=x, y=y)
+    old = hb.named_objects, hb.select_labels, hb.draw_labels, hb.frame_labels
+    hb.named_objects, hb.select_labels, hb.draw_labels, hb.frame_labels = named, lambda labels, _: labels, draw, frame
     rn.MAX_TILES = side * side
     try:
         img, filts, _, scale, _, _ = rn.color_image(row, p[['obs_id', 'ra', 'dec']], at)
     finally:
-        hb.named_objects, hb.select_labels, hb.draw_labels = old
+        hb.named_objects, hb.select_labels, hb.draw_labels, hb.frame_labels = old
     size = {o[0]: o[3] for o in objs}
     marks = [(q['label'], q['x'], kept['height'] - 1 - q['y'], size[q['label']] * 30 / scale) for _, q in kept['labels'].iterrows()] if kept else []
     return img, filts, scale, marks
@@ -398,6 +414,15 @@ def make(r, t, csv):
         rgb, filts, scale, marks = bot_image(row, p, side, (ra, dec), objs)
         note = (note + "; the bot's method: two projection regions").strip('; ')
     tiles = p.groupby('filt')['pos'].nunique().max()
+    seen = covered(rgb, marks)
+    print('of each circle with data:', {k: round(v, 2) for k, v in seen.items()}, flush=True)
+    hidden = seen.get(name, 0) < SEEN and float(r['size']) < side * STEP * 60  # larger than the picture: always in part
+    if hidden:
+        note = (note + f'; only {seen.get(name, 0):.0%} of it is in the data').strip('; ')
+    else:  # neighbours without data are not named
+        names = [n for n in names if n.split(' (')[0] == name or seen.get(n.split(' (')[0], 0) >= SEEN]
+        r = {**r, 'objects': ';'.join(names)}
+        marks = [m for m in marks if m[0] == name or seen[m[0]] >= SEEN]
     small, jpg = rp.bsky_jpg(rgb[::-1])
     h, w = small.shape[:2]
     scale *= rgb.shape[1] / w
@@ -410,7 +435,7 @@ def make(r, t, csv):
           f"{released(r)}, program {r['proposal_id'].replace(';', ', ')} ({r['title']}). Automatic processing."
     os.sync()
     shutil.rmtree(rn.OUT, ignore_errors=True)  # only now: a run that stopped goes on from what is there
-    update(name, status='made', image=image, width=w, height=h, text=text, alt=alt, tiles=tiles, files=len(p), filters=';'.join(filts),
+    update(name, status='held' if hidden else 'made', objects=r['objects'], image=image, width=w, height=h, text=text, alt=alt, tiles=tiles, files=len(p), filters=';'.join(filts),
            made=dt.datetime.now().strftime(rn.TFMT), minutes=round((time.time() - t0) / 60, 1), note=note)
 
 
