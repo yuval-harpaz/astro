@@ -574,3 +574,9 @@ CLUTCH-TARGET-OQ,2026-12-25 23:00:04.000,ifq8oq040_drc.fits;ifq8oq030_drz.fits,f
 J0140+234,2026-12-24 20:46:42.000,ifpz02030_drc.fits;ifpz02020_drz.fits;ifpz02010_drz.fits,f160w;f689m,,skip: no named objects
 CLUTCH-TARGET-OQ,2026-12-25 23:28:31.000,jfq8oq010_drz.fits,f606w,,skip: no named objects
 GRW+70,2026-12-24 04:13:29.000,ifvo06030_drc.fits;ifvo060a0_drc.fits;ifvo060c0_drc.fits;ifvo06010_drc.fits;ifvo060b0_drz.fits;ifvo060d0_drc.fits;ifvo06090_drc.fits;ifvo06020_drc.fits;ifvo06070_drc.fits;ifvo06040_drz.fits;ifvo06060_drc.fits;ifvo06080_drc.fits;ifvo06050_drz.fits;ifvo06t4q_drz.fits,f814w;f475w;f218w,,skip: no named objects
+W1935-1546,2026-12-26 11:58:25.000,iffm04010_drz.fits,f125w,,skip: no named objects
+SN2022AAWB,2026-12-26 08:10:27.000,ifol02010_drc.fits,f775w,,https://bsky.app/profile/astrobothst.bsky.social/post/3n5l4wmfzsv2g
+CLUTCH-TARGET-OO,2026-12-24 06:23:35.000,jfq8oo020_drc.fits;jfq8oo010_drz.fits,f606w;f435w,,skip: no named objects
+GRW+70,2026-12-24 04:13:29.000,ifvo06030_drc.fits;ifvo060a0_drc.fits;ifvo060c0_drc.fits;ifvo06010_drc.fits;ifvo060b0_drc.fits;ifvo060d0_drc.fits;ifvo06090_drc.fits;ifvo06070_drc.fits;ifvo06020_drc.fits;ifvo06040_drc.fits;ifvo06060_drc.fits;ifvo06080_drz.fits;ifvo06050_drc.fits;ifvo06t4q_drz.fits,f814w;f475w;f218w,,skip: no named objects
+LEDA-166193,2026-12-23 18:11:09.000,jfob1m010_drc.fits;jfob1m020_drz.fits,f814w;f606w,,skip: already posted
+CLUTCH-TARGET-OM,2026-12-23 17:45:15.000,jfq8om020_drc.fits;jfq8om010_drz.fits,f606w;f435w,,skip: no named objects
