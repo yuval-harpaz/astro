@@ -1110,9 +1110,10 @@ def objects_near(row, labels=()):
 
 
 def where(row, names):
-    """Start of a post: the objects and the center, so that posts of one program differ and can be found."""
-    pos = f"RA {float(row['ra']):.3f}, Dec {float(row['dec']):+.3f}"
-    return f'{names} at {pos}' if names else pos
+    """Start of a post: the objects and the center, so that posts of one program differ and can be found. The coordinates (RA Dec,
+    degrees) are numbers only and on a line of their own, for copying."""
+    pos = f"{float(row['ra']):.3f} {float(row['dec']):+.3f}"
+    return f'{names}\n{pos}' if names else pos
 
 
 def with_names(text, names):
@@ -1157,7 +1158,7 @@ def small_enough(img, limit=1900000):
 
 def announce_text(row, objs):
     filt = ', '.join(x.lower() for x in str(row['filters']).split(';'))
-    return with_names(lambda names: f"\U0001F52D New #Roman data: {where(row, names)}. {row['title']}, program {row['proposal_id']}, PI {row['pi']}. "
+    return with_names(lambda names: f"\U0001F52D New #Roman data: {where(row, names)}\n{row['title']}, program {row['proposal_id']}, PI {row['pi']}. "
                       f"{row['positions'] or row['files']} level-3 tiles, filters {filt}. {CREDIT}\nTake a look at the news page.", objs)
 
 
@@ -1279,7 +1280,7 @@ def make_mosaic(row):
     kind = 'RGB filters' if len(filts) > 1 else 'Filter'
     tiles = max(n.values())
     names = objects_near(row, labels) or ([main[0]] if main else [])
-    text = with_names(lambda names: f"\U0001F916 Color mosaic of #Roman data: {where(row, names)}. {row['title']}, stitched from {tiles} level-3 tiles"
+    text = with_names(lambda names: f"\U0001F916 Color mosaic of #Roman data: {where(row, names)}\n{row['title']}, stitched from {tiles} level-3 tiles"
                       f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
                       f"{CREDIT}\nMore on the news page.", names)
     alt = f"Roman color mosaic{' of ' + ', '.join(names) if names else ''}, program {row['proposal_id']} ({row['title']}), filters {', '.join(filts)}" + \

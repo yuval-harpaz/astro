@@ -49,10 +49,13 @@ CIRCLE_SIDE = 1000  # pixels, the picture of the reply
 CLUSTERS = ('OpC', 'GlC')  # stars all over: no gradients by detector, matched with planes
 NEBULOUS = ('M 42', 'NGC 1977', 'NGC 1980', 'NGC 1981', 'NGC 3293', 'NGC 3324')  # listed as clusters, but in nebulae
 MOST_FILES = 50  # per filter: in memory at the same time, about 150 MB each
+MOST_VISITS = 8  # files of a tile and filter, when it takes so many to fill it
+LOOK = 60  # visits of a program whose thumbnails are compared, per tile and filter
 SEEN = 0.4  # least part of an object with data: tiles may be mostly empty
 HOLE = 400  # pixels of the mosaic: larger gaps in the data are left black
 COLUMNS = ['name', 'objects', 'otype', 'size', 'ra', 'dec', 'side', 'filters', 'proposal_id', 'title', 'target', 'field',
-           'released', 'files', 'tiles', 'image', 'width', 'height', 'text', 'alt', 'status', 'made', 'minutes', 'post', 'reply', 'note', 'tries', 'posted', 'post_tries']
+           'released', 'files', 'tiles', 'image', 'width', 'height', 'text', 'alt', 'status', 'made', 'minutes', 'post', 'reply', 'note', 'tries', 'posted', 'post_tries', 'fix_of']
+# fix_of: the post with a faulty picture; the new one goes under it, as a reply; 'held' until it was looked at (then: made)
 TRIES = 4  # starts of a picture, stops of the computer included; and of a post
 REMOTE = 'origin'  # the posts list is pushed there
 
@@ -108,10 +111,10 @@ def bot_lists(csv):
     return set(csv[new | [k in done for k in zip(csv['proposal_id'], csv['title'], csv['target'], csv['field'])]]['tiles']) - {''}
 
 
-def picture_tiles(t, ra, dec, side):
+def picture_tiles(t, ra, dec, side, visits=rn.MAX_VISITS):
     """The files for a picture of side x side tiles: around the position, at most 3 filters (that cover it about equally),
-    at each tile up to MAX_VISITS files, all of the newest pipeline version there (the sky level differs between versions: a mix
-    makes squares)."""
+    at each tile the newest files, up to `visits`, all of the newest pipeline version there (the sky level differs between versions:
+    a mix makes squares)."""
     x, y = offsets(t['ra'], t['dec'], ra, dec)
     near = t[(x.abs() < (side / 2 + 1) * STEP) & (y.abs() < (side / 2 + 1) * STEP)]
     x, y = offsets(near['ra'], near['dec'], ra, dec)
@@ -120,13 +123,62 @@ def picture_tiles(t, ra, dec, side):
         return near.iloc[:0]
     near = near[near['filt'].isin(rn.rgb_filters(list(n.index[n >= 0.8 * n.max()])))]
     near = near[near['v'] == near.groupby('pos')['v'].transform('max')]
-    near = near.sort_values('visit', ascending=False).groupby(['filt', 'pos']).head(rn.MAX_VISITS)
-    old, rn.MAX_TILES = rn.MAX_TILES, side * side
+    near = near.sort_values('visit', ascending=False).groupby(['filt', 'pos']).head(visits)
+    old = rn.MAX_TILES, rn.MAX_VISITS
+    rn.MAX_TILES, rn.MAX_VISITS = side * side, visits
     try:
         by, _, _ = rn.choose_tiles(near, side * side, (ra, dec))
     finally:
-        rn.MAX_TILES = old
+        rn.MAX_TILES, rn.MAX_VISITS = old
     return near[near['obs_id'].isin([o for obs in by.values() for o in obs])]
+
+
+def thumb_data(o, row):
+    """Where a file has data, from its thumbnail (256 x 256; white: none). None without a thumbnail."""
+    from PIL import Image
+    for wait in (2, 10, None):
+        try:
+            with rn.OPENER.open(rn.file_url(o, 'thumb.png', row), timeout=60) as f:
+                a = np.asarray(Image.open(io.BytesIO(f.read())).convert('RGB'))
+            return ~ndimage.binary_opening((a == 255).all(2), np.ones((3, 3)))  # single white pixels are stars
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+        except OSError:
+            pass
+        if wait:
+            time.sleep(wait)
+    return None
+
+
+def filling_files(p, row):
+    """Of all the files at each tile and filter, those that fill it together. The newest ones may all have the same corner of the
+    tile. At least MAX_VISITS, more (up to MOST_VISITS) while each adds 1% of the tile."""
+    prog = p['obs_id'].str[:6]
+    n = p.groupby(['filt', 'pos', prog])['obs_id'].transform('size')
+    i = p.groupby(['filt', 'pos', prog]).cumcount()
+    p = p[(n <= LOOK) | ((i * LOOK // n) != ((i - 1) * LOOK // n))]  # evenly over the visits
+    size = p.groupby(['filt', 'pos'])['obs_id'].transform('size')
+    look = p.loc[size > rn.MAX_VISITS, 'obs_id']
+    with ThreadPoolExecutor(16) as ex:
+        data = dict(zip(look, ex.map(lambda o: thumb_data(o, row), look)))
+    keep = []
+    for (f, pos), g in p.groupby(['filt', 'pos'], sort=False):
+        left = {o: data[o] for o in g['obs_id'] if data.get(o) is not None}
+        if len(g) <= rn.MAX_VISITS or not left:
+            keep += [(o, 1 / (i + 1)) for i, o in enumerate(g['obs_id'].head(rn.MAX_VISITS))]
+            continue
+        full, k = np.zeros((256, 256), bool), 0
+        while left and k < MOST_VISITS:
+            o = max(left, key=lambda o: ((left[o] & ~full).sum(), left[o].sum()))
+            adds = (left[o] & ~full).mean()
+            if k >= rn.MAX_VISITS and adds < 0.01:
+                break
+            full |= left.pop(o)
+            keep.append((o, adds))
+            k += 1
+        print(f'{f} {pos}: {k} of {len(g)} files, {full.mean():.0%} of the tile', flush=True)
+    return p.set_index('obs_id').loc[[o for o, _ in keep]].reset_index().assign(adds=[a for _, a in keep])
 
 
 def fitting_side(t, o):
@@ -353,11 +405,12 @@ def bot_image(row, p, side, at, objs):
         return labels.assign(x=x, y=y)
     old = hb.named_objects, hb.select_labels, hb.draw_labels, hb.frame_labels
     hb.named_objects, hb.select_labels, hb.draw_labels, hb.frame_labels = named, lambda labels, _: labels, draw, frame
-    rn.MAX_TILES = side * side
+    visits, rn.MAX_VISITS, rn.MAX_TILES = rn.MAX_VISITS, MOST_VISITS, side * side
     try:
         img, filts, _, scale, _, _ = rn.color_image(row, p[['obs_id', 'ra', 'dec']], at)
     finally:
         hb.named_objects, hb.select_labels, hb.draw_labels, hb.frame_labels = old
+        rn.MAX_VISITS = visits
     size = {o[0]: o[3] for o in objs}
     marks = [(q['label'], q['x'], kept['height'] - 1 - q['y'], size[q['label']] * 30 / scale) for _, q in kept['labels'].iterrows()] if kept else []
     return img, filts, scale, marks
@@ -369,8 +422,12 @@ def post_text(r, csv=None):
     names, filts, progs = r['objects'].split(';'), r['filters'].split(';'), r['proposal_id'].split(';')
     pis = [next((x for x in csv.loc[csv['proposal_id'] == i, 'pi'] if x.strip() and x != 'nan'), '') for i in progs]  # MAST does not tell all
     prog = '; '.join(f"{i}, PI {pi}" if pi else i for i, pi in zip(progs, pis))
+    if r['fix_of']:
+        text = rn.with_names(lambda some: f"\U0001F916 A fuller #Roman picture of {some or names[0]}: the first one missed visits that cover its black areas.\n"
+                             f"{float(r['ra']):.3f} {float(r['dec']):+.3f}\n{'RGB filters' if len(filts) > 1 else 'Filter'}: {', '.join(filts)}. {rn.CREDIT}", names)
+        return text
     text = rn.with_names(lambda some: f"\U0001F916 {'Again, now whole. ' if names[0] in AGAIN else ''}From the #Roman archive, not new data ({released(r)}): "
-                         f"{some or names[0]} at RA {float(r['ra']):.3f}, Dec {float(r['dec']):+.3f}. {'RGB filters' if len(filts) > 1 else 'Filter'}: {', '.join(filts)}. "
+                         f"{some or names[0]}\n{float(r['ra']):.3f} {float(r['dec']):+.3f}\n{'RGB filters' if len(filts) > 1 else 'Filter'}: {', '.join(filts)}. "
                          f"Program{'s' if len(progs) > 1 else ''} {prog}. {rn.CREDIT}", names)
     if not text.endswith(rn.CREDIT) or len(text) > rn.BSKY_LIMIT:
         raise ValueError(f'the text is too long, the credit would be cut: {text}')
@@ -383,11 +440,12 @@ def make(r, t, csv):
     import roman_plot as rp
     t0, name, side = time.time(), r['name'], int(r['side'])
     ra, dec = float(r['ra']), float(r['dec'])
-    p = picture_tiles(t, ra, dec, side)
+    p = picture_tiles(t, ra, dec, side, 10 ** 6)
     lists = csv[csv['tiles'].isin(p['file'])]
     # which files are only on MAST: by visit, as file_url() wants it
     mast = set(p.loc[p['file'].isin(lists.loc[lists['base'] != '', 'tiles']), 'visit']) | {v for m in lists['mast_visits'] for v in m.split(';') if v}
     row = {'proposal_id': r['proposal_id'], 'title': r['title'], 'field': r['field'], 'base': '', 'mast_visits': ';'.join(mast), 'ra': ra, 'dec': dec}
+    p = filling_files(p, row)
     with ThreadPoolExecutor(8) as ex:
         at = list(ex.map(lambda o: file_position(o, row), p['obs_id']))
     off = np.hypot(*offsets(np.array([a[0] for a in at]), np.array([a[1] for a in at]), p['ra'].to_numpy(float), p['dec'].to_numpy(float)))
@@ -402,7 +460,7 @@ def make(r, t, csv):
     if (region == region.mode()[0]).mean() > 0.95:
         match = True if r['otype'] in CLUSTERS and name not in NEBULOUS else 'gradient'
         p = p[region == region.mode()[0]]
-        p = p[p.groupby(['filt', 'pos']).cumcount() < max(1, MOST_FILES // p.groupby('filt')['pos'].nunique().max())]
+        p = p[p.groupby('filt')['adds'].rank(method='first', ascending=False) <= MOST_FILES]  # those that fill most
         try:
             rgb, filts, scale, marks = clean_image(p, row, rn.OUT, match, objs)
         except rp.GradientError as e:  # all the filters again, the same way
@@ -435,7 +493,7 @@ def make(r, t, csv):
           f"{released(r)}, program {r['proposal_id'].replace(';', ', ')} ({r['title']}). Automatic processing."
     os.sync()
     shutil.rmtree(rn.OUT, ignore_errors=True)  # only now: a run that stopped goes on from what is there
-    update(name, status='held' if hidden else 'made', objects=r['objects'], image=image, width=w, height=h, text=text, alt=alt, tiles=tiles, files=len(p), filters=';'.join(filts),
+    update(name, status='held' if hidden or r['fix_of'] else 'made', objects=r['objects'], image=image, width=w, height=h, text=text, alt=alt, tiles=tiles, files=len(p), filters=';'.join(filts),
            made=dt.datetime.now().strftime(rn.TFMT), minutes=round((time.time() - t0) / 60, 1), note=note)
 
 
@@ -508,6 +566,14 @@ def make_pictures(only=None, most=None):
 
 
 # ---------- posts ----------
+def reply_to(client, url):
+    """The reference for a reply under a post, which may be a reply itself"""
+    from atproto import models
+    p = client.get_posts([f"at://{client.me.did}/app.bsky.feed.post/{url.split('/')[-1]}"]).posts[0]
+    ref = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
+    return models.AppBskyFeedPost.ReplyRef(root=p.record.reply.root if p.record.reply else ref, parent=ref)
+
+
 def reply_circles(client, r, url):
     """The small picture with the circles, as a reply under the post (url) -> its url, '' without the picture"""
     from atproto import models
@@ -518,13 +584,19 @@ def reply_circles(client, r, url):
     objs = known(r['objects'].split(';'))
     sizes = ', '.join(f'{o[0]} {o[3]:g}′' for o in objs)
     text = f"{'Circles' if len(objs) > 1 else 'Circle'}: position and size in the OpenNGC catalog ({sizes})."
-    p = client.get_posts([f"at://{client.me.did}/app.bsky.feed.post/{url.split('/')[-1]}"]).posts[0]
-    ref = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
     with Image.open(path) as im:
         size = models.AppBskyEmbedDefs.AspectRatio(width=im.width, height=im.height)
     with open(path, 'rb') as f:
         a = client.send_image(text=text, image=f.read(), image_alt=f'The same picture, smaller, with {sizes} marked by circles.', image_aspect_ratio=size,
-                              reply_to=models.AppBskyFeedPost.ReplyRef(root=ref, parent=ref))
+                              reply_to=reply_to(client, url))
+    return f"https://bsky.app/profile/{client.me.handle}/post/{a.uri.split('/')[-1]}"
+
+
+def fix_reply(client, r, text, data, size):
+    """The better picture, as a reply under the faulty post -> its url"""
+    from atproto import models
+    a = client.send_image(text=rn.builder(text), image=data, image_alt=r['alt'], image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]),
+                          reply_to=reply_to(client, r['fix_of']))
     return f"https://bsky.app/profile/{client.me.handle}/post/{a.uri.split('/')[-1]}"
 
 
@@ -584,12 +656,13 @@ def settle(login):
     """What a stop left open: a post that may be out (looked up on Bluesky, never posted twice), replies, the list. login() -> client"""
     q = read_queue()
     for _, r in q[q['status'] == 'posting'].iterrows():
-        url = next((u for u, _, x in records(login()) if x.text == r['text'] and not x.reply), '')
+        url = next((u for u, _, x in records(login()) if x.text == r['text']
+                    and (x.reply.parent.uri if x.reply else '').split('/')[-1] == r['fix_of'].split('/')[-1]), '')
         print(f"{r['name']}: {'was posted, ' + url if url else 'was not posted'}", flush=True)
         if url:
             update(r['name'], status='posted', post=url)
         else:
-            update(r['name'], status='made' if int(r['post_tries'] or 0) < TRIES else 'not posted', posted='')
+            update(r['name'], status='made' if int(r['post_tries'] or 0) < TRIES else 'not posted', posted=r['posted'] if r['fix_of'] else '')
     q = read_queue()
     for _, r in q[(q['status'] == 'posted') & ((q['reply'] == '') | q['reply'].str.startswith('failed'))].iterrows():
         if r['reply'].count('failed') >= TRIES:
@@ -605,19 +678,21 @@ def settle(login):
     push_list()
 
 
-def post_next(login):
-    """Post the next picture that is made, with its reply and its row in the bot's list. -> False when there is none"""
+def post_next(login, fixes=False):
+    """Post the next picture that is made (fixes: the next one that goes under a faulty post), with its reply and its row in the
+    bot's list. -> False when there is none"""
     settle(login)
     q = read_queue()
-    q = q[(q['status'] == 'made') & q['image'].map(lambda f: os.path.isfile(os.path.join(OUT, f)))]
+    q = q[(q['status'] == 'made') & ((q['fix_of'] != '') == fixes) & q['image'].map(lambda f: os.path.isfile(os.path.join(OUT, f)))]
     if not len(q):
         return False
     r = q.iloc[0]
     text, client = post_text(r), login()
     with open(os.path.join(OUT, r['image']), 'rb') as f:
         data = f.read()
-    update(r['name'], status='posting', text=text, posted=dt.datetime.now().strftime(rn.TFMT), post_tries=int(r['post_tries'] or 0) + 1)
-    url = rn.post(client, text, data, r['alt'], (int(r['width']), int(r['height'])))
+    update(r['name'], status='posting', text=text, posted=r['posted'] if fixes else dt.datetime.now().strftime(rn.TFMT), post_tries=int(r['post_tries'] or 0) + 1)
+    size = int(r['width']), int(r['height'])
+    url = fix_reply(client, r, text, data, size) if fixes else rn.post(client, text, data, r['alt'], size)
     update(r['name'], status='posted', post=url)
     print(f"{r['name']}: {url}", flush=True)
     settle(login)
@@ -637,6 +712,8 @@ def post_all(every):
             return kept[0]
         try:
             settle(login)
+            while post_next(login, fixes=True):  # not counted in the hours
+                pass
             q = read_queue()
             tries = pd.to_numeric(q['tries'], errors='coerce').fillna(0)
             last = pd.to_datetime(q['posted'], errors='coerce').max()
