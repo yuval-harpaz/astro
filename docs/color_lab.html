@@ -558,6 +558,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
               <label title="Pixels outside one channel's footprint get the max of the other two, so areas covered by only some filters look grey instead of tinted (noise that is 0 after log is left alone)"><input type="checkbox" id="grey" checked> grey missing</label>
               <label title="Line up the stars of all layers automatically, by matching their point sources, whenever the images, the reference grid or the size change. Layers whose position comes from a Gaia-based alignment stay put and the others move to them (otherwise the reference grid stays put). Sets the nudges, which you can still adjust; a layer without a clear match is left as is (see the log). Unchecking removes the automatic nudges."><input type="checkbox" id="autoalign"> auto-align</label>
               <label title="Several images of the same filter (e.g. neighbouring tiles of a mosaic) become one layer: where they overlap each pixel is their median, and where one has no data (empty or zero) the others fill it in. The stretch then sees the whole mosaic at once, so a bright object in one tile does not darken that tile alone. Unchecked: each image is stretched on its own and they are averaged."><input type="checkbox" id="mosaic" checked> mosaic same filter</label>
+              <label title="With mosaic same filter: images taken on different dates can have a different sky brightness, often by more than the faint light in them, so one of them looks black or washed out and its edges show. The difference is measured where the images overlap and evened out before they are joined; images that do not overlap others are left as they are. Unchecked: the images are joined with the levels they have."><input type="checkbox" id="levels" checked> match sky levels</label>
             </div>
           </details>
 
@@ -1020,6 +1021,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
         subtract_blue: (isNaN(parseFloat($('blue-shift').value)) ? 50 : Math.min(100, Math.max(0, parseFloat($('blue-shift').value)))) / 100,
         grey: $('grey').checked,
         mosaic: $('mosaic').checked,
+        levels: $('levels').checked,
         shifts: shiftsOut,
         ref: jackieRef() || (n => n.includes($('ref').value) || itemOf[$('ref').value] ? $('ref').value : null)(allChosen()) || null,
         area: areaFits(),
@@ -1053,7 +1055,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     $('compose-btn').onclick = compose;
 
     // Processing section: collapsed shows what is on; open / closed is remembered per browser
-    const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['mirbg', 'MIRI bkg'], ['uncal', 'raw frames'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic']];
+    const PROC = [['fill', 'holes'], ['cosmic', 'specks'], ['mirbg', 'MIRI bkg'], ['uncal', 'raw frames'], ['grey', 'grey missing'], ['autoalign', 'auto-align'], ['mosaic', 'mosaic'], ['levels', 'match sky']];
     function showProcSum() {
       const on = PROC.filter(([id]) => id === 'mirbg' ? $(id).value !== 'off' : $(id).checked).map(([id, t]) => id === 'mirbg' ? `${t} (${$(id).selectedOptions[0].text})` : t);
       $('proc-sum').textContent = on.length ? on.join(', ') : 'off';
@@ -1070,7 +1072,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
     $('lim-for').addEventListener('change', () => { tintSelect($('lim-for')); showLims(); });
     $('tame-target').addEventListener('change', () => { tintSelect($('tame-target')); if (hasImage && $('tame-mode').value !== 'off') compose(); });  // off: just the choice
     for (const id of ['lim-lo', 'lim-hi']) $(id).addEventListener('change', storeLims);  // before the re-compose below
-    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'maxmp', 'tame-mode']) {
+    for (const id of ['method', 'ref', 'align', 'func', 'factor', 'lim-lo', 'lim-hi', 'blue-shift', 'fill', 'cosmic', 'mirbg', 'uncal', 'grey', 'mosaic', 'levels', 'maxmp', 'tame-mode']) {
       $(id).addEventListener('change', () => { updateChosen(); if (hasImage) compose(); });
     }
 
@@ -1457,7 +1459,7 @@ off: the images as they are." class="lbl">MIRI bkg</label>
       if (Object.keys(layerLims).length || globalLims[0] !== 3 || globalLims[1] !== 98) changed = true;
       for (const k of Object.keys(layerLims)) delete layerLims[k];
       globalLims = [3, 98]; limsBeforeJackie = null; $('lim-for').value = ''; tintSelect($('lim-for'));
-      for (const id of ['fill', 'cosmic', 'uncal', 'grey', 'mosaic', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
+      for (const id of ['fill', 'cosmic', 'uncal', 'grey', 'mosaic', 'levels', 'autoalign']) if ($(id).checked !== $(id).defaultChecked) { $(id).checked = $(id).defaultChecked; changed = true; }
       for (const k of Object.keys(autoShifts)) delete autoShifts[k];
       alignedKey = '';
       showProcSum();
@@ -1768,6 +1770,7 @@ OPTIONS = dict(
     subtract_blue=${o.subtract_blue},  # filt05: 1 = shortest filter pure blue, 0 = hue proportional to wavelength
     grey=${o.grey ? 'True' : 'False'},  # grey_zeros
     mosaic=${o.mosaic ? 'True' : 'False'},  # images of the same filter: one layer, median where they overlap, before the stretch
+    levels=${o.levels ? 'True' : 'False'},  # with mosaic: even out the sky levels of the images where they overlap
     ref=${o.ref ? pyStr(o.ref) : 'None'},  # reference grid (reproject_to); None = first listed. A short-wavelength reference makes a bigger image
     shifts=${shiftsPy},  # nudges [right, up] in arcsec
     align=${pyStr(o.align || 'auto')},  # 'auto', 'sky' or 'pixels' (moving targets: match layers by pixels, not sky)

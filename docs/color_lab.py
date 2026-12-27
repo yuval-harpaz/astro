@@ -2160,7 +2160,7 @@ def forget(keep, max_raw=8):
 
 
 DEFAULTS = dict(method='rgb', func='none', factor=2.0, lims=[0.03, 0.98], grey=True, shifts=None, ref=None, area=None,
-                subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, tame=None,
+                subtract_blue=0.5, align='auto', fill_edges=False, mosaic=True, levels=True, tame=None,
                 layer_lims=None, euclid=None, gains=None, balance=False, ref_bg=False)
 REF_GREY = {}  # 'img': uint8 (ny, nx) grey of the reference of the last compose when it is in no channel; 'cover': bool, color data there
 
@@ -2322,6 +2322,34 @@ def tame_channels(rgb, ich, mode):
     return float(over.mean())
 
 
+def match_levels(stack, min_px=300):
+    """Constant sky level of each image of a mosaic, relative to the others: the sky differs between visits (zodiacal light
+    changes with the date), often by more than the faint light in the images, so an image looks black or washed out and its
+    edges show. From the median differences where images overlap (least squares over all pairs); images that overlap,
+    directly or through others, get a common level, which is the mean of theirs. -> list to subtract, 0 for an image
+    without overlaps. stack: (n, ny, nx), NaN = no data."""
+    n = len(stack)
+    x = stack[:, ::2, ::2]  # a quarter of the pixels is enough for a median
+    pairs = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = x[i] - x[j]
+            d = d[np.isfinite(d)]
+            if d.size >= min_px / 4:
+                pairs.append((i, j, float(np.median(d)), np.sqrt(d.size)))
+    off = np.zeros(n)
+    if not pairs:
+        return off
+    a, b, group = np.zeros((len(pairs), n)), np.zeros(len(pairs)), np.arange(n)
+    for k, (i, j, d, w) in enumerate(pairs):
+        a[k, i], a[k, j], b[k] = w, -w, w * d
+        group[group == group[j]] = group[i]
+    off = np.linalg.lstsq(a, b, rcond=None)[0]
+    for g in set(group.tolist()):
+        off[group == g] -= off[group == g].mean()
+    return off
+
+
 def compose_rgb(red, green, blue, **opts):
     """Returns uint8 (ny, nx, 3) with FITS orientation (origin lower-left). Reference = first layer listed.
     opts: method 'rgb' (layers per channel, like the bot) | 'euclid' (the Euclid bands blended, EUCLID_BLEND) | 'filt05' (all layers colored by wavelength, like auto_plot)
@@ -2331,6 +2359,7 @@ def compose_rgb(red, green, blue, **opts):
     ref: name of the layer whose grid all others are reprojected to (like auto_plot's reproject_to); None = first listed;
     a loaded layer in no channel gives only its grid (e.g. to show Euclid on the grid of a JWST image),
     area: [x0, x1, y0, y1] fractions of the reference image (y up): limits and histogram are sampled there only,
+    levels: with mosaic, even out the sky levels of the images of a filter where they overlap (match_levels),
     layer_lims: {filter: [low, high]} limits of single filters (e.g. {'f2550w': [0.1, 0.98]}), others use lims,
     tame: [mode, target], mode 'reduce' | 'whiten', target 'R' | 'G' | 'B' (channels of the result) or a filter
     (e.g. 'f2550w', its stretched layer before coloring): see tame_layers / tame_channels."""
@@ -2409,6 +2438,11 @@ def compose_rgb(red, green, blue, **opts):
         for i, n in enumerate(group):
             stack[i] = placed(n)
         stack[stack == 0] = np.nan  # 0 = no data (negative values are sky noise and stay)
+        off = match_levels(stack) if o['levels'] else np.zeros(len(group))
+        if np.any(off):
+            for i, v in enumerate(off):
+                stack[i] -= np.float32(v)
+            step(f'{short(group[0])}: sky levels matched where the images overlap ({", ".join(f"{-v:+.3g}" for v in off)})')
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', RuntimeWarning)
             lay = np.nanmedian(stack, 0).astype(np.float32)
