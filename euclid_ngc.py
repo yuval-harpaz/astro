@@ -424,9 +424,10 @@ def send(client, text, data, size, alt, parent=''):
     from atproto import models
     ref = None
     if parent:
-        p = client.get_posts([f'at://{client.me.did}/app.bsky.feed.post/{parent.split("/")[-1]}']).posts[0]
+        # from the account's storage: get_posts does not know a post of the last seconds yet
+        p = client.com.atproto.repo.get_record({'repo': client.me.did, 'collection': 'app.bsky.feed.post', 'rkey': parent.split('/')[-1]})
         this = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
-        ref = models.AppBskyFeedPost.ReplyRef(root=p.record.reply.root if p.record.reply else this, parent=this)
+        ref = models.AppBskyFeedPost.ReplyRef(root=p.value.reply.root if p.value.reply else this, parent=this)
     a = client.send_image(text=with_mentions(client, text), image=data, image_alt=alt, reply_to=ref,
                           image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]))
     log(f'  posted {link(a.uri)}')
