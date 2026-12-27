@@ -2,7 +2,7 @@ name: color bot
 on:
     workflow_dispatch:
     schedule:
-    - cron: '30 * * * *'
+    - cron: '30 */3 * * *'  # one post per run
 permissions: write-all
 jobs:
   astro-fig:

@@ -1020,11 +1020,13 @@ def builder(text):
     """'news page' links to the page."""
     from atproto import client_utils
     tb = client_utils.TextBuilder()
-    if 'news page' in text:
-        a, b = text.split('news page', 1)
-        tb.text(a).link('news page', PAGE_URL).text(b)
-    else:
-        tb.text(text)
+    for part in re.split(r'(news page|#Roman)', text):
+        if part == 'news page':
+            tb.link(part, PAGE_URL)
+        elif part == '#Roman':
+            tb.tag(part, 'Roman')
+        elif part:
+            tb.text(part)
     return tb
 
 
@@ -1268,6 +1270,7 @@ def mosaic_in_time(row, minutes=None):
 def make_mosaic(row):
     """-> jpg path, image size, text, alt."""
     sys.path.insert(0, HERE)
+    import bot_common as bc
     import hst_bot as hb
     tiles = tiles_of(row)
     main = main_object(tiles)
@@ -1277,12 +1280,11 @@ def make_mosaic(row):
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, re.sub(r'[^\w.+-]', '_', f"{row['proposal_id']}_{row['field']}_{'_'.join(filts)}.jpg"))
     size = hb.save_jpg(img, path)
-    kind = 'RGB filters' if len(filts) > 1 else 'Filter'
     tiles = max(n.values())
     names = objects_near(row, labels) or ([main[0]] if main else [])
-    text = with_names(lambda names: f"\U0001F916 Color mosaic of #Roman data: {where(row, names)}\n{row['title']}, stitched from {tiles} level-3 tiles"
-                      f"{' per filter' if len(filts) > 1 else ''} at {scale:.2f}″/pixel. {kind}: {', '.join(filts)}. "
-                      f"{CREDIT}\nMore on the news page.", names)
+    text = with_names(lambda names: f"{bc.head('Roman', names or row['title'], ra, dec)}\n{bc.filters_line(filts, row['proposal_id'], row['pi'])}\n"
+                      f"{row['title'] + ', ' if names else ''}{tiles} level-3 tiles{' per filter' if len(filts) > 1 else ''}, {scale:.2f}″/pixel.\n"
+                      f"{CREDIT}\n{bc.NEWS}", names)
     alt = f"Roman color mosaic{' of ' + ', '.join(names) if names else ''}, program {row['proposal_id']} ({row['title']}), filters {', '.join(filts)}" + \
           (f", labels from {hb.LABEL_SOURCE}: {', '.join(labels)}" if labels else '') + '. Automatic processing.'
     return path, size, text, alt

@@ -500,29 +500,4 @@ if __name__ == "__main__":
         dfall = pd.concat([df.iloc[inew], df_prev])
         dfall.to_csv('ngc.csv', sep=',', index=False)
         # ngc_html()
-        tgts = df.iloc[inew]['target_name'].values
-        # last_loc = np.where((df_prev['target_name'] == df.iloc[0]['target_name']) &
-        #                     (df_prev['collected_from'] == df.iloc[0]['collected_from']))[0]
-        # if len(last_loc) > 0:
-        #     print(f'last target {df.iloc[0]["target_name"]} and acquisition date {df.iloc[0]["collected_from"]} already in df, but not the newest row')
-        # else:
-        #     last = np.where(df['target_name'] == df_prev['target_name'][0])[0][0]
-        if len(tgts) == 1:
-            s = ''
-            a = 'A n'
-        else:
-            s = 's'
-            a = 'N'
-        # tgts = ''
-        # for new in range(last):
-        #     tgts += df['target_name'][new]+', '
-        # if last > 3:
-        #     print(f'sus, too many new additions ({last}): {tgts[:-2]}\nno tooting')
-        # else:
-        if len(tgts) > 0:
-            toot = f"{a}ew NGC image{s} ({', '.join(tgts)}), take a look at https://yuval-harpaz.github.io/astro/jwst_highlights_gray.html"
-            masto, _ = connect_bot()
-            masto.status_post(toot)
-            print('announced new NGC')
-        else:
-            raise Exception('wtf? should have been SOME targets')
+        print('new NGC:', ', '.join(df.iloc[inew]['target_name'].values))  # no post: the color bot shows them

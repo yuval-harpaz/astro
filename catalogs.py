@@ -133,14 +133,14 @@ def openngc(ra=None, dec=None, rad=None):
     return df.reset_index(drop=True)
 
 
-def leda(ra, dec, rad):
+def leda(ra, dec, rad, check=True):
     """LEDA galaxies within rad degrees: same columns as openngc. Raises when VizieR does not answer."""
     r = requests.get(VIZIER, timeout=(15, 60), params={
         '-source': 'VII/237/pgc', '-c': f'{ra:.6f} {dec:+.6f}', '-c.r': f'{rad * 60:.4f}', '-c.u': 'arcmin', '-out.max': 5000,
         '-oc.form': 'dec', '-out': 'PGC,_RAJ2000,_DEJ2000,logD25,ANames'})
     r.raise_for_status()
-    if '#INFO' not in r.text:
-        raise RuntimeError('VizieR: unexpected answer')
+    if '#INFO' not in r.text or 'QUERY_STATUS=ERROR' in r.text:  # its database can be down: not the same as no galaxies
+        raise RuntimeError('VizieR: unexpected answer or error')
     rows = []
     for line in r.text.splitlines():
         p = line.split('\t')
@@ -151,6 +151,8 @@ def leda(ra, dec, rad):
         num = p[0].strip()
         rows.append({'label': names[0] if names else f'LEDA {num}', 'otype': 'G', 'ra': float(p[1]), 'dec': float(p[2]),
                      'size': round(0.1 * 10 ** float(p[3]), 2) if p[3].strip() else np.nan, 'ids': [*names, f'LEDA {num}', f'PGC {num}']})
+    if check and not rows and not len(leda(187.70593, 12.39112, 0.02, check=False)):  # not even M 87: the server is broken, without saying so
+        raise RuntimeError('VizieR: empty answers')
     return pd.DataFrame(rows, columns=['label', 'otype', 'ra', 'dec', 'size', 'ids'])
 
 

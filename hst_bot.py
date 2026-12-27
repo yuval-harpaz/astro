@@ -3,7 +3,7 @@
 HST takes lots of data with little to see, so unlike the JWST bot it posts only images that show a named object:
   - new rows of docs/hst/latest.csv (hst_news_csv.py), grouped by target and pointing
   - SIMBAD objects of named catalogs (M, NGC, IC, Arp, UGC, ESO, ACO = Abell, Mrk, LEDA, PGC) inside the image,
-    labelled on the image and named in the post. More than MAX_LABELS: only the target (if it is one of them),
+    named in the post and marked by circles in a reply. More than MAX_LABELS: only the target (if it is one of them),
     else LEDA / PGC are dropped.
   - a target name that SIMBAD knows as a named object (e.g. NGC-5905) is posted even when its label is out of frame
   - moving targets (MTFLAG = T, comets, planets) are always posted: images of the last visit, aligned by pixels
@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.join(HERE, 'docs'))
 import color_lab as cl  # noqa: E402
 sys.path.insert(0, HERE)
 import catalogs  # noqa: E402
+import bot_common as bc  # noqa: E402
 
 LATEST = os.path.join(HERE, 'docs', 'hst', 'latest.csv')
 LOG = os.path.join(HERE, 'docs', 'bot_hst_posts.csv')
@@ -51,10 +52,8 @@ MAX_LABELS = 5
 MAX_MP = 4  # megapixels of the reference grid (block-averaged on download)
 MAX_FILES_PER_FILTER = 4
 MAX_MOVING_FILES = 9  # median of up to this many frames of a moving target (removes cosmic rays)
-BSKY_LIMIT = 300
 NEWS_URL = 'https://yuval-harpaz.github.io/astro/hst_latest_release.html'
-NEWS_TEXT = 'Take a look at the news page.'  # "news page" links to NEWS_URL
-CREDIT = 'Credits: NASA, ESA, STScI.'
+CREDIT = 'Credit: NASA, ESA, STScI.'
 REPOST_DAYS = 7
 MIN_WAVE = 350  # nm: UV-only data (f225w, f275w, f336w) shows almost nothing
 MIN_ASPECT = 0.35  # subarray strips
@@ -69,7 +68,8 @@ def clean_id(sid):
 def norm(name):
     """For comparing names: NGC-5905, NGC 5905 and ngc5905 are the same, NGC0034 = NGC 34; Abell = ACO."""
     s = re.sub(r'[^a-z0-9]', '', str(name).lower()).replace('abell', 'aco')
-    return re.sub(r'(?<=[a-z])0+(?=\d)', '', s)
+    s = re.sub(r'(?<=[a-z])0+(?=\d)', '', s)
+    return re.sub(r'^(eso\d+)g(?=\d)', r'\1', s)  # ESO420-G013 = ESO 420-13
 
 
 def catalog_rank(sid):
@@ -414,26 +414,10 @@ def in_name(label, target):
 
 
 def post_texts(target, names, filters, group, crval):
-    """-> (main text, reply or None). The target name, then the labels it does not include; ends with a link to the
-    news page. Credits go to a reply when the post would be too long, then extra labels are dropped."""
+    """The text of the post: the target name, then the labels it does not include; the layout is that of all bots."""
     r = group.iloc[0]
-    kind = 'RGB filters' if len(filters) > 1 else 'Filter'
-    extra = [n for n in names if not in_name(n, target)]
-
-    def build(extra, more=False, credit=True):
-        with_ = f" with {', '.join(extra)}{' and more' if more else ''}" if extra else ''
-        return f"\U0001F916 image processing for #Hubble \U0001F52D data ({target}){with_}. {kind}: {', '.join(filters)}. " \
-               f"PI: {r['proposal_pi']}, program {r['proposal_id']}. CRVAL: {crval[0]:.6f}, {crval[1]:.6f}." + \
-               (f"\n{CREDIT}" if credit else '') + f"\n{NEWS_TEXT}"
-
-    main = build(extra)
-    if len(main) <= BSKY_LIMIT:
-        return main, None
-    main, k = build(extra, credit=False), len(extra)
-    while len(main) > BSKY_LIMIT and k > 0:
-        k -= 1
-        main = build(extra[:k], more=True, credit=False)
-    return main, CREDIT
+    return bc.post_text('Hubble', target, crval[0], crval[1], filters, r['proposal_id'], r['proposal_pi'], CREDIT,
+                        [n for n in names if not in_name(n, target)])
 
 
 # ---------- Bluesky ----------
@@ -467,17 +451,19 @@ def _builder(text, links=None):
     return tb
 
 
-def post(text, image_path, alt, reply=None, size=None):
-    """Post an image (and a reply). -> url of the post."""
+def post(text, image_path, alt, circles=None, size=None):
+    """Post an image, and its circles (bot_common.circles) as a reply. -> url of the post."""
     from atproto import models
     c = bsky()
     with open(image_path, 'rb') as f:
         data = f.read()
     ar = models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]) if size else None
     p = c.send_image(text=_builder(text), image=data, image_alt=alt, image_aspect_ratio=ar)
-    if reply:
-        ref = models.create_strong_ref(p)
-        c.send_post(text=_builder(reply), reply_to=models.AppBskyFeedPost.ReplyRef(parent=ref, root=ref))
+    if circles:
+        try:
+            bc.reply(c, p, circles)
+        except Exception as e:  # the post itself is out
+            print(f'  circles failed: {e}')
     return f"https://bsky.app/profile/{c.me.handle}/post/{p.uri.split('/')[-1]}"
 
 
@@ -555,18 +541,22 @@ def process(group, do_post=False, log=None, out_dir=OUT):
     elif target_obj is not None:
         names = [target_obj['label']] + [n for n in names if n != target_obj['label']]
     row['labels'] = ';'.join(names)
-    img = draw_labels(rgb[::-1], labels) if len(labels) else rgb[::-1]
+    img = rgb[::-1]
+    circles = bc.circles(rgb, labels, cl.grid(ref)[1].world_to_pixel_values, cl.grid(ref)[1].pixel_to_world_values)
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, re.sub(r'[^\w.+-]', '_', f'{target}_{"_".join(filters)}.jpg'))
     size = save_jpg(img, path)
     _, c1, c2, _ = cl.ref_info(ref)
-    text, reply = post_texts(target, names, filters, group, (c1, c2))
+    text = post_texts(target, names, filters, group, (c1, c2))
     alt = f"Hubble image of {', '.join([target] + [n for n in names if not in_name(n, target)])} ({'color, filters' if len(filters) > 1 else 'filter'} " \
-          f"{', '.join(filters)}){f', labels from {LABEL_SOURCE}' if len(labels) else ''}. Automatic processing."
-    print(f'  {path}\n  {text}' + (f'\n  reply: {reply}' if reply else ''))
+          f"{', '.join(filters)}). Automatic processing."
+    print(f'  {path}\n  {text}' + (f"\n  reply: {circles['text']}" if circles else ''))
+    if circles:
+        with open(path[:-4] + '_circle.jpg', 'wb') as f:
+            f.write(circles['data'])
     if do_post:
         try:
-            row['posted'] = post(text, path, alt, reply, size)
+            row['posted'] = post(text, path, alt, circles, size)
             print(f'  posted {row["posted"]}')
         except Exception as e:
             row['posted'] = f'failed: {e}'[:200]

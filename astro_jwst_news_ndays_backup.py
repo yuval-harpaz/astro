@@ -8,12 +8,9 @@ import astropy
 import matplotlib.pyplot as plt
 from astroquery.mast import Observations
 import numpy as np
-from mastodon_bot import connect_bot
 from skimage.transform import resize
 import os
 from astro_list_ngc import social, credits
-from atproto import Client as Blient
-from atproto import client_utils
 from astro_utils import resize_with_padding
 import pandas as pd
 # n days to look back for new releases
@@ -99,98 +96,6 @@ for calib in [False, True]:
         page = page + cred + '\n</body>\n</html>\n'
         with open(html_name, "w") as text_file:
             text_file.write(page)
-        first_image = page.index('https://mast')
-        # new_date = page[first_image - 16:first_image - 6]
-        if new_date[:16] > last_date[:16] and not calib:
-            for tblrow in range(len(tbl)):
-                nd = astropy.time.Time(tbl['t_obs_release'].iloc[tblrow], format='mjd').utc.iso[:16]
-                if nd == last_date[:16]:
-                    print('gotcha')
-                    break
-            # last = np.where(tbl['target_name'] == df_prev['target_name'][0])[0][-1]
-            tgts = ','
-            tgts = tgts.join(list(np.unique(tbl.iloc[:tblrow]['target_name'])))
-            print(f'debug info ndays:\n'
-                  f'targets: {tgts}\n'
-                  f'table row: {tblrow}\n'
-                  f'new date: {new_date[:16]}, prev date: {last_date[:16]}')
-            news_url = 'https://yuval-harpaz.github.io/astro/jwst_latest_release.html'
-            toot = f'New #JWST {tit} images ({tgts}). Take a look at the news page: {news_url}'  # mastodon: plain url
-            if len(toot) > 500:
-                toot = toot[:500]
-
-            try:
-                blient = Blient()
-                blient.login(os.environ['Bluehandle'], os.environ['Blueword'])
-                boot = client_utils.TextBuilder()
-                blue = True
-                blim = 250  # should be 300 limit but failed once
-                # bluesky: ends with "Take a look at the news page.", "news page" links to jwst_latest_release.html
-                txt = f'New #JWST {tit} images ({tgts}). '
-                end = 'Take a look at the '
-                if len(txt) + len(end) + 10 > blim:
-                    txt = txt[:blim - len(end) - 14] + '...). '
-                boot.text(txt + end)
-                boot.link('news page', news_url)
-                boot.text('.')
-            except:
-                print('failed bluesky')
-                blue = False
-
-                # post = blient.send_post(text=toot)
-
-            masto, loc = connect_bot()
-            a = os.system('wget -O tmp.jpg '+page[first_image:page.index('.jpg')+4] + '>/dev/null 2>&1')
-            if a == 0:
-                img = plt.imread('tmp.jpg')
-                imgrs = resize_with_padding(img)
-                plt.imsave('tmprs.jpg', imgrs, cmap='gray')
-                size = os.path.getsize('tmp.jpg')
-                mb2 = 2*10**6  # mastodon allows 2MB
-                if size >= mb2:
-                    ratio = mb2/size
-                    img = resize(img, (int(ratio**0.5*img.shape[0]), int(ratio**0.5*img.shape[1])))
-                    plt.imsave('tmp.jpg', img, cmap='gray')
-                if blue:
-                    try:
-                        jpg_fn = page[first_image:page.index('.jpg')+4].split('/')[-1]
-                        with open('tmprs.jpg', 'rb') as f:
-                            img_data = f.read()
-                        assert(jpg_fn in tbl['jpegURL'][0])
-                        alt = jpg_fn
-                        tbl_row = np.where(tbl['jpegURL'].str.contains(alt))[0]
-                        if len(tbl_row) == 1:
-                            alt = f"{alt}\n{tbl.iloc[tbl_row[0]]['target_name']}\n{tbl.iloc[tbl_row[0]]['obs_title']}"
-                        post = blient.send_image(text=boot, image=img_data, image_alt=alt)
-                    except:
-                        try:
-                            post = blient.send_post(boot)
-                            print('boot')
-                        except:
-                            print('failed bluesky 2')
-                try:
-                    metadata = masto.media_post("tmp.jpg", "image/jpeg")
-                    masto.status_post(toot, media_ids=metadata["id"])
-                    print('toot image')
-                except:
-                    try:
-                        metadata = masto.media_post("tmp.jpg", "image/jpeg")
-                        ratio = 1500/np.max(img.shape)
-                        img = resize(img, (int(ratio * img.shape[0]), int(ratio * img.shape[1])))
-                        plt.imsave('tmp.jpg', img, cmap='gray')
-                        metadata = masto.media_post("tmp.jpg", "image/jpeg")
-                        masto.status_post(toot, media_ids=metadata["id"])
-                        print('toot image')
-                    except:
-                        masto.status_post(toot)
-                        print('toot')
-
-            else:
-                masto.status_post(toot)
-                print('toot')
-                if blue:
-                    post = blient.send_post(boot)
-                    print('boot')
 print('wrote image preview')
 ## create a list for latest.csv
 keep = ['obsid', 'proposal_id', 'proposal_pi', 'target_name', 'instrument_name', 'obs_title', 'jpegURL', 't_max', 't_obs_release']

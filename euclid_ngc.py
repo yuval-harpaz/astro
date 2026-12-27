@@ -27,6 +27,7 @@ from scipy.ndimage import binary_dilation, gaussian_filter, map_coordinates, med
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'docs'))
 import catalogs  # noqa: E402
+import bot_common as bc  # noqa: E402
 import color_lab as cl  # noqa: E402
 import roman_plot as rp  # noqa: E402
 
@@ -357,7 +358,7 @@ def make(name, folder, release='DR1W'):
     small, data = rp.bsky_jpg(rgb[2:-2, 2:-2])  # the outermost row can be bad
     size = small.shape[1], small.shape[0]
     ero = release == 'ERO'
-    text = f'{name}\n{p["ra"]:.3f} {p["dec"]:.3f}\nEuclid{" early release (2024)," if ero else ""} VIS + NISP Y, J, H\n' + \
+    text = f'{bc.head("Euclid", name, p["ra"], p["dec"])}\nFilters: VIS + NISP Y, J, H.{" Early release (2024)." if ero else ""}\n' + \
            (f'Lead scientist: {lead(p)}\n' if lead(p) else '') + 'Color method: @jackiebranc.com\n' + \
            (CREDIT_ERO if ero else f'Credit: {CREDIT}')
     done = 'pixels without data were filled from the other filters.'
@@ -413,11 +414,14 @@ def recent(client):
 
 
 def with_mentions(client, text):
-    """@handle -> a mention that links to the account (plain text when the handle is not found)"""
+    """#word -> a tag, @handle -> a mention that links to the account (plain text when the handle is not found)"""
     from atproto import client_utils
     tb = client_utils.TextBuilder()
-    for part in re.split(r'(@[\w.-]+\w)', text):
+    for part in re.split(r'(@[\w.-]+\w|#\w+)', text):
         did = None
+        if part.startswith('#'):
+            tb.tag(part, part[1:])
+            continue
         if part.startswith('@'):
             try:
                 did = client.resolve_handle(part[1:]).did
@@ -458,7 +462,7 @@ def publish(client, seen, rows, name, out, release, row=None):
     p = r['plan']
     if row is None:
         row = {'name': name, 'ra': p['ra'], 'dec': p['dec'], 'size': p['size'], 'pixels': p['n']}
-        row['post'] = send_once(client, seen, f'{name}\n', '', r['text'], r['data'], r['shape'], r['alt'])
+        row['post'] = send_once(client, seen, (bc.head('Euclid', name, p['ra'], p['dec']), f'{name}\n'), '', r['text'], r['data'], r['shape'], r['alt'])
         row['posted'] = now()
         rows.append(row)
     else:
