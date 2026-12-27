@@ -1,17 +1,19 @@
 name: Euclid NGC pictures
-# euclid_ngc.py: color pictures of NGC objects from Euclid DR1. Started by hand. The pictures are attached to the run;
-# with "post" they also go to the astroboteuclid Bluesky (secret BWORD_EUCLID; log: docs/bot_euclid_posts.csv)
+# euclid_ngc.py: color pictures of NGC objects from Euclid DR1, one every 3 hours on the astroboteuclid Bluesky (secret
+# BWORD_EUCLID). List: docs/euclid_ngc_list.csv (a push of it starts a run too), log: docs/bot_euclid_posts.csv.
+# By hand: with names, only these pictures are made (attached to the run, not posted); without names, the next one is posted
 on:
+  schedule:
+    - cron: '45 */3 * * *'
+  push:
+    branches: [main]
+    paths: ['docs/euclid_ngc_list.csv']
   workflow_dispatch:
     inputs:
       names:
-        description: 'Objects, separated by ;'
-        default: 'NGC 1532;NGC 1566;NGC 1559;NGC 1288;NGC 1356;NGC 1540'
-        required: true
-      post:
-        description: 'Post on Bluesky'
-        type: boolean
-        default: false
+        description: 'Only make these, no post (separated by ;). Empty: post the next one'
+        default: ''
+        required: false
 permissions:
   contents: write
 concurrency: euclid-ngc
@@ -25,13 +27,14 @@ jobs:
       with:
         python-version: "3.12"
     - name: Install dependencies
-      run: pip install "pandas<3" requests astropy scipy pillow opencv-python-headless atproto asdf lz4
+      run: pip install "pandas<3" requests astropy scipy pillow opencv-python-headless atproto asdf lz4 matplotlib
     - name: pictures
       env:
         BWORD_EUCLID: ${{ secrets.BWORD_EUCLID }}
         NAMES: ${{ inputs.names }}
-        POST: ${{ inputs.post && '--post' || '' }}
-      run: python -W ignore euclid_ngc.py --names "$NAMES" $POST --out euclid_out
+      run: |
+        if [ -n "$NAMES" ]; then python -W ignore euclid_ngc.py --names "$NAMES" --out euclid_out
+        else python -W ignore euclid_ngc.py --post --out euclid_out; fi
     - name: keep the pictures
       if: always()
       uses: actions/upload-artifact@v4
@@ -41,12 +44,12 @@ jobs:
           euclid_out/*.jpg
           euclid_out/*.txt
     - name: push the log
-      if: ${{ always() && inputs.post }}
+      if: always()
       run: |
         [ -f docs/bot_euclid_posts.csv ] || exit 0
         git config user.name "actions"
         git config user.email "actions@github"
-        git add docs/bot_euclid_posts.csv
+        git add docs/bot_euclid_*.csv
         git diff --cached --quiet && exit 0
         git commit -m "auto update euclid posts"
         for i in 1 2 3; do git pull --no-rebase --no-edit && git push && exit 0; sleep 5; done

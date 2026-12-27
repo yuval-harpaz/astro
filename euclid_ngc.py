@@ -1,13 +1,15 @@
 """NGC objects in Euclid DR1: color pictures (Jackie Branc's band mix) for Bluesky, astroboteuclid.
 
-python euclid_ngc.py [--names "NGC 1532;NGC 1540"] [--post] [--out folder]
-Without --post only the pictures and their texts are made. --post needs BWORD_EUCLID (app password).
+python euclid_ngc.py --names "NGC 1532;NGC 1540" [--out folder]   makes pictures and texts, posts nothing
+python euclid_ngc.py --post   the next object of docs/euclid_ngc_list.csv, needs BWORD_EUCLID (app password); every 3 h on GitHub
 Pixels: ESA HiPS tiles around each object, frame 1.5 x its size. ESA's sky subtraction takes light of large galaxies away in
 VIS; the removed background (BGMOD files on NASA's S3) is added back, reading only the rows and columns needed.
-docs/euclid_mer_tiles.csv: centers of the DR1 MER tiles. docs/bot_euclid_posts.csv: what was posted."""
+docs/euclid_mer_tiles.csv: centers of the DR1 MER tiles. docs/bot_euclid_posts.csv: what was posted; bot_euclid_failed.csv:
+objects that failed (left out after 3 times)."""
 import argparse
 import csv
 import datetime as dt
+import io
 import os
 import re
 import sys
@@ -20,7 +22,7 @@ import numpy as np
 import requests
 from astropy.io import fits
 from astropy.wcs import WCS
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import binary_dilation, gaussian_filter, map_coordinates, median_filter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'docs'))
@@ -28,17 +30,21 @@ import catalogs  # noqa: E402
 import color_lab as cl  # noqa: E402
 import roman_plot as rp  # noqa: E402
 
-TRIAL = 'NGC 1532;NGC 1566;NGC 1559;NGC 1288;NGC 1356;NGC 1540'
 HANDLE = 'astroboteuclid.bsky.social'
 S3 = 'https://nasa-irsa-euclid-dr1.s3.us-east-1.amazonaws.com/'
 TILES = os.path.join(HERE, 'docs', 'euclid_mer_tiles.csv')
 LOG = os.path.join(HERE, 'docs', 'bot_euclid_posts.csv')
-LOG_COLUMNS = ['name', 'ra', 'dec', 'size', 'pixels', 'posted', 'post']
+FAILED = os.path.join(HERE, 'docs', 'bot_euclid_failed.csv')
+LIST = os.path.join(HERE, 'docs', 'euclid_ngc_list.csv')
+LOG_COLUMNS = ['name', 'ra', 'dec', 'size', 'pixels', 'posted', 'post', 'version', 'fix', 'circle']
+VERSION = 2  # 2: missing data filled. Posts of an older version get a better picture as a reply
+FIX = 'Better version: missing data filled from the other filters.'
 BANDS = ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H')
 FRAME, MAX_SIDE, FINEST = 1.5, 3000, 0.1  # frame / object size, pixels, arcsec per pixel
 LEAST = 0.9  # least part of the frame with data, every band
 LIMS = [.03, .98]
-CREDIT = 'ESA Euclid/Euclid Consortium/NASA/DR1-2026, CC BY-NC 3.0 IGO'
+CREDIT = 'ESA Euclid/Euclid Consortium (@ec-euclid.bsky.social)/NASA/DR1-2026, CC BY-NC 3.0 IGO'
+CIRCLE_SIDE = 1000
 _local = threading.local()
 _G = {}
 
@@ -129,7 +135,7 @@ def band_image(p, band, folder):
         raise RuntimeError(f'{p["name"]}: no {band} tiles')
     stack = np.full((len(have) + 1, 512, 512), np.nan, 'f4')
     for i, (_, f) in enumerate(have):
-        stack[i] = cl.euclid_missing(fits.getdata(f, memmap=False))
+        stack[i] = cl.euclid_rim(cl.euclid_missing(fits.getdata(f, memmap=False)))
     _G.update(keys=np.array([t for t, _ in have]), stack=stack)
     out = np.full((n, n), np.nan, 'f4')
     with get_context('fork').Pool(min(8, os.cpu_count() or 2)) as pool:
@@ -137,6 +143,68 @@ def band_image(p, band, folder):
             out[r0:r0 + len(a)] = a
     _G.clear()
     return out
+
+
+def _around(a, ok, s):
+    """Mean of the valid pixels around each pixel, and how much of them there is"""
+    w = gaussian_filter(ok.astype('f4'), s)
+    with np.errstate(all='ignore'):
+        return gaussian_filter(np.where(ok, a, 0).astype('f4'), s) / w, w
+
+
+def drop_faint(m):
+    """The maps were resampled with the zeros of missing pixels in, so pixels next to a hole, or where a hole was tiny, are too faint.
+    In the infrared bands: missing too, 2 pixels around each hole and the dark specks on bright ground that VIS does not have. In place."""
+    v = m['VIS']
+    vis_dip = v < .85 * median_filter(np.nan_to_num(v), 5)
+    for b in BANDS[1:]:
+        a = m[b]
+        bad = binary_dilation(np.isnan(a), iterations=2)
+        a[bad] = np.nan
+        x = np.nan_to_num(a)
+        med = median_filter(x, 7)
+        sky, noise = np.percentile(x[::5, ::5], [50, 16])
+        dip = (med > sky + 8 * (sky - noise)) & (a < .8 * med) & ~vis_dip
+        a[binary_dilation(dip, iterations=1)] = np.nan
+
+
+def fill_holes(m):
+    """Missing pixels of a band are painted from the nearest band that has them, scaled to the ratio of the two bands around the hole
+    (in the mix two bands share a color, so a hole in one of them is a colored scar). In place. -> part filled per band"""
+    near = {'NISP-H': ('NISP-J', 'NISP-Y', 'VIS'), 'NISP-J': ('NISP-H', 'NISP-Y', 'VIS'), 'NISP-Y': ('NISP-J', 'NISP-H', 'VIS'), 'VIS': ('NISP-Y', 'NISP-J', 'NISP-H')}
+    good = {b: np.isfinite(a) for b, a in m.items()}
+    new, part = {}, {}
+    for b, a in m.items():
+        out, todo = a.copy(), ~good[b]
+        for r in near[b] + (None,):  # None: missing in all bands, the surroundings only
+            if not todo.any():
+                break
+            both = good[b] & good[r] if r else good[b]
+            if both.sum() < 1000:
+                continue
+            if r:  # the usual ratio, where the light around is too faint to tell
+                hi = both & (m[r] > np.percentile(m[r][both][::7], 90))
+                usual = float(np.median(a[hi] / m[r][hi]))
+            for s in (3, 8, 24, 60):  # the closest surroundings that have enough valid pixels
+                do = todo & good[r] if r else todo
+                if not do.any():
+                    break
+                ys, xs = np.nonzero(do)
+                q = np.s_[max(0, ys.min() - 4 * s):ys.max() + 4 * s + 1, max(0, xs.min() - 4 * s):xs.max() + 4 * s + 1]
+                am, w = _around(a[q], both[q], s)
+                do = do[q] & (w > (.2 if s < 60 else .01))
+                if r:
+                    rm, _ = _around(m[r][q], both[q], s)
+                    with np.errstate(all='ignore'):
+                        k = np.clip(np.nan_to_num(am / rm, nan=usual), usual / 3, usual * 3)
+                    v = am + (m[r][q] - rm) * k
+                else:
+                    v = am
+                out[q][do] = v[do]
+                todo[q][do] = False
+        new[b], part[b] = out, float((~good[b] & np.isfinite(out)).mean())
+    m.update(new)
+    return part
 
 
 def mer_tiles():
@@ -193,8 +261,38 @@ def removed_light(p):
     return np.nan_to_num(out - np.nanmedian(out[r > 1.2])), r
 
 
+def circles(rgb, p):
+    """A small copy with a circle for each NGC / IC object in the picture. rgb: first row at the bottom -> jpg, (width, height), text, alt"""
+    from matplotlib import font_manager
+    from PIL import Image, ImageDraw, ImageFont
+    c = catalogs.openngc()
+    x, y = WCS(fits.Header.fromstring(cl.euclid_header(p['region'], p['n']))).world_to_pixel_values(c['ra'].astype(float), c['dec'].astype(float))
+    near = (np.abs(c['dec'].astype(float) - p['dec']) < 1).values & np.isfinite(x) & np.isfinite(y)
+    k = CIRCLE_SIDE / p['n']
+    marks = []
+    for i in np.nonzero(near)[0]:
+        name, size = c['label'].iloc[i], float(c['size'].iloc[i] or 0)
+        if name == p['name'] or (size > 0 and 0 <= x[i] < p['n'] and 0 <= y[i] < p['n']):
+            marks.append((name != p['name'], -size, name, x[i] * k, (p['n'] - 1 - y[i]) * k, size, size * 60 / (p['region'][2] * 7200) * CIRCLE_SIDE / 2))
+    marks = sorted(marks)[:6]
+    im = Image.fromarray(np.ascontiguousarray(rgb[::-1])).resize((CIRCLE_SIDE, CIRCLE_SIDE), Image.LANCZOS)
+    d, font = ImageDraw.Draw(im), ImageFont.truetype(font_manager.findfont('DejaVu Sans'), 24)
+    for *_, name, x, y, size, rad in marks:
+        rad = max(rad, 8)
+        for w, color in ((5, 'black'), (2, 'cyan')):
+            d.ellipse([x - rad - w // 2, y - rad - w // 2, x + rad + w // 2, y + rad + w // 2], outline=color, width=w)
+        a, b, e, g = d.textbbox((0, 0), name, font=font, stroke_width=2)
+        ty = next((q for q in (y - rad - 34, y + rad + 6) if 4 < q < im.height - 34), y - 12)
+        d.text((min(max(x - (e - a) / 2, 4), im.width - (e - a) - 6), min(max(ty, 4), im.height - 34)), name, font=font, fill='cyan', stroke_width=2, stroke_fill='black')
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=92)
+    sizes = ', '.join(f'{m[2]} {m[5]:g}′' for m in marks)
+    text = f"{'Circles' if len(marks) > 1 else 'Circle'}: position and size in the OpenNGC catalog ({sizes})."
+    return buf.getvalue(), im.size, text, f'The same picture, smaller, with {sizes} marked by circles.'
+
+
 def make(name, folder):
-    """-> jpg bytes, (width, height), text, alt, plan"""
+    """-> dict: data (jpg), shape (width, height), text, alt, the same for the circle, plan"""
     t0 = time.time()
     p = plan(name)
     d = os.path.join(folder, name.replace(' ', ''))
@@ -210,6 +308,8 @@ def make(name, folder):
     left = np.nansum(m['VIS'][r < 1] - np.nanmedian(m['VIS'][r > 1.2]))
     log(f'  background {time.time() - t:.0f} s, part of the VIS light that was removed: {back[r < 1].sum() / (back[r < 1].sum() + left):.1%}')
     m['VIS'] += back
+    drop_faint(m)
+    log('  holes filled: ' + ', '.join(f'{b} {v:.2%}' for b, v in fill_holes(m).items()))
     t = time.time()
     header = cl.euclid_header(p['region'], p['n'])
     files = [f'Euclid-DR1W_{b}.fits' for b in reversed(BANDS)]
@@ -221,16 +321,19 @@ def make(name, folder):
     cl.clear()
     small, data = rp.bsky_jpg(rgb[2:-2, 2:-2])  # the outermost row can be bad
     size = small.shape[1], small.shape[0]
-    text = f'{name}\n{p["ra"]:.3f} {p["dec"]:.3f}\nEuclid VIS + NISP Y, J, H\nColor method: Jackie Branc\nCredit: {CREDIT}'
+    text = f'{name}\n{p["ra"]:.3f} {p["dec"]:.3f}\nEuclid VIS + NISP Y, J, H\nColor method: @jackiebranc.com\nCredit: {CREDIT}'
     alt = f'Euclid color picture of {name}, {p["size"] * FRAME:.1f} arcminutes wide, north up, from visible (VIS) and near-infrared (Y, J, H) images. ' \
-          'Light that the sky subtraction had removed from the visible image was added back.'
+          'Light that the sky subtraction had removed from the visible image was added back, and pixels without data were filled from the other filters.'
+    c_data, c_shape, c_text, c_alt = circles(small, p)
     base = os.path.join(folder, name.replace(' ', ''))
     with open(base + '.jpg', 'wb') as f:
         f.write(data)
+    with open(base + '_circle.jpg', 'wb') as f:
+        f.write(c_data)
     with open(base + '.txt', 'w') as f:
-        f.write(f'{text}\n\nALT: {alt}\n')
+        f.write(f'{text}\n\nALT: {alt}\n\nREPLY: {c_text}\n\nALT: {c_alt}\n')
     log(f'  color {time.time() - t:.0f} s, jpg {size[0]}x{size[1]}, {len(data) / 1e6:.2f} MB; all {time.time() - t0:.0f} s')
-    return data, size, text, alt, p
+    return {'data': data, 'shape': size, 'text': text, 'alt': alt, 'plan': p, 'circle': c_data, 'circle_shape': c_shape, 'circle_text': c_text, 'circle_alt': c_alt}
 
 
 # ---------- Bluesky ----------
@@ -241,48 +344,140 @@ def login():
     return c
 
 
-def posted(client):
-    """Names in the log or in the account's last 100 posts (a run may stop before its log is pushed)."""
-    names = set()
-    if os.path.exists(LOG):
-        with open(LOG) as f:
-            names = {r['name'] for r in csv.DictReader(f)}
+def read_csv(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, newline='') as f:
+        return [{k: r.get(k) or '' for k in r} for r in csv.DictReader(f)]
+
+
+def write_csv(path, columns, rows):
+    with open(path + '.part', 'w', newline='') as f:
+        w = csv.DictWriter(f, columns, restval='', lineterminator='\n')
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(path + '.part', path)
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M')
+
+
+def link(uri):
+    return f'https://bsky.app/profile/{HANDLE}/post/{uri.split("/")[-1]}'
+
+
+def recent(client):
+    """The account's last 100 posts: a run may stop between a post and its log"""
     r = client.com.atproto.repo.list_records({'repo': client.me.did, 'collection': 'app.bsky.feed.post', 'limit': 100})
-    return names | {x.value.text.split('\n')[0].strip() for x in r.records}
+    return [{'url': link(x.uri), 'text': x.value.text, 'parent': link(x.value.reply.parent.uri) if x.value.reply else ''} for x in r.records]
 
 
-def post(client, data, size, text, alt, p):
+def with_mentions(client, text):
+    """@handle -> a mention that links to the account (plain text when the handle is not found)"""
+    from atproto import client_utils
+    tb = client_utils.TextBuilder()
+    for part in re.split(r'(@[\w.-]+\w)', text):
+        did = None
+        if part.startswith('@'):
+            try:
+                did = client.resolve_handle(part[1:]).did
+            except Exception as e:
+                log(f'  {part}: {e!r}'[:200])
+        if did:
+            tb.mention(part, did)
+        elif part:
+            tb.text(part)
+    return tb
+
+
+def send(client, text, data, size, alt, parent=''):
+    """A post with a picture, or a reply under parent (url) -> its url"""
     from atproto import models
-    a = client.send_image(text=text, image=data, image_alt=alt, image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]))
-    url = f'https://bsky.app/profile/{HANDLE}/post/{a.uri.split("/")[-1]}'
-    new = not os.path.exists(LOG)
-    with open(LOG, 'a', newline='') as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(LOG_COLUMNS)
-        w.writerow([p['name'], p['ra'], p['dec'], p['size'], p['n'], dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M'), url])
-    log(f'  posted {url}')
+    ref = None
+    if parent:
+        p = client.get_posts([f'at://{client.me.did}/app.bsky.feed.post/{parent.split("/")[-1]}']).posts[0]
+        this = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
+        ref = models.AppBskyFeedPost.ReplyRef(root=p.record.reply.root if p.record.reply else this, parent=this)
+    a = client.send_image(text=with_mentions(client, text), image=data, image_alt=alt, reply_to=ref,
+                          image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]))
+    log(f'  posted {link(a.uri)}')
+    return link(a.uri)
+
+
+def send_once(client, seen, start, parent, *args):
+    """send, unless a post that starts so (and has this parent) is there already"""
+    old = next((x['url'] for x in seen if x['text'].startswith(start) and x['parent'] == parent), None)
+    return old or send(client, *args, parent=parent)
+
+
+def publish(client, seen, rows, name, out, row=None):
+    """A new object: the picture, and the circle as a reply. row: posted before with the first version, whose missing data were not filled:
+    the better picture is a reply under it, and the circle goes under that."""
+    r = make(name, out)
+    p = r['plan']
+    if row is None:
+        row = {'name': name, 'ra': p['ra'], 'dec': p['dec'], 'size': p['size'], 'pixels': p['n']}
+        row['post'] = send_once(client, seen, f'{name}\n', '', r['text'], r['data'], r['shape'], r['alt'])
+        row['posted'] = now()
+        rows.append(row)
+    else:
+        row['fix'] = send_once(client, seen, FIX, row['post'], f"{FIX}\n{r['text']}", r['data'], r['shape'], r['alt'])
+    row['version'] = VERSION
+    write_csv(LOG, LOG_COLUMNS, rows)
+    circle(client, seen, rows, row, r)
+
+
+def circle(client, seen, rows, row, r):
+    row['circle'] = send_once(client, seen, 'Circle', row.get('fix') or row['post'], r['circle_text'], r['circle'], r['circle_shape'], r['circle_alt'])
+    write_csv(LOG, LOG_COLUMNS, rows)
+
+
+def run_loop(client, out):
+    """Repairs what is missing under older posts, then posts the next object of the list. -> names that failed"""
+    rows, seen, failed = read_csv(LOG), recent(client), []
+    for row in list(rows):
+        try:
+            if row.get('version') != str(VERSION):
+                publish(client, seen, rows, row['name'], out, row)
+            elif not row.get('circle'):
+                circle(client, seen, rows, row, make(row['name'], out))
+        except Exception as e:
+            log(f"{row['name']} repair FAILED: {e!r}")
+            failed.append(row['name'])
+    bad = read_csv(FAILED)
+    tries = {n: sum(b['name'] == n for b in bad) for n in {b['name'] for b in bad}}
+    done = {r['name'] for r in rows}
+    todo = [q['name'] for q in read_csv(LIST) if q['name'] not in done and tries.get(q['name'], 0) < 3]
+    todo.sort(key=lambda n: tries.get(n, 0))  # those that failed before come last
+    log(f'{len(todo)} objects left')
+    for name in todo[:3]:
+        try:
+            publish(client, seen, rows, name, out)
+            break
+        except Exception as e:
+            log(f'{name} FAILED: {e!r}')
+            failed.append(name)
+            if any(r['name'] == name for r in rows):
+                break  # it is posted, the next run adds the circle
+            bad.append({'name': name, 'time': now(), 'error': repr(e)[:200]})
+            write_csv(FAILED, ['name', 'time', 'error'], bad)
+    return failed
 
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument('--names', default=TRIAL, help='separated by ;')
-    a.add_argument('--post', action='store_true')
+    a.add_argument('--names', default='', help='make only these pictures, separated by ; nothing is posted')
+    a.add_argument('--post', action='store_true', help='repair older posts and post the next object of the list')
     a.add_argument('--out', default='euclid_out')
     a = a.parse_args()
-    names = list(dict.fromkeys(' '.join(x.split()) for x in a.names.split(';') if x.strip()))
-    client = login() if a.post else None  # a wrong password shows before the work
-    done = posted(client) if client else set()
     os.makedirs(a.out, exist_ok=True)
     failed = []
-    for name in names:
-        if name in done:
-            log(f'{name}: already posted')
-            continue
+    if a.post:
+        failed = run_loop(login(), a.out)
+    for name in dict.fromkeys(' '.join(x.split()) for x in a.names.split(';') if x.strip()):
         try:
-            result = make(name, a.out)
-            if client:
-                post(client, *result)
+            make(name, a.out)
         except Exception as e:  # the others go on
             log(f'{name} FAILED: {e!r}')
             failed.append(name)
