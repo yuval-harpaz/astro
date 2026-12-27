@@ -55,7 +55,7 @@ SEEN = 0.4  # least part of an object with data: tiles may be mostly empty
 HOLE = 400  # pixels of the mosaic: larger gaps in the data are left black
 COLUMNS = ['name', 'objects', 'otype', 'size', 'ra', 'dec', 'side', 'filters', 'proposal_id', 'title', 'target', 'field',
            'released', 'files', 'tiles', 'image', 'width', 'height', 'text', 'alt', 'status', 'made', 'minutes', 'post', 'reply', 'note', 'tries', 'posted', 'post_tries', 'fix_of']
-# fix_of: the post with a faulty picture; the new one goes under it, as a reply; 'held' until it was looked at (then: made)
+# fix_of: the post with a faulty picture; the new one goes under it, as a reply
 TRIES = 4  # starts of a picture, stops of the computer included; and of a post
 REMOTE = 'origin'  # the posts list is pushed there
 
@@ -493,7 +493,7 @@ def make(r, t, csv):
           f"{released(r)}, program {r['proposal_id'].replace(';', ', ')} ({r['title']}). Automatic processing."
     os.sync()
     shutil.rmtree(rn.OUT, ignore_errors=True)  # only now: a run that stopped goes on from what is there
-    update(name, status='held' if hidden or r['fix_of'] else 'made', objects=r['objects'], image=image, width=w, height=h, text=text, alt=alt, tiles=tiles, files=len(p), filters=';'.join(filts),
+    update(name, status='held' if hidden else 'made', objects=r['objects'], image=image, width=w, height=h, text=text, alt=alt, tiles=tiles, files=len(p), filters=';'.join(filts),
            made=dt.datetime.now().strftime(rn.TFMT), minutes=round((time.time() - t0) / 60, 1), note=note)
 
 
