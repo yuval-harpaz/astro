@@ -1,8 +1,8 @@
-"""NGC objects in Euclid DR1: color pictures (Jackie Branc's band mix) for Bluesky, astroboteuclid.
+"""NGC objects in Euclid DR1 and the early release (ERO): color pictures (Jackie Branc's band mix) for Bluesky, astroboteuclid.
 
 python euclid_ngc.py --names "NGC 1532;NGC 1540" [--out folder]   makes pictures and texts, posts nothing
 python euclid_ngc.py --post   the next object of docs/euclid_ngc_list.csv, needs BWORD_EUCLID (app password); every 3 h on GitHub
-Pixels: ESA HiPS tiles around each object, frame 1.5 x its size. ESA's sky subtraction takes light of large galaxies away in
+ERO: cutouts of the CDS maps. DR1: ESA HiPS tiles around each object, frame 1.5 x its size. ESA's sky subtraction takes light of large galaxies away in
 VIS; the removed background (BGMOD files on NASA's S3) is added back, reading only the rows and columns needed.
 docs/euclid_mer_tiles.csv: centers of the DR1 MER tiles. docs/bot_euclid_posts.csv: what was posted; bot_euclid_failed.csv:
 objects that failed (left out after 3 times)."""
@@ -44,6 +44,7 @@ FRAME, MAX_SIDE, FINEST = 1.5, 3000, 0.1  # frame / object size, pixels, arcsec 
 LEAST = 0.9  # least part of the frame with data, every band
 LIMS = [.03, .98]
 CREDIT = 'ESA Euclid/Euclid Consortium (@ec-euclid.bsky.social)/NASA/DR1-2026, CC BY-NC 3.0 IGO'
+CREDIT_ERO = 'Data from ESA/Euclid/Euclid Consortium (@ec-euclid.bsky.social)/NASA/ERO2024'  # the wording for own processing, cosmos.esa.int/web/euclid/ero-credits
 CIRCLE_SIDE = 1000
 _local = threading.local()
 _G = {}
@@ -59,7 +60,7 @@ def get(url, tries=5, **kw):
         try:
             if not hasattr(_local, 's'):
                 _local.s = requests.Session()
-            r = _local.s.get(url, timeout=60, **kw)
+            r = _local.s.get(url, **{'timeout': 60, **kw})
             if r.status_code == 404:
                 return None
             r.raise_for_status()
@@ -80,7 +81,7 @@ def get_range(url, a, b):
 
 
 # ---------- the picture ----------
-def plan(name):
+def plan(name, release='DR1W'):
     c = catalogs.openngc()
     c = c[c['label'] == name]
     if c.empty:
@@ -90,7 +91,7 @@ def plan(name):
     side = size * FRAME * 60
     n = int(min(MAX_SIDE, side / FINEST))
     order = next((k for k, p in ((10, .4026), (11, .2013)) if p <= side / n * 1.02), 12)  # tiles at least as fine as the picture
-    return {'name': name, 'ra': float(r['ra']), 'dec': float(r['dec']), 'size': size, 'n': n,
+    return {'name': name, 'release': release, 'ra': float(r['ra']), 'dec': float(r['dec']), 'size': size, 'n': n,
             'region': [float(r['ra']), float(r['dec']), size * FRAME / 120], 'orders': {b: order if b == 'VIS' else min(order, 11) for b in BANDS}}
 
 
@@ -119,6 +120,22 @@ def _rows(a):
         ws += np.where(ok, w, 0)
     with np.errstate(all='ignore'):
         return r0, np.where(ws > .25, acc / ws, np.nan)
+
+
+def cutout(p, band, folder):
+    """A band of the early release: CDS makes the cutout of its map, on the same grid"""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f'{band}_{p["n"]}.fits')
+    ra, dec, half = p['region']
+    q = dict(hips=cl.euclid_hips(f'Euclid-ERO_{band}.fits'), ra=f'{ra:.6f}', dec=f'{dec:.6f}', fov=f'{2 * half:.6f}', width=p['n'], height=p['n'], projection='TAN', format='fits')
+    if not os.path.exists(path):
+        r = get(cl.HIPS2FITS, params=q, timeout=300)
+        if r is None:
+            raise RuntimeError(f'{p["name"]}: no {band} cutout')
+        with open(path + '.part', 'wb') as f:
+            f.write(r.content)
+        os.replace(path + '.part', path)
+    return cl.euclid_rim(cl.euclid_missing(fits.getdata(path, memmap=False)))
 
 
 def band_image(p, band, folder):
@@ -291,23 +308,31 @@ def circles(rgb, p):
     return buf.getvalue(), im.size, text, f'The same picture, smaller, with {sizes} marked by circles.'
 
 
-def make(name, folder):
+def make(name, folder, release='DR1W'):
     """-> dict: data (jpg), shape (width, height), text, alt, the same for the circle, plan"""
     t0 = time.time()
-    p = plan(name)
+    p = plan(name, release)
     d = os.path.join(folder, name.replace(' ', ''))
     log(f'{name}: {p["size"]:g} arcmin, {p["n"]} px')
     t = time.time()
-    m = {b: band_image(p, b, d) for b in BANDS}
+    if release == 'ERO':  # slow server: all bands at once
+        with ThreadPoolExecutor(4) as ex:
+            m = dict(zip(BANDS, ex.map(lambda b: cutout(p, b, d), BANDS)))
+    else:
+        m = {b: band_image(p, b, d) for b in BANDS}
     part = {b: float(np.isfinite(a).mean()) for b, a in m.items()}
     log(f'  bands {time.time() - t:.0f} s, with data: ' + ', '.join(f'{b} {v:.1%}' for b, v in part.items()))
     if min(part.values()) < LEAST:
         raise RuntimeError(f'{name}: too little data')
     t = time.time()
-    back, r = removed_light(p)
-    left = np.nansum(m['VIS'][r < 1] - np.nanmedian(m['VIS'][r > 1.2]))
-    log(f'  background {time.time() - t:.0f} s, part of the VIS light that was removed: {back[r < 1].sum() / (back[r < 1].sum() + left):.1%}')
-    m['VIS'] += back
+    if release == 'ERO':  # no files of the subtracted background
+        back = None
+    else:
+        back, r = removed_light(p)
+    if back is not None:
+        left = np.nansum(m['VIS'][r < 1] - np.nanmedian(m['VIS'][r > 1.2]))
+        log(f'  background {time.time() - t:.0f} s, part of the VIS light that was removed: {back[r < 1].sum() / (back[r < 1].sum() + left):.1%}')
+        m['VIS'] += back
     drop_faint(m)
     log('  holes filled: ' + ', '.join(f'{b} {v:.2%}' for b, v in fill_holes(m).items()))
     t = time.time()
@@ -317,13 +342,16 @@ def make(name, folder):
         cl._add(f, m.pop(f[12:-5]), header, 1, True, None, 'off')
     edge = (1 - 1 / FRAME) / 2
     rgb = cl.compose_rgb([], [], files, method='euclid', lims=LIMS, area=[edge, 1 - edge, edge, 1 - edge],
-                         euclid={f: p['region'] for f in files}, align='sky')
+                         euclid={f: p['region'] for f in files}, align='sky', grey=False)  # grey: zeros of strong colors would count as missing
     cl.clear()
     small, data = rp.bsky_jpg(rgb[2:-2, 2:-2])  # the outermost row can be bad
     size = small.shape[1], small.shape[0]
-    text = f'{name}\n{p["ra"]:.3f} {p["dec"]:.3f}\nEuclid VIS + NISP Y, J, H\nColor method: @jackiebranc.com\nCredit: {CREDIT}'
-    alt = f'Euclid color picture of {name}, {p["size"] * FRAME:.1f} arcminutes wide, north up, from visible (VIS) and near-infrared (Y, J, H) images. ' \
-          'Light that the sky subtraction had removed from the visible image was added back, and pixels without data were filled from the other filters.'
+    ero = release == 'ERO'
+    text = f'{name}\n{p["ra"]:.3f} {p["dec"]:.3f}\nEuclid{" early release (2024)," if ero else ""} VIS + NISP Y, J, H\nColor method: @jackiebranc.com\n' + \
+           (CREDIT_ERO if ero else f'Credit: {CREDIT}')
+    done = 'pixels without data were filled from the other filters.'
+    alt = f'Euclid color picture of {name}, {p["size"] * FRAME:.1f} arcminutes wide, north up, from visible (VIS) and near-infrared (Y, J, H) images. ' + \
+          (done.capitalize() if ero else f'Light that the sky subtraction had removed from the visible image was added back, and {done}')
     c_data, c_shape, c_text, c_alt = circles(small, p)
     base = os.path.join(folder, name.replace(' ', ''))
     with open(base + '.jpg', 'wb') as f:
@@ -411,10 +439,10 @@ def send_once(client, seen, start, parent, *args):
     return old or send(client, *args, parent=parent)
 
 
-def publish(client, seen, rows, name, out, row=None):
+def publish(client, seen, rows, name, out, release, row=None):
     """A new object: the picture, and the circle as a reply. row: posted before with the first version, whose missing data were not filled:
     the better picture is a reply under it, and the circle goes under that."""
-    r = make(name, out)
+    r = make(name, out, release)
     p = r['plan']
     if row is None:
         row = {'name': name, 'ra': p['ra'], 'dec': p['dec'], 'size': p['size'], 'pixels': p['n']}
@@ -436,24 +464,26 @@ def circle(client, seen, rows, row, r):
 def run_loop(client, out):
     """Repairs what is missing under older posts, then posts the next object of the list. -> names that failed"""
     rows, seen, failed = read_csv(LOG), recent(client), []
+    queue = read_csv(LIST)
+    release = {q['name']: q['release'] for q in queue}
     for row in list(rows):
         try:
             if row.get('version') != str(VERSION):
-                publish(client, seen, rows, row['name'], out, row)
+                publish(client, seen, rows, row['name'], out, release[row['name']], row)
             elif not row.get('circle'):
-                circle(client, seen, rows, row, make(row['name'], out))
+                circle(client, seen, rows, row, make(row['name'], out, release[row['name']]))
         except Exception as e:
             log(f"{row['name']} repair FAILED: {e!r}")
             failed.append(row['name'])
     bad = read_csv(FAILED)
     tries = {n: sum(b['name'] == n for b in bad) for n in {b['name'] for b in bad}}
     done = {r['name'] for r in rows}
-    todo = [q['name'] for q in read_csv(LIST) if q['name'] not in done and tries.get(q['name'], 0) < 3]
+    todo = [q['name'] for q in queue if q['name'] not in done and tries.get(q['name'], 0) < 3]
     todo.sort(key=lambda n: tries.get(n, 0))  # those that failed before come last
     log(f'{len(todo)} objects left')
     for name in todo[:3]:
         try:
-            publish(client, seen, rows, name, out)
+            publish(client, seen, rows, name, out, release[name])
             break
         except Exception as e:
             log(f'{name} FAILED: {e!r}')
@@ -475,9 +505,10 @@ def main():
     failed = []
     if a.post:
         failed = run_loop(login(), a.out)
+    release = {q['name']: q['release'] for q in read_csv(LIST)}
     for name in dict.fromkeys(' '.join(x.split()) for x in a.names.split(';') if x.strip()):
         try:
-            make(name, a.out)
+            make(name, a.out, release.get(name, 'DR1W'))
         except Exception as e:  # the others go on
             log(f'{name} FAILED: {e!r}')
             failed.append(name)
