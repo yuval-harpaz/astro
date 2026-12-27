@@ -1,0 +1,53 @@
+name: Euclid NGC pictures
+# euclid_ngc.py: color pictures of NGC objects from Euclid DR1. Started by hand. The pictures are attached to the run;
+# with "post" they also go to the astroboteuclid Bluesky (secret BWORD_EUCLID; log: docs/bot_euclid_posts.csv)
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: 'Objects, separated by ;'
+        default: 'NGC 1532;NGC 1566;NGC 1559;NGC 1288;NGC 1356;NGC 1540'
+        required: true
+      post:
+        description: 'Post on Bluesky'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency: euclid-ngc
+jobs:
+  euclid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install dependencies
+      run: pip install "pandas<3" requests astropy scipy pillow opencv-python-headless atproto asdf lz4
+    - name: pictures
+      env:
+        BWORD_EUCLID: ${{ secrets.BWORD_EUCLID }}
+        NAMES: ${{ inputs.names }}
+        POST: ${{ inputs.post && '--post' || '' }}
+      run: python -W ignore euclid_ngc.py --names "$NAMES" $POST --out euclid_out
+    - name: keep the pictures
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: euclid-pictures
+        path: |
+          euclid_out/*.jpg
+          euclid_out/*.txt
+    - name: push the log
+      if: ${{ always() && inputs.post }}
+      run: |
+        [ -f docs/bot_euclid_posts.csv ] || exit 0
+        git config user.name "actions"
+        git config user.email "actions@github"
+        git add docs/bot_euclid_posts.csv
+        git diff --cached --quiet && exit 0
+        git commit -m "auto update euclid posts"
+        for i in 1 2 3; do git pull --no-rebase --no-edit && git push && exit 0; sleep 5; done
+        exit 1
