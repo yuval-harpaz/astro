@@ -1,7 +1,8 @@
-name,ra,dec,size,pixels,posted,post
-NGC 1532,63.01804,-32.87422,11.27,3000,2026-12-27 08:41,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5na572w5v2h
-NGC 1566,65.00175,-54.93781,7.23,3000,2026-12-27 08:43,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nab6quem2j
-NGC 1559,64.39904,-62.78367,4.19,3000,2026-12-27 08:45,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5naew674727
-NGC 1288,49.30496,-32.57589,2.32,2087,2026-12-27 08:46,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nagob4yq2a
-NGC 1356,52.66996,-50.30961,1.17,1053,2026-12-27 08:47,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nahczb232j
-NGC 1540,63.79442,-28.48847,0.77,692,2026-12-27 08:47,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nahrhnhn2x
+name,ra,dec,size,pixels,posted,post,version,fix,circle
+NGC 1532,63.01804,-32.87422,11.27,3000,2026-12-27 08:41,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5na572w5v2h,2,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nc5awt6l2v,
+NGC 1566,65.00175,-54.93781,7.23,3000,2026-12-27 08:43,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nab6quem2j,2,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5ncau54yy2v,
+NGC 1559,64.39904,-62.78367,4.19,3000,2026-12-27 08:45,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5naew674727,2,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5ncdv43wi2v,
+NGC 1288,49.30496,-32.57589,2.32,2087,2026-12-27 08:46,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nagob4yq2a,2,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5ncfa3o6j2j,
+NGC 1356,52.66996,-50.30961,1.17,1053,2026-12-27 08:47,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nahczb232j,2,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5ncfrlp3b2j,
+NGC 1540,63.79442,-28.48847,0.77,692,2026-12-27 08:47,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5nahrhnhn2x,2,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5ncg6q4ad2f,
+NGC 1641,68.8955,-65.76289,9.6,3000,2026-12-27 09:24,https://bsky.app/profile/astroboteuclid.bsky.social/post/3n5ncknga2n2r,2,,
