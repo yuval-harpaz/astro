@@ -42,7 +42,7 @@ FIX = 'Better version: missing data filled from the other filters.'
 BANDS = ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H')
 FRAME, MAX_SIDE, FINEST = 1.5, 3000, 0.1  # frame / object size, pixels, arcsec per pixel
 LEAST = 0.9  # least part of the frame with data, every band
-LIMS = [.03, .98]
+LIMS, FACTOR = [.03, .98], 1.0  # factor 2 (posts until 2026-12-27) left the faint arms too dark
 CREDIT = 'ESA Euclid/@ec-euclid.bsky.social/NASA/DR1-2026, CC BY-NC 3.0 IGO'
 CREDIT_ERO = 'Data from ESA/Euclid/@ec-euclid.bsky.social/NASA/ERO2024'  # the wording for own processing, cosmos.esa.int/web/euclid/ero-credits
 # lead scientists of the early release programs (euclid.esac.esa.int/dr/ero): ra, dec and radius (degrees) of a field, name. DR1 is one survey, without PIs
@@ -351,7 +351,7 @@ def make(name, folder, release='DR1W'):
     for f in files:
         cl._add(f, m.pop(f[12:-5]), header, 1, True, None, 'off')
     edge = (1 - 1 / FRAME) / 2
-    rgb = cl.compose_rgb([], [], files, method='euclid', lims=LIMS, area=[edge, 1 - edge, edge, 1 - edge],
+    rgb = cl.compose_rgb([], [], files, method='euclid', lims=LIMS, factor=FACTOR, area=[edge, 1 - edge, edge, 1 - edge],
                          euclid={f: p['region'] for f in files}, align='sky', grey=False)  # grey: zeros of strong colors would count as missing
     cl.clear()
     small, data = rp.bsky_jpg(rgb[2:-2, 2:-2])  # the outermost row can be bad
