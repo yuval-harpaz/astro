@@ -43,8 +43,8 @@ BANDS = ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H')
 FRAME, MAX_SIDE, FINEST = 1.5, 3000, 0.1  # frame / object size, pixels, arcsec per pixel
 LEAST = 0.9  # least part of the frame with data, every band
 LIMS = [.03, .98]
-CREDIT = 'ESA Euclid/Euclid Consortium (@ec-euclid.bsky.social)/NASA/DR1-2026, CC BY-NC 3.0 IGO'
-CREDIT_ERO = 'Data from ESA/Euclid/Euclid Consortium (@ec-euclid.bsky.social)/NASA/ERO2024'  # the wording for own processing, cosmos.esa.int/web/euclid/ero-credits
+CREDIT = 'ESA Euclid/@ec-euclid.bsky.social/NASA/DR1-2026, CC BY-NC 3.0 IGO'
+CREDIT_ERO = 'Data from ESA/Euclid/@ec-euclid.bsky.social/NASA/ERO2024'  # the wording for own processing, cosmos.esa.int/web/euclid/ero-credits
 # lead scientists of the early release programs (euclid.esac.esa.int/dr/ero): ra, dec and radius (degrees) of a field, name. DR1 is one survey, without PIs
 ERO_LEAD = [(49.9, 41.6, 1.5, 'J.-C. Cuillandre'),  # Perseus cluster
             (85.4, -2.3, 1.2, 'E. Martín'), (86.7, 0.1, 1.2, 'E. Martín'),  # Horsehead, M 78
