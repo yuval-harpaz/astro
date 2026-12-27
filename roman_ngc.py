@@ -566,14 +566,6 @@ def make_pictures(only=None, most=None):
 
 
 # ---------- posts ----------
-def reply_to(client, url):
-    """The reference for a reply under a post, which may be a reply itself"""
-    from atproto import models
-    p = client.get_posts([f"at://{client.me.did}/app.bsky.feed.post/{url.split('/')[-1]}"]).posts[0]
-    ref = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
-    return models.AppBskyFeedPost.ReplyRef(root=p.record.reply.root if p.record.reply else ref, parent=ref)
-
-
 def reply_circles(client, r, url):
     """The small picture with the circles, as a reply under the post (url) -> its url, '' without the picture"""
     from atproto import models
@@ -588,16 +580,17 @@ def reply_circles(client, r, url):
         size = models.AppBskyEmbedDefs.AspectRatio(width=im.width, height=im.height)
     with open(path, 'rb') as f:
         a = client.send_image(text=text, image=f.read(), image_alt=f'The same picture, smaller, with {sizes} marked by circles.', image_aspect_ratio=size,
-                              reply_to=reply_to(client, url))
+                              reply_to=rn.reply_to(client, url))
     return f"https://bsky.app/profile/{client.me.handle}/post/{a.uri.split('/')[-1]}"
 
 
 def fix_reply(client, r, text, data, size):
     """The better picture, as a reply under the faulty post -> its url"""
     from atproto import models
+    under = rn.reply_to(client, r['fix_of'])
     a = client.send_image(text=rn.builder(text), image=data, image_alt=r['alt'], image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]),
-                          reply_to=reply_to(client, r['fix_of']))
-    return f"https://bsky.app/profile/{client.me.handle}/post/{a.uri.split('/')[-1]}"
+                          reply_to=under)
+    return rn.sent(client, a, under.root)
 
 
 def git(*args, **kw):

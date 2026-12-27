@@ -1030,11 +1030,33 @@ def builder(text):
     return tb
 
 
+SENT = {}  # url of a post of this run -> the reference a reply under it needs
+
+
+def sent(client, p, root=None):
+    """Remember what the posting function returned (Bluesky may not find a new post for a while) -> url"""
+    from atproto import models
+    ref = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
+    url = f"https://bsky.app/profile/{client.me.handle}/post/{p.uri.split('/')[-1]}"
+    SENT[url] = models.AppBskyFeedPost.ReplyRef(root=root or ref, parent=ref)
+    return url
+
+
+def reply_to(client, url):
+    """The reference for a reply under a post, which may be a reply itself; looked up only when it is not a post of this run"""
+    from atproto import models
+    if url in SENT:
+        return SENT[url]
+    p = client.get_posts([f"at://{client.me.did}/app.bsky.feed.post/{url.split('/')[-1]}"]).posts[0]
+    ref = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
+    return models.AppBskyFeedPost.ReplyRef(root=p.record.reply.root if p.record.reply else ref, parent=ref)
+
+
 def post(client, text, img_bytes, alt, size=None):
     from atproto import models
     ar = models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]) if size else None
     p = client.send_image(text=builder(text), image=img_bytes, image_alt=alt, image_aspect_ratio=ar)
-    return f"https://bsky.app/profile/{client.me.handle}/post/{p.uri.split('/')[-1]}"
+    return sent(client, p)
 
 
 def mast_only_text(row, obs_ids):
@@ -1049,14 +1071,12 @@ def mast_only_text(row, obs_ids):
 
 def reply_mast_only(client, row, url):
     """A reply under the bot's post (url) when Color Lab cannot read the field's files yet. -> its url or ''."""
-    from atproto import client_utils, models
+    from atproto import client_utils
     text = mast_only_text(row, tiles_of(row)['obs_id'])
     if not text:
         return ''
-    p = client.get_posts([f"at://{client.me.did}/app.bsky.feed.post/{url.split('/')[-1]}"]).posts[0]
-    ref = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
     tb = client_utils.TextBuilder().text(text[0]).link('Color Lab', LAB_URL).text(text[1])
-    r = client.send_post(text=tb, reply_to=models.AppBskyFeedPost.ReplyRef(root=ref, parent=ref))
+    r = client.send_post(text=tb, reply_to=reply_to(client, url))
     log('reply posted: only on MAST so far')
     return f"https://bsky.app/profile/{client.me.handle}/post/{r.uri.split('/')[-1]}"
 
