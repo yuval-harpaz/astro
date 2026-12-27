@@ -43,8 +43,13 @@ BANDS = ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H')
 FRAME, MAX_SIDE, FINEST = 1.5, 3000, 0.1  # frame / object size, pixels, arcsec per pixel
 LEAST = 0.9  # least part of the frame with data, every band
 LIMS = [.03, .98]
-CREDIT = 'ESA Euclid/Euclid Consortium (@ec-euclid.bsky.social)/NASA/DR1-2026, CC BY-NC 3.0 IGO'
-CREDIT_ERO = 'Data from ESA/Euclid/Euclid Consortium (@ec-euclid.bsky.social)/NASA/ERO2024'  # the wording for own processing, cosmos.esa.int/web/euclid/ero-credits
+CREDIT = 'ESA Euclid/@ec-euclid.bsky.social/NASA/DR1-2026, CC BY-NC 3.0 IGO'
+CREDIT_ERO = 'Data from ESA/Euclid/@ec-euclid.bsky.social/NASA/ERO2024'  # the wording for own processing, cosmos.esa.int/web/euclid/ero-credits
+# lead scientists of the early release programs (euclid.esac.esa.int/dr/ero): ra, dec and radius (degrees) of a field, name. DR1 is one survey, without PIs
+ERO_LEAD = [(49.9, 41.6, 1.5, 'J.-C. Cuillandre'),  # Perseus cluster
+            (85.4, -2.3, 1.2, 'E. Martín'), (86.7, 0.1, 1.2, 'E. Martín'),  # Horsehead, M 78
+            (254.3, -4.1, 1, 'D. Massari'), (265.2, -53.7, 1, 'D. Massari'),  # M 10, NGC 6397
+            (114.2, 65.6, 1, 'L. Hunt'), (287.4, -63.9, 1, 'L. Hunt'), (296.2, -14.8, 1, 'L. Hunt')]  # NGC 2403, 6744, 6822
 CIRCLE_SIDE = 1000
 _local = threading.local()
 _G = {}
@@ -93,6 +98,11 @@ def plan(name, release='DR1W'):
     order = next((k for k, p in ((10, .4026), (11, .2013)) if p <= side / n * 1.02), 12)  # tiles at least as fine as the picture
     return {'name': name, 'release': release, 'ra': float(r['ra']), 'dec': float(r['dec']), 'size': size, 'n': n,
             'region': [float(r['ra']), float(r['dec']), size * FRAME / 120], 'orders': {b: order if b == 'VIS' else min(order, 11) for b in BANDS}}
+
+
+def lead(p):
+    """Lead scientist of the early release program that has this position, '' when none"""
+    return next((n for ra, dec, rad, n in ERO_LEAD if np.hypot((p['ra'] - ra) * np.cos(np.radians(dec)), p['dec'] - dec) < rad), '') if p['release'] == 'ERO' else ''
 
 
 def _tile(job):
@@ -347,7 +357,8 @@ def make(name, folder, release='DR1W'):
     small, data = rp.bsky_jpg(rgb[2:-2, 2:-2])  # the outermost row can be bad
     size = small.shape[1], small.shape[0]
     ero = release == 'ERO'
-    text = f'{name}\n{p["ra"]:.3f} {p["dec"]:.3f}\nEuclid{" early release (2024)," if ero else ""} VIS + NISP Y, J, H\nColor method: @jackiebranc.com\n' + \
+    text = f'{name}\n{p["ra"]:.3f} {p["dec"]:.3f}\nEuclid{" early release (2024)," if ero else ""} VIS + NISP Y, J, H\n' + \
+           (f'Lead scientist: {lead(p)}\n' if lead(p) else '') + 'Color method: @jackiebranc.com\n' + \
            (CREDIT_ERO if ero else f'Credit: {CREDIT}')
     done = 'pixels without data were filled from the other filters.'
     alt = f'Euclid color picture of {name}, {p["size"] * FRAME:.1f} arcminutes wide, north up, from visible (VIS) and near-infrared (Y, J, H) images. ' + \
@@ -424,9 +435,10 @@ def send(client, text, data, size, alt, parent=''):
     from atproto import models
     ref = None
     if parent:
-        p = client.get_posts([f'at://{client.me.did}/app.bsky.feed.post/{parent.split("/")[-1]}']).posts[0]
+        # from the account's storage: get_posts does not know a post of the last seconds yet
+        p = client.com.atproto.repo.get_record({'repo': client.me.did, 'collection': 'app.bsky.feed.post', 'rkey': parent.split('/')[-1]})
         this = models.ComAtprotoRepoStrongRef.Main(uri=p.uri, cid=p.cid)
-        ref = models.AppBskyFeedPost.ReplyRef(root=p.record.reply.root if p.record.reply else this, parent=this)
+        ref = models.AppBskyFeedPost.ReplyRef(root=p.value.reply.root if p.value.reply else this, parent=this)
     a = client.send_image(text=with_mentions(client, text), image=data, image_alt=alt, reply_to=ref,
                           image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=size[0], height=size[1]))
     log(f'  posted {link(a.uri)}')
