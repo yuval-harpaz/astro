@@ -99,10 +99,13 @@ def dss(ra, dec, rad, side=CIRCLE_SIDE):
     url = re.sub(r'(width|height)=\d+', rf'\1={side}', cl.euclid_url('DSS2_red.fits', [ra, dec, rad])[0])
     a = np.asarray(cl._fetch_dss('DSS2_red.fits', url)[0], float)
     from scipy import ndimage
-    a = ndimage.gaussian_filter(np.where(np.isfinite(a), a, np.nanmedian(a)), max(1.5, 2 * side / (rad * 7200)))  # the grain of the plates: 2 arcsec
-    p5, p25 = np.percentile(a, [5, 25])  # the sky and its noise from the darker half: a galaxy may fill the rest
+    a = ndimage.gaussian_filter(np.where(np.isfinite(a), a, np.nanmedian(a)), max(1.0, 0.8 * side / (rad * 7200)))  # the grain of the plates (1 arcsec pixels), not more: stars stay points
+    q = 8  # the sky of each part (plates differ, and have gradients): the darker third of 64 x 64 pixel blocks, smoothed
+    sky = ndimage.percentile_filter(a[::q, ::q], 33, size=max(3, side // (8 * q)))
+    a = a - ndimage.zoom(ndimage.uniform_filter(sky, 3), side / sky.shape[0], order=1)[:side, :side]
+    p5, p25 = np.percentile(a, [5, 25])  # the noise from the darker half: a galaxy may fill the rest
     noise = max((p25 - p5) / 0.97, 1e-6)
-    black = p25 + (0.67 + 1.5) * noise
+    black = p25 + (0.67 + 2.5) * noise
     x = np.clip((a - black) / max(np.percentile(a, 99.7) - black, noise), 0, None)
     return np.clip(np.arcsinh(x * 8) / np.arcsinh(8) * 255, 0, 255).astype(np.uint8)
 
@@ -139,8 +142,9 @@ def twin(m, marks):
 
 
 def circles(img, labels, to_pix, to_sky):
-    """The reply with the circles: a square picture with north up, the same for every bot. When much of a circle (MISSING) is outside the bot's picture,
-    a wider view, with the Digitized Sky Survey in grey around the picture.
+    """The reply with the circles: the picture as posted, smaller (Euclid and Roman are north up, HST and JWST in the camera's orientation), with the
+    Digitized Sky Survey in grey in its gaps when much of it (MISSING) is empty. When much of a circle is outside the bot's picture, a wider square
+    view with north up, with the Survey around the picture.
     img: uint8 RGB, first row at the bottom; labels: DataFrame label, ids, ra, dec; to_pix, to_sky: ra, dec <-> x, y in img
     -> dict data, size, text, alt; None without objects"""
     if not len(labels):
@@ -150,6 +154,51 @@ def circles(img, labels, to_pix, to_sky):
     except Exception as e:  # the picture is posted without them
         print(f'circles failed: {e!r}')
         return None
+
+
+def _north(to_pix, to_sky, x, y):
+    """Angle (degrees) of north in the picture from straight up, counterclockwise, at pixel x, y"""
+    ra, dec = (float(v) for v in to_sky(x, y))
+    nx, ny = (float(v) for v in to_pix(ra, dec + 10 / 3600))
+    return float(np.degrees(np.arctan2(-(nx - x), ny - y)))
+
+
+def _circles_as_is(img, data, marks, fit, to_pix, to_sky):
+    h, w = img.shape[:2]
+    f = max(1, int(np.ceil(max(h, w) / CIRCLE_SIDE)))  # means of f x f pixels
+    ny, nx = h // f, w // f
+    out = img[:ny * f, :nx * f].reshape(ny, f, nx, f, 3).mean((1, 3))
+    ok = data[:ny * f, :nx * f].reshape(ny, f, nx, f).mean((1, 3)) > 0.5
+    out = np.where(ok[..., None], np.clip(np.round(out), 0, 255), 0).astype(np.uint8)
+    cx, cy = (w - 1) / 2, (h - 1) / 2
+    ra, dec = (float(v) for v in to_sky(cx, cy))
+    px, py = (float(v) for v in to_pix(ra, dec + 60 / 3600))
+    arcsec = 60 / np.hypot(px - cx, py - cy) * f  # per pixel of out
+    grey = False
+    if (~ok).mean() > MISSING:  # wide gaps (separate tiles, turned corners): the sky survey there, on the picture's grid
+        try:
+            from scipy import ndimage
+            yy, xx = np.mgrid[:ny, :nx]
+            sra, sdec = to_sky((xx.ravel() + 0.5) * f - 0.5, (yy.ravel() + 0.5) * f - 0.5)
+            half = float(np.hypot(nx, ny)) / 2 * arcsec
+            side = min(CIRCLE_SIDE, max(nx, ny) * 3 // 2)
+            frame = _wcs(ra, dec, 2 * half / side, side)
+            fx, fy = frame.world_to_pixel_values(np.asarray(sra, float), np.asarray(sdec, float))
+            sky = ndimage.map_coordinates(dss(ra, dec, half / 3600, side).astype(float), [np.nan_to_num(fy, nan=-9), np.nan_to_num(fx, nan=-9)], order=1, cval=0)
+            out = np.where(ok[..., None], out, np.clip(np.round(sky.reshape(ny, nx)), 0, 255)[..., None]).astype(np.uint8)
+            grey = True
+        except Exception as e:
+            print(f'DSS2 failed: {e!r}')
+    pts = [to_pix(*m[5]) for m in marks]
+    jpg = draw(out, [(m[0], (float(x) + 0.5) / f - 0.5, (float(y) + 0.5) / f - 0.5, None if m not in fit else max(m[4] / arcsec, 8) if m[4] else 14)
+                     for m, (x, y) in zip(marks, pts)])
+    names = ', '.join(m[0] + (f' {m[3]:g}′' if m[3] > 0 else '') for m in marks)
+    known = any(m[3] > 0 for m in marks)
+    up = abs(_north(to_pix, to_sky, cx, cy)) < 2
+    text = f"{'Circles' if len(marks) > 1 else 'Circle'}: position{' and size' if known else ''} in the catalogs ({names})." + (' North is up.' if up else '') + \
+        ('\nGrey: Digitized Sky Survey 2 (STScI/AURA, Palomar/Caltech, UKSTU/AAO), by CDS.' if grey else '')
+    return {'data': jpg, 'size': (nx, ny), 'text': text,
+            'alt': f'The same picture, smaller{", with a grey picture of the sky in its gaps" if grey else ""}, with {names} marked by circles.'}
 
 
 def _wcs(ra, dec, scale, side):
@@ -183,19 +232,22 @@ def _circles(img, labels, to_pix, to_sky):
     pic = max(x1 - x0, y1 - y0)
     lx, ly = (np.asarray(v, float) for v in plane.world_to_pixel_values(labels['ra'].values.astype(float), labels['dec'].values.astype(float)))
     sizes = sizes_of(labels, ra, dec, float(np.hypot(px, py).max()) / 3600)
-    marks = [(lab, x, y, s, s * 30 if s > 0 else 0) for lab, x, y, s in zip(labels['label'], lx, ly, sizes)]
+    marks = [(lab, x, y, s, s * 30 if s > 0 else 0, (float(a), float(d))) for lab, x, y, s, a, d in
+             zip(labels['label'], lx, ly, sizes, labels['ra'].values, labels['dec'].values)]
     marks = [m for m in marks if not twin(m, marks)]
     fit = [m for m in marks if 2 * m[4] < WIDEST * pic]
     from scipy import ndimage
     data = ndimage.grey_closing(np.pad(img.max(-1), 15), 15)[15:-15, 15:-15] > 0  # black pixels of the sky are not missing
-    out_of = [missing(data, to_pix, plane, x, y, r) for _, x, y, _, r in fit]
+    out_of = [missing(data, to_pix, plane, x, y, r) for _, x, y, _, r, _ in fit]
     print('of each circle outside the picture:', ', '.join(f'{m[0]} {v:.0%}' for m, v in zip(fit, out_of)))
     wide = any(v > MISSING for v in out_of)
     if wide:  # all circles and the picture, and room for a name
         x0, x1 = min(x0, *(m[1] - m[4] for m in fit)), max(x1, *(m[1] + m[4] for m in fit))
         y0, y1 = min(y0, *(m[2] - m[4] for m in fit)), max(y1, *(m[2] + m[4] for m in fit))
+    if not wide:  # the picture as posted (HST, JWST: the camera's orientation), smaller, with the circles
+        return _circles_as_is(img, data, marks, fit, to_pix, to_sky)
     side = CIRCLE_SIDE
-    width = max(x1 - x0, y1 - y0) * (1.12 if wide else 1.0)
+    width = max(x1 - x0, y1 - y0) * 1.12
     mra, mdec = (float(v) for v in plane.pixel_to_world_values((x0 + x1) / 2, (y0 + y1) / 2))
     frame = _wcs(mra, mdec, width / side, side)
     out, data = project(img, data, to_pix, frame)
@@ -208,7 +260,7 @@ def _circles(img, labels, to_pix, to_sky):
             print(f'DSS2 failed: {e!r}')
     fx, fy = frame.world_to_pixel_values(*plane.pixel_to_world_values([m[1] for m in marks], [m[2] for m in marks]))
     jpg = draw(out, [(m[0], float(x), float(y), None if m not in fit else max(m[4] * side / width, 8) if m[4] else 14) for m, x, y in zip(marks, fx, fy)])
-    names = ', '.join(name + (f' {s:g}′' if s > 0 else '') for name, _, _, s, _ in marks)
+    names = ', '.join(name + (f' {s:g}′' if s > 0 else '') for name, _, _, s, *_ in marks)
     known = any(m[3] > 0 for m in marks)
     text = f"{'Circles' if len(marks) > 1 else 'Circle'}: position{' and size' if known else ''} in the catalogs ({names}). North is up." + \
         ('\nGrey: Digitized Sky Survey 2 (STScI/AURA, Palomar/Caltech, UKSTU/AAO), by CDS.' if grey else '')

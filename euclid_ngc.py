@@ -22,7 +22,7 @@ import numpy as np
 import requests
 from astropy.io import fits
 from astropy.wcs import WCS
-from scipy.ndimage import binary_dilation, gaussian_filter, map_coordinates, median_filter
+from scipy.ndimage import binary_closing, binary_dilation, binary_opening, binary_propagation, gaussian_filter, map_coordinates, median_filter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'docs'))
@@ -43,6 +43,7 @@ FIX = 'Better version: missing data filled from the other filters.'
 BANDS = ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H')
 FRAME, MAX_SIDE, FINEST = 1.5, 3000, 0.1  # frame / object size, pixels, arcsec per pixel
 LEAST = 0.9  # least part of the frame with data, every band
+LOW_VIS_SIG, LOW_VIS_PART = 12, 0.35  # drop_low_vis: VIS this many x its noise, and below this part, under what Y predicts
 LIMS, FACTOR = [.03, .98], 1.0  # factor 2 (posts until 2026-12-27) left the faint arms too dark
 CREDIT = 'ESA Euclid/@ec-euclid.bsky.social/NASA/DR1-2026, CC BY-NC 3.0 IGO'
 CREDIT_ERO = 'Data from ESA/Euclid/@ec-euclid.bsky.social/NASA/ERO2024'  # the wording for own processing, cosmos.esa.int/web/euclid/ero-credits
@@ -178,6 +179,30 @@ def _around(a, ok, s):
     w = gaussian_filter(ok.astype('f4'), s)
     with np.errstate(all='ignore'):
         return gaussian_filter(np.where(ok, a, 0).astype('f4'), s) / w, w
+
+
+def drop_low_vis(m):
+    """Patches of VIS far below what NISP Y says (masked pixels that had the background subtracted: dark rectangles, stripes,
+    dots, e.g. NGC 7793) are missing too: much darker than the usual VIS / Y ratio predicts, both in noise and in proportion,
+    so dust lanes stay. In place. -> part dropped"""
+    v, y = m['VIS'], m['NISP-Y']
+    ok = np.isfinite(v) & np.isfinite(y)
+    if ok.sum() < 1000:
+        return 0.0
+    hi = ok & (y > np.percentile(y[ok][::7], 90))
+    k = float(np.median(v[hi] / y[hi]))
+    s = v[::5, ::5]
+    s = s[np.isfinite(s)]
+    sky = np.median(s)
+    noise = 1.4826 * np.median(np.abs(s - sky))
+    vm, ym = median_filter(np.nan_to_num(v, nan=sky), 9), median_filter(np.nan_to_num(y, nan=0), 9)
+    r, box = vm - k * ym, np.ones((5, 5), bool)
+    seed = binary_opening((r < -LOW_VIS_SIG * noise) & (vm < LOW_VIS_PART * k * ym), box)
+    # the patch goes on where a bright galaxy behind it keeps it above that part: grown through what is far below in noise only
+    low = binary_propagation(seed, mask=seed | binary_opening(r < -LOW_VIS_SIG * noise, box[:3, :3]))  # 3 x 3: thin stripes too
+    low = binary_dilation(binary_closing(low, box), iterations=3)
+    v[low] = np.nan
+    return float(low.mean())
 
 
 def drop_faint(m):
@@ -344,6 +369,7 @@ def make(name, folder, release='DR1W'):
         left = np.nansum(m['VIS'][r < 1] - np.nanmedian(m['VIS'][r > 1.2]))
         log(f'  background {time.time() - t:.0f} s, part of the VIS light that was removed: {back[r < 1].sum() / (back[r < 1].sum() + left):.1%}')
         m['VIS'] += back
+    log(f'  VIS far below Y (masked, then background subtracted): {drop_low_vis(m):.2%}')
     drop_faint(m)
     log('  holes filled: ' + ', '.join(f'{b} {v:.2%}' for b, v in fill_holes(m).items()))
     t = time.time()
