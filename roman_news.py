@@ -13,8 +13,7 @@ level-3 data, once MAST serves the files:
   1. an announcement with the preview of the middle tile,
   2. a separate post: a color mosaic stitched from the level-3 coadds. Only the 'data' array of each coadd is fetched
      (HTTP ranges: ~1/5 of the file), block-averaged at once and pasted by its pixel offset on the shared skycell grid
-     (no reprojection), at most MAX_TILES tiles per filter and MAX_SIDE pixels; nothing large is kept or committed,
-  3. a reply under the mosaic when the files are only on MAST so far (Color Lab cannot read them).
+     (no reprojection), at most MAX_TILES tiles per filter and MAX_SIDE pixels; nothing large is kept or committed.
 Log: docs/bot_roman_posts.csv.
 
 Options: --since ISO (query from then instead of the last KEEP_DAYS: backfills cards, tile lists and index), --dry (csv only: no posts, no state change),
@@ -45,7 +44,6 @@ PNY = '/media/yuval/PNY'  # local data drive; GitHub runs use data/tmp
 OUT = os.environ.get('ROMAN_OUT') or (os.path.join(PNY, 'Roman', 'roman_bot') if os.path.isdir(PNY)
                                       else os.path.join(HERE, 'data', 'tmp', 'roman_bot'))
 PAGE_URL = 'https://yuval-harpaz.github.io/astro/roman_latest_release.html'
-LAB_URL = 'https://yuval-harpaz.github.io/astro/color_lab.html'
 MAST = 'https://mast.stsci.edu/search/roman/api/v0.1/search'  # MAST's Roman search; the older catalog (CAOM) got no level 3 after 2026-12-02
 PAGE = 5000  # rows per request
 S3 = os.environ.get('ROMAN_S3', 'https://stpubdata.s3.amazonaws.com/roman/public/')  # {program}/L2 or L3/{name}_{suffix}
@@ -79,7 +77,7 @@ COLUMNS = ['proposal_id', 'title', 'target', 'field', 'pi', 'level', 'calib', 'f
 # downloads only), empty for S3; mast_visits: visits of the card (v09001001001001;...) that S3 lacks so far, same consequences;
 # objects: the largest named objects in the tiles, for the card's title (NGC 1316 (Fornax A);NGC 1317)
 KEY = ['proposal_id', 'title', 'target', 'field', 'level']
-LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic', 'reply', 'objects']  # objects: only for roman_ngc.py's posts of older data
+LOG_COLUMNS = ['proposal_id', 'title', 'target', 'field', 'release', 'announce', 'mosaic', 'reply', 'objects']  # reply, objects: only for roman_ngc.py's posts of older data
 TFMT = '%Y-%m-%d %H:%M'
 
 
@@ -1059,28 +1057,6 @@ def post(client, text, img_bytes, alt, size=None):
     return sent(client, p)
 
 
-def mast_only_text(row, obs_ids):
-    """(before, after) the Color Lab link of the reply for files that S3 lacks, None when S3 has them all."""
-    late = [file_url(o, '', row).startswith(MAST_FILE) for o in obs_ids]
-    if not any(late):
-        return None
-    if all(late):
-        return 'The data is currently only available from MAST (not from S3), so ', ' cannot show it yet.'
-    return 'Part of the data is currently only available from MAST (not from S3), so ', ' cannot show all of it yet.'
-
-
-def reply_mast_only(client, row, url):
-    """A reply under the bot's post (url) when Color Lab cannot read the field's files yet. -> its url or ''."""
-    from atproto import client_utils
-    text = mast_only_text(row, tiles_of(row)['obs_id'])
-    if not text:
-        return ''
-    tb = client_utils.TextBuilder().text(text[0]).link('Color Lab', LAB_URL).text(text[1])
-    r = client.send_post(text=tb, reply_to=reply_to(client, url))
-    log('reply posted: only on MAST so far')
-    return f"https://bsky.app/profile/{client.me.handle}/post/{r.uri.split('/')[-1]}"
-
-
 def post_intro():
     """The bot's introduction, for pinning: links, not whole URLs."""
     from atproto import client_utils
@@ -1226,12 +1202,7 @@ def run_bot(csv, previews):
             except Exception as e:
                 rec['mosaic'] = f'failed: {e}'[:200]
                 log(rec['mosaic'])
-            try:
-                rec['reply'] = reply_mast_only(client, row, rec['mosaic'] if rec['mosaic'].startswith('http') else rec['announce'])
-            except Exception as e:
-                rec['reply'] = f'failed: {e}'[:200]
-                log(rec['reply'])
-            lg.loc[lg.index[-1], ['mosaic', 'reply']] = [rec['mosaic'], rec['reply']]
+            lg.loc[lg.index[-1], 'mosaic'] = rec['mosaic']
             lg.to_csv(LOG, index=False)
 
 
