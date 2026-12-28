@@ -595,3 +595,5 @@ PHOENIX-K,2026-12-28 02:47:52.000,ifns01020_drc.fits;ifns01010_drc.fits,,,failed
 NAME-FORNAX-H3,2026-12-28 02:42:15.000,iflf07010_drc.fits,f343n,,skip: UV only
 DW1232P0015,2026-12-28 02:16:43.000,jfmy77010_drc.fits;jfmy77020_drc.fits,,,failed: LEDA unavailable: VizieR: unexpected answer or error
 MRK1383,2026-12-27 15:09:51.000,ifya88010_drc.fits;ifya88iaq_drc.fits,f336w,,skip: UV only
+PHOENIX-K,2026-12-28 02:47:52.000,ifns01020_drc.fits;ifns01010_drc.fits,f814w;f606w,,skip: no named objects in frame
+DW1232P0015,2026-12-28 02:16:43.000,jfmy77010_drc.fits;jfmy77020_drc.fits,f814w;f606w,LEDA 1161319,https://bsky.app/profile/astrobothst.bsky.social/post/3n5q62pnhsj22
