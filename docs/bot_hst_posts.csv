@@ -591,3 +591,7 @@ J0139+1542,2026-12-27 11:33:55.000,ifg122040_drc.fits;ifg122010_drc.fits;ifg1220
 ESO420-G013,2026-12-27 05:40:23.000,ifoc01030_drz.fits;ifoc01010_drz.fits;ifoc01020_drz.fits,f160w;f130n;f110w,ESO 420-13,https://bsky.app/profile/astrobothst.bsky.social/post/3n5nnhzfcce2u
 GRW+70,2026-12-26 13:32:37.000,ifvo050b0_drc.fits;ifvo05060_drc.fits;ifvo050c0_drc.fits;ifvo05080_drc.fits;ifvo050e0_drc.fits;ifvo050f0_drc.fits;ifvo050d0_drc.fits;ifvo05040_drc.fits;ifvo05050_drc.fits;ifvo05090_drc.fits;ifvo05010_drc.fits;ifvo05070_drc.fits;ifvo05020_drc.fits;ifvo050a0_drc.fits;ifvo05030_drc.fits,f814w;f547m;f218w,,skip: no named objects
 J0139+1542,2026-12-27 13:23:28.000,ifg122050_drc.fits;ifg122040_drc.fits;ifg122010_drc.fits;ifg122020_drc.fits;ifg122030_drc.fits,f814w;f502n;f336w,,skip: no named objects
+PHOENIX-K,2026-12-28 02:47:52.000,ifns01020_drc.fits;ifns01010_drc.fits,,,failed: LEDA unavailable: VizieR: unexpected answer or error
+NAME-FORNAX-H3,2026-12-28 02:42:15.000,iflf07010_drc.fits,f343n,,skip: UV only
+DW1232P0015,2026-12-28 02:16:43.000,jfmy77010_drc.fits;jfmy77020_drc.fits,,,failed: LEDA unavailable: VizieR: unexpected answer or error
+MRK1383,2026-12-27 15:09:51.000,ifya88010_drc.fits;ifya88iaq_drc.fits,f336w,,skip: UV only
