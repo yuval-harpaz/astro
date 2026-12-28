@@ -597,3 +597,4 @@ DW1232P0015,2026-12-28 02:16:43.000,jfmy77010_drc.fits;jfmy77020_drc.fits,,,fail
 MRK1383,2026-12-27 15:09:51.000,ifya88010_drc.fits;ifya88iaq_drc.fits,f336w,,skip: UV only
 PHOENIX-K,2026-12-28 02:47:52.000,ifns01020_drc.fits;ifns01010_drc.fits,f814w;f606w,,skip: no named objects in frame
 DW1232P0015,2026-12-28 02:16:43.000,jfmy77010_drc.fits;jfmy77020_drc.fits,f814w;f606w,LEDA 1161319,https://bsky.app/profile/astrobothst.bsky.social/post/3n5q62pnhsj22
+SDSS-J013934.97+010629.8,2026-12-28 13:11:05.000,ifh609010_drc.fits;ifh609020_drc.fits,f814w;f475w,,skip: no named objects
