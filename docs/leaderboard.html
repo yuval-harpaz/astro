@@ -17,6 +17,8 @@
     .accounts a { display: block; border-radius: 50%; }
     .accounts .face { width: 56px; height: 56px; display: block; }
     .secret { background: none; border: 0; padding: 8px; margin: -8px; min-height: 0; cursor: default; line-height: 1; }
+    #credit { margin: 0 0 10px; font-size: 11px; line-height: 1.45; color: #8d98a4; }
+    #credit a { color: inherit; }
     /* the butterfly turns the profile pictures over: telescopes on the back */
     .accounts a { perspective: 400px; }
     .coin { display: block; position: relative; transform-style: preserve-3d; transition: transform 1.3s cubic-bezier(.3, .1, .2, 1); }
@@ -86,8 +88,8 @@
       <a href="https://bsky.app/profile/astroboteuclid.bsky.social" target="_blank" rel="noopener" title="Euclid bot on Bluesky"><span class="coin"><img class="face euclid" data-bot="euclid" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Euclid bot on Bluesky"><img class="face euclid telescope" src="telescopes/euclid.jpg" alt=""></span></a>
     </div>
   </header>
-  <p class="intro" id="credit" hidden>Telescope pictures: JWST, Hubble and Roman by NASA. Euclid by <a href="https://commons.wikimedia.org/wiki/File:Euclid_looking_into_the_Universe_ESA24697255_(cropped).jpg">ESA</a>, <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>, cropped.</p>
-  <p class="intro">Points: 1 for a like, 5 for a repost or a quote, 1 for a like on a post that quotes the picture<span id="site-rule" hidden>, 1 for a like here</span>. My own shares don't count.</p>
+  <p id="credit">Image credits: JWST: NASA, ESA, CSA, STScI · Hubble: NASA, ESA, STScI · Roman: NASA, STScI · Euclid: ESA/Euclid/Euclid Consortium/NASA, <a href="https://creativecommons.org/licenses/by-nc/3.0/igo/">CC BY-NC 3.0 IGO</a> · Telescopes: NASA, <a href="https://commons.wikimedia.org/wiki/File:Euclid_looking_into_the_Universe_ESA24697255_(cropped).jpg" title="Picture of Euclid by ESA, cut to fit the circle">ESA</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>)</p>
+  <p class="intro">Points: 1 for a like, 5 for a repost or a quote, 1 for a reply, 1 for a like on a post that quotes the picture<span id="site-rule" hidden>, 1 for a like here</span>. My own shares and the bots' replies don't count.</p>
   <div id="controls">
     <div class="group" id="bot" role="group" aria-label="Bot"></div>
     <div class="group" id="period" role="group" aria-label="Posted in the last"></div>
@@ -126,7 +128,8 @@
     const uri = p => `at://${data.bots[p.bot].did}/app.bsky.feed.post/${p.id}`;
     const link = p => `https://bsky.app/profile/${data.bots[p.bot].handle}/post/${p.id}`;
     const shares = p => Math.max(p.reposts + p.quotes - p.own, 0);
-    const points = p => p.likes + data.share * shares(p) + p.quote_likes + (p.site || 0);
+    const replies = p => Math.max((p.replies || 0) - (p.bot_replies || 0), 0);
+    const points = p => p.likes + data.share * shares(p) + p.quote_likes + replies(p) + (p.site || 0);
     const n = x => x.toLocaleString('en');
     const many = (x, word) => `${n(x)} ${word}${x === 1 ? '' : 's'}`;
     function el(tag, props = {}, ...children) {
@@ -174,7 +177,7 @@
           for (const p of part) {
             const x = found.get(uri(p));
             if (!x) { p.gone = true; continue; }  // deleted
-            Object.assign(p, { likes: x.likeCount, reposts: x.repostCount, quotes: x.quoteCount, checked: Date.now() });
+            Object.assign(p, { likes: x.likeCount, reposts: x.repostCount, quotes: x.quoteCount, ...('bot_replies' in p && { replies: x.replyCount }), checked: Date.now() });
           }
           return true;
         } catch { return false; }
@@ -187,6 +190,7 @@
       const pic = el('button', { className: 'pic', title: 'Show the post', onclick: () => openPost(p) }, img);
       if (state.sort === 'top') pic.append(el('span', { className: 'rank' }, '#' + n((page - 1) * SHOW + i + 1)));
       const total = points(p), parts = [many(p.likes, 'like'), many(shares(p), 'share')];
+      if (replies(p)) parts.push(replies(p) === 1 ? '1 reply' : n(replies(p)) + ' replies');
       if (p.quote_likes) parts.push(many(p.quote_likes, 'like') + ' on quotes');
       if (siteOk) parts.push(many(p.site || 0, 'like') + ' here');
       const actions = el('div', { className: 'actions' });
@@ -242,7 +246,7 @@
     $('post').addEventListener('close', () => $('frame').replaceChildren());
     $('post').addEventListener('click', e => { if (e.target === $('post')) $('post').close(); });
 
-    $('butterfly').onclick = () => { $('credit').hidden = !document.querySelector('.accounts').classList.toggle('turned'); };
+    $('butterfly').onclick = () => document.querySelector('.accounts').classList.toggle('turned');
 
     // ---- likes on this page
     async function call(path, body) {

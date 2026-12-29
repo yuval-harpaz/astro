@@ -1,7 +1,8 @@
 """Scores of the bots' Bluesky posts, for docs/leaderboard.html.
 
-points = likes + 5 x (reposts + quotes) + likes on the quote posts; shares by our own accounts give 0
-(likes that other people give to our own quotes do count). Replies (circles, fixes) are left out.
+points = likes + 5 x (reposts + quotes) + likes on the quote posts + replies; shares by our own accounts give 0
+(likes that other people give to our own quotes do count). Replies of the bots themselves (circles, fixes) don't count,
+those of yuvharpaz do: they mark significant pictures.
 
 Everything is read from Bluesky's public API, no password. The scores are one gzipped json file on Hugging Face
 (dataset yuvharpaz/bot-scores, token HF_ROMAN), not in git.
@@ -35,7 +36,7 @@ HF_REPO = 'yuvharpaz/bot-scores'
 FILE = 'leaderboard_scores.json.gz'
 PNY = '/media/yuval/PNY'
 OUT = os.path.join(PNY, 'leaderboard') if os.path.isdir(PNY) else os.path.join('data', 'tmp')
-FIELDS = ['bot', 'id', 'time', 'title', 'image', 'likes', 'reposts', 'quotes', 'own', 'quote_likes']
+FIELDS = ['bot', 'id', 'time', 'title', 'image', 'likes', 'reposts', 'quotes', 'own', 'quote_likes', 'replies', 'bot_replies']
 
 
 def get(method, **params):
@@ -57,12 +58,11 @@ def when(s):
     return datetime.fromisoformat(re.sub(r'(\.\d+)?(Z|[+-]\d\d:?\d\d)?$', '', s)).replace(tzinfo=timezone.utc)
 
 
-def feed(handle, start, end=None, posts_only=False):
+def feed(handle, start, end=None):
     """Feed entries from `start` to `end` (datetimes), newest first. The cursor of Bluesky's feed is a time."""
     out, cursor = [], end.strftime('%Y-%m-%dT%H:%M:%SZ') if end else None
     while True:
-        d = get('app.bsky.feed.getAuthorFeed', actor=handle, limit=100, cursor=cursor,
-                filter='posts_no_replies' if posts_only else None)
+        d = get('app.bsky.feed.getAuthorFeed', actor=handle, limit=100, cursor=cursor, filter='posts_with_replies')
         out += d['feed']
         cursor = d.get('cursor')
         if not cursor or when(cursor) < start:
@@ -118,14 +118,19 @@ def collect(start, now):
     with ThreadPoolExecutor(WORKERS) as ex:
         dids = dict(zip(BOTS, ex.map(lambda h: get('app.bsky.actor.getProfile', actor=h)['did'], BOTS.values())))
         jobs = [(bot, h, a, b) for bot, h in BOTS.items() for a, b in windows(start, now)]
-        feeds = list(ex.map(lambda j: feed(j[1], j[2], j[3], True), jobs))
+        feeds = list(ex.map(lambda j: feed(j[1], j[2], j[3]), jobs))
         own_feeds = list(ex.map(lambda w: feed('yuvharpaz.bsky.social', *w), windows(start, now)))
-        own_reposts = {}
+        own_reposts, bot_replies = {}, {}
         for entries in feeds + own_feeds:
             for x in entries:
                 who = x.get('reason', {}).get('by', {}).get('handle')
                 if who in OWN:
                     own_reposts.setdefault(x['post']['uri'], set()).add(who)
+        for entries in feeds:
+            for x in entries:
+                p = x['post']
+                if p['author']['handle'] in BOTS.values() and 'reply' in p['record']:
+                    bot_replies.setdefault(p['record']['reply']['parent']['uri'], set()).add(p['uri'])
         rows, uris = {}, {}
         for (bot, handle, _, _), entries in zip(jobs, feeds):
             for x in entries:
@@ -143,7 +148,8 @@ def collect(start, now):
                                  title=title_of(p['record'].get('text', '')) or 'Untitled',
                                  image=images[0]['thumb'].split('/')[-1].split('@')[0],
                                  likes=p['likeCount'], reposts=p['repostCount'], quotes=p['quoteCount'],
-                                 own=len(own_reposts.get(p['uri'], ())), quote_likes=0)
+                                 own=len(own_reposts.get(p['uri'], ())), quote_likes=0,
+                                 replies=p['replyCount'], bot_replies=len(bot_replies.get(p['uri'], ())))
         quoted = [k for k, r in rows.items() if r['quotes']]
         for k, (own, likes) in zip(quoted, ex.map(lambda k: quote_info(uris[k]), quoted)):
             rows[k]['own'] += own
@@ -152,7 +158,7 @@ def collect(start, now):
 
 
 def points(r):
-    return r['likes'] + SHARE * max(r['reposts'] + r['quotes'] - r['own'], 0) + r['quote_likes']
+    return r['likes'] + SHARE * max(r['reposts'] + r['quotes'] - r['own'], 0) + r['quote_likes'] + max(r['replies'] - r['bot_replies'], 0)
 
 
 def load(path):
@@ -202,7 +208,7 @@ def main():
         return serve(path)
     now = datetime.now(timezone.utc)
     old = load(path)
-    full = a.full or not old
+    full = a.full or not old or any(f not in r for r in old.values() for f in FIELDS)  # a new field: count all again
     start = datetime(2024, 11, 1, tzinfo=timezone.utc) if full else now - timedelta(days=RECENT_DAYS)
     rows, dids = collect(start, now)
     if full and len(rows) < 0.8 * len(old):  # a bad answer must not wipe the scores
