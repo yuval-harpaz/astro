@@ -601,3 +601,5 @@ SDSS-J013934.97+010629.8,2026-12-28 13:11:05.000,ifh609010_drc.fits;ifh609020_dr
 ANY,2026-12-29 12:12:12.000,jfoq50ezq_drc.fits,f606w,,skip: no named objects
 J0548-3716,2026-12-29 11:35:56.000,ifptl7caq_drz.fits,f105w,,skip: no named objects
 J0101+422,2026-12-29 10:15:29.000,ifpz01020_drc.fits;ifpz01030_drc.fits;ifpz01010_drz.fits,f160w;f621m,,skip: no named objects
+NGC4294,2026-12-29 12:41:06.000,ifoq50020_drc.fits,f657n,NGC 4294;LEDA 93117,https://bsky.app/profile/astrobothst.bsky.social/post/3n5tciy57z52y
+ANY,2026-12-29 12:32:02.000,jfoq50010_drc.fits;jfoq50ezq_drc.fits,f814w;f606w,,skip: no named objects
