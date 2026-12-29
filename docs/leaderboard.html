@@ -49,14 +49,14 @@
   <div id="status" role="status">Loading...</div>
   <ol id="cards"></ol>
   <dialog id="post" aria-label="Bluesky post"><button id="close">Close</button><div id="frame"></div></dialog>
-  <dialog id="check" aria-label="Check"><p>One quick check that you are a person, only the first time.</p><div id="turnstile"></div><button id="cancel">Cancel</button></dialog>
+  <dialog id="check" aria-label="Check"><p>One quick check that you are a person, only the first time.</p><div id="person-check"></div><button id="cancel">Cancel</button></dialog>
 
   <script>
     const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
     const SCORES = LOCAL ? 'leaderboard_scores.json.gz' : 'https://huggingface.co/datasets/yuvharpaz/bot-scores/resolve/main/leaderboard_scores.json.gz';
     // likes on this page: address of the Cloudflare worker and the Turnstile site key; empty = no like buttons
     const LIKES = (LOCAL && new URLSearchParams(location.search).get('likes')) || (LOCAL ? '' : 'https://leaderboard-likes.yuvharpaz.workers.dev');
-    const TURNSTILE_KEY = LOCAL ? '' : '0x4AAAAAAHITX5dRpmQmUKvU';
+    const TURNSTILE_KEY = LOCAL ? (new URLSearchParams(location.search).get('key') || '') : '0x4AAAAAAHITX5dRpmQmUKvU';
     const API = 'https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?';
     const SHOW = 20, CANDIDATES = 50;  // the first 50 are counted again live, the best 20 of them are shown
     const CHOICES = {
@@ -178,7 +178,7 @@
         $('check').onclose = () => reject(new Error('cancelled'));
         $('cancel').onclick = () => $('check').close();
         $('check').showModal();
-        const show = () => { $('turnstile').replaceChildren(); turnstile.render('#turnstile', { sitekey: TURNSTILE_KEY, theme: 'dark', callback: t => finish(resolve, t) }); };
+        const show = () => { $('person-check').replaceChildren(); turnstile.render('#person-check', { sitekey: TURNSTILE_KEY, theme: 'dark', callback: t => finish(resolve, t) }); };
         if (window.turnstile) return show();
         document.head.append(el('script', { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', onload: show, onerror: () => finish(reject, new Error('check')) }));
       });
