@@ -12,18 +12,22 @@
     h1 { margin: 0 0 6px; }
     a { color: #66fcf1; }
     .intro { color: #c5c6c7; margin: 0 0 18px; line-height: 1.5; }
-    #controls { display: flex; flex-wrap: wrap; gap: 10px 24px; background: #1f2833; border-radius: 8px; padding: 12px 15px; margin-bottom: 12px; }
+    #controls { scroll-margin-top: 50px; display: flex; flex-wrap: wrap; gap: 10px 24px; background: #1f2833; border-radius: 8px; padding: 12px 15px; margin-bottom: 12px; }
     .group { display: flex; flex-wrap: wrap; gap: 6px; }
     button { font: inherit; cursor: pointer; border-radius: 5px; border: 1px solid #8899aa; background: #0b0c10; color: #fff; padding: 7px 13px; }
-    button:hover { background: #3a4a60; }
+    @media (hover: hover) { button:not(.pic, :disabled, [aria-pressed=true]):hover { background: #3a4a60; } }
+    button:disabled { opacity: .4; cursor: default; }
     button[aria-pressed=true] { background: #66fcf1; border-color: #66fcf1; color: #0b0c10; font-weight: bold; }
     :focus-visible { outline: 2px solid #ffd166; outline-offset: 2px; }
     #status { color: #a9b4c0; font-size: 14px; min-height: 1.3em; margin-bottom: 12px; }
+    .pages { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 0 0 14px; }
+    #cards + .pages { margin: 22px 0 0; }
+    .pages span { min-width: 110px; text-align: center; color: #c5c6c7; font-size: 15px; }
     #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 18px; list-style: none; margin: 0; padding: 0; }
     .card { --bot: #66fcf1; display: flex; flex-direction: column; background: #1f2833; border-radius: 10px; overflow: hidden; border-top: 3px solid var(--bot); }
     .card.hst { --bot: #c0c0c0; } .card.roman { --bot: #ff9f68; } .card.euclid { --bot: #b8a1ff; }
     .pic { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 0; background: #000; }
-    .pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }  /* the whole picture, in a square */
     .rank { position: absolute; top: 8px; left: 8px; background: rgba(11, 12, 16, .85); border-radius: 5px; padding: 5px 9px; font-weight: bold; font-size: 18px; }
     .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
     .body h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
@@ -34,6 +38,18 @@
     .like[aria-pressed=true] { background: #ff6b8a; border-color: #ff6b8a; }
     dialog { background: #1f2833; color: #fff; border: 1px solid #8899aa; border-radius: 10px; padding: 14px; width: min(640px, 94vw); max-height: 92vh; }
     dialog::backdrop { background: rgba(0, 0, 0, .75); }
+    #post > button { position: sticky; top: 0; z-index: 1; }
+    @media (max-width: 600px), (pointer: coarse) { button, .actions a { min-height: 44px; } .actions a { display: inline-flex; align-items: center; } }
+    @media (max-width: 600px) {
+      body { padding: 50px 12px 24px; }
+      h1 { font-size: 25px; }
+      .intro { font-size: 14px; margin-bottom: 12px; }
+      #controls { padding: 8px; gap: 8px; }
+      #controls .group { width: 100%; flex-wrap: nowrap; gap: 5px; }
+      #controls button { flex: 1 1 auto; padding: 6px 4px; font-size: 14px; white-space: nowrap; }
+      .pages button { flex: 1; }
+      dialog { width: 100vw; max-width: 100vw; max-height: 96dvh; padding: 8px; }
+    }
     dialog iframe { width: 100%; height: 600px; border: 0; display: block; margin-top: 10px; }
   </style>
 </head>
@@ -47,7 +63,9 @@
     <div class="group" id="sort" role="group" aria-label="Order"></div>
   </div>
   <div id="status" role="status">Loading...</div>
+  <nav class="pages" aria-label="Pages"></nav>
   <ol id="cards"></ol>
+  <nav class="pages" aria-label="Pages, bottom"></nav>
   <dialog id="post" aria-label="Bluesky post"><button id="close">Close</button><div id="frame"></div></dialog>
   <dialog id="check" aria-label="Check"><p>One quick check that you are a person, only the first time.</p><div id="person-check"></div><button id="cancel">Cancel</button></dialog>
 
@@ -58,16 +76,17 @@
     const LIKES = (LOCAL && new URLSearchParams(location.search).get('likes')) || (LOCAL ? '' : 'https://leaderboard-likes.yuvharpaz.workers.dev');
     const TURNSTILE_KEY = LOCAL ? (new URLSearchParams(location.search).get('key') || '') : '0x4AAAAAAHITX5dRpmQmUKvU';
     const API = 'https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?';
-    const SHOW = 20, CANDIDATES = 50;  // the first 50 are counted again live, the best 20 of them are shown
+    const SHOW = 20, AROUND = 15;  // posts on a page; the page and 15 posts before and after it are counted again live
     const CHOICES = {
       bot: { all: 'All bots', jwst: 'JWST', hst: 'Hubble', roman: 'Roman', euclid: 'Euclid' },
       period: { week: 'Week', month: 'Month', year: 'Year', all: 'All time' },
-      sort: { top: 'Top 20', new: 'Newest' } };
+      sort: { top: 'Top', new: 'Newest' } };
     const DAYS = { week: 7, month: 30, year: 365, all: Infinity };
     const $ = id => document.getElementById(id);
     const hash = new URLSearchParams(location.hash.slice(1));
     const state = { bot: 'all', period: 'month', sort: 'top' };
     for (const k in state) if (Object.hasOwn(CHOICES[k], hash.get(k) || '')) state[k] = hash.get(k);
+    let page = Math.max(1, parseInt(hash.get('page')) || 1);
     let data, posts = [], siteOk = false, drawing = 0;
     const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
     let mine = new Set(JSON.parse(store.get('leaderboard-likes') || '[]')), session = store.get('leaderboard-session');
@@ -116,7 +135,7 @@
     function card(p, i) {
       const img = el('img', { src: `https://cdn.bsky.app/img/feed_thumbnail/plain/${data.bots[p.bot].did}/${p.image}`, alt: p.title, loading: 'lazy' });
       const pic = el('button', { className: 'pic', title: 'Show the post', onclick: () => openPost(p) }, img);
-      if (state.sort === 'top') pic.append(el('span', { className: 'rank' }, '#' + (i + 1)));
+      if (state.sort === 'top') pic.append(el('span', { className: 'rank' }, '#' + n((page - 1) * SHOW + i + 1)));
       const total = points(p), parts = [many(p.likes, 'like'), many(shares(p), 'share')];
       if (p.quote_likes) parts.push(many(p.quote_likes, 'like') + ' on quotes');
       if (siteOk) parts.push(many(p.site || 0, 'like') + ' here');
@@ -137,7 +156,14 @@
     }
 
     function draw(note) {
-      const list = pick().slice(0, SHOW);
+      const all = pick(), last = Math.max(1, Math.ceil(all.length / SHOW));
+      page = Math.min(page, last);
+      const list = all.slice((page - 1) * SHOW, page * SHOW);
+      for (const nav of document.querySelectorAll('.pages')) {
+        const [prev, next] = nav.querySelectorAll('button');
+        prev.disabled = page === 1; next.disabled = page === last;
+        nav.querySelector('span').textContent = `Page ${n(page)} of ${n(last)}`;
+      }
       $('cards').replaceChildren(...list.map(card));
       const age = new Date(data.updated).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
       $('status').textContent = (list.length ? '' : 'No posts in this period. ') + (note || '') + ` Full count: ${age}.`;
@@ -146,9 +172,9 @@
     async function update() {
       const me = ++drawing;
       for (const k in state) for (const b of $(k).children) b.setAttribute('aria-pressed', b.dataset.value === state[k]);
-      history.replaceState(null, '', '#' + new URLSearchParams(state));
       draw('Updating the numbers...');
-      const ok = await refresh(pick().slice(0, CANDIDATES));
+      history.replaceState(null, '', '#' + new URLSearchParams(page > 1 ? { ...state, page } : state));
+      const ok = await refresh(pick().slice(Math.max(0, (page - 1) * SHOW - AROUND), page * SHOW + AROUND));
       if (me === drawing) draw(ok ? 'Likes and shares are live.' : 'Bluesky did not answer: these are the last saved numbers.');
     }
 
@@ -221,10 +247,13 @@
 
     async function start() {
       for (const k in CHOICES) for (const [v, name] of Object.entries(CHOICES[k])) {
-        const b = el('button', { onclick: () => { state[k] = v; update(); } }, name);
+        const b = el('button', { onclick: () => { state[k] = v; page = 1; update(); } }, name);
         b.dataset.value = v;
         $(k).append(b);
       }
+      const turn = step => { page += step; update(); $('controls').scrollIntoView(); };
+      for (const nav of document.querySelectorAll('.pages'))
+        nav.append(el('button', { onclick: () => turn(-1), disabled: true }, '« Prev'), el('span'), el('button', { onclick: () => turn(1), disabled: true }, 'Next »'));
       try {
         const r = await fetch(SCORES);
         if (!r.ok) throw new Error(r.status);
