@@ -1,0 +1,13 @@
+name = "leaderboard-likes"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ORIGIN = "https://yuval-harpaz.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "leaderboard-likes"
+database_id = "a1fdf109-a9dc-4a4c-b924-034d5cbc3ea7"
+
+# secrets (wrangler secret put): SIGN_KEY (long random text), TURNSTILE_SECRET

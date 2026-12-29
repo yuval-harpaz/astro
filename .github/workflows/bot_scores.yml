@@ -1,0 +1,26 @@
+name: bot scores
+# likes and shares of the bots' Bluesky posts for docs/leaderboard.html, stored on Hugging Face (nothing is committed here)
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 3-21/3 * * *'  # posts of the last 40 days
+    - cron: '20 0 * * *'  # all posts, once a day
+permissions:
+  contents: read
+concurrency:
+  group: bot-scores
+jobs:
+  scores:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - run: pip install huggingface_hub
+    - name: scores
+      env:
+        HF_ROMAN: ${{ secrets.HF_ROMAN }}
+        FULL: ${{ (github.event.schedule == '20 0 * * *' || github.event_name == 'workflow_dispatch') && '--full' || '' }}
+      run: python bot_scores.py --upload $FULL

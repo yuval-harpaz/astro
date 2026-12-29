@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Space bots leaderboard</title>
+  <link rel="icon" type="image/x-icon" href="camelfav.ico">
+  <script src="nav.js" defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; max-width: 1500px; padding: 50px 20px 30px; font-family: Arial, sans-serif; background: #0b0c10; color: #fff; }
+    h1 { margin: 0 0 6px; }
+    a { color: #66fcf1; }
+    .intro { color: #c5c6c7; margin: 0 0 18px; line-height: 1.5; }
+    #controls { display: flex; flex-wrap: wrap; gap: 10px 24px; background: #1f2833; border-radius: 8px; padding: 12px 15px; margin-bottom: 12px; }
+    .group { display: flex; flex-wrap: wrap; gap: 6px; }
+    button { font: inherit; cursor: pointer; border-radius: 5px; border: 1px solid #8899aa; background: #0b0c10; color: #fff; padding: 7px 13px; }
+    button:hover { background: #3a4a60; }
+    button[aria-pressed=true] { background: #66fcf1; border-color: #66fcf1; color: #0b0c10; font-weight: bold; }
+    :focus-visible { outline: 2px solid #ffd166; outline-offset: 2px; }
+    #status { color: #a9b4c0; font-size: 14px; min-height: 1.3em; margin-bottom: 12px; }
+    #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 18px; list-style: none; margin: 0; padding: 0; }
+    .card { --bot: #66fcf1; display: flex; flex-direction: column; background: #1f2833; border-radius: 10px; overflow: hidden; border-top: 3px solid var(--bot); }
+    .card.hst { --bot: #c0c0c0; } .card.roman { --bot: #ff9f68; } .card.euclid { --bot: #b8a1ff; }
+    .pic { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 0; background: #000; }
+    .pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .rank { position: absolute; top: 8px; left: 8px; background: rgba(11, 12, 16, .85); border-radius: 5px; padding: 5px 9px; font-weight: bold; font-size: 18px; }
+    .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .body h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
+    .meta { color: #a9b4c0; font-size: 14px; } .meta b { color: var(--bot); }
+    .points { font-size: 24px; font-weight: bold; } .points small { font-size: 14px; font-weight: normal; color: #a9b4c0; }
+    .parts { color: #c5c6c7; font-size: 14px; line-height: 1.5; }
+    .actions { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
+    .like[aria-pressed=true] { background: #ff6b8a; border-color: #ff6b8a; }
+    dialog { background: #1f2833; color: #fff; border: 1px solid #8899aa; border-radius: 10px; padding: 14px; width: min(640px, 94vw); max-height: 92vh; }
+    dialog::backdrop { background: rgba(0, 0, 0, .75); }
+    dialog iframe { width: 100%; height: 600px; border: 0; display: block; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Space bots leaderboard</h1>
+  <p class="intro">The most liked and shared pictures of my bots on Bluesky. By <a href="https://bsky.app/profile/yuvharpaz.bsky.social">Yuval Harpaz</a>.<br>
+    Points: 1 for a like, 5 for a repost or a quote, 1 for a like on a post that quotes the picture<span id="site-rule" hidden>, 1 for a like here</span>. My own shares don't count.</p>
+  <div id="controls">
+    <div class="group" id="bot" role="group" aria-label="Bot"></div>
+    <div class="group" id="period" role="group" aria-label="Posted in the last"></div>
+    <div class="group" id="sort" role="group" aria-label="Order"></div>
+  </div>
+  <div id="status" role="status">Loading...</div>
+  <ol id="cards"></ol>
+  <dialog id="post" aria-label="Bluesky post"><button id="close">Close</button><div id="frame"></div></dialog>
+  <dialog id="check" aria-label="Check"><p>One quick check that you are a person, only the first time.</p><div id="turnstile"></div><button id="cancel">Cancel</button></dialog>
+
+  <script>
+    const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+    const SCORES = LOCAL ? 'leaderboard_scores.json.gz' : 'https://huggingface.co/datasets/yuvharpaz/bot-scores/resolve/main/leaderboard_scores.json.gz';
+    // likes on this page: address of the Cloudflare worker and the Turnstile site key; empty = no like buttons
+    const LIKES = (LOCAL && new URLSearchParams(location.search).get('likes')) || (LOCAL ? '' : 'https://leaderboard-likes.yuvharpaz.workers.dev');
+    const TURNSTILE_KEY = LOCAL ? '' : '0x4AAAAAAHITX5dRpmQmUKvU';
+    const API = 'https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?';
+    const SHOW = 20, CANDIDATES = 50;  // the first 50 are counted again live, the best 20 of them are shown
+    const CHOICES = {
+      bot: { all: 'All bots', jwst: 'JWST', hst: 'Hubble', roman: 'Roman', euclid: 'Euclid' },
+      period: { week: 'Week', month: 'Month', year: 'Year', all: 'All time' },
+      sort: { top: 'Top 20', new: 'Newest' } };
+    const DAYS = { week: 7, month: 30, year: 365, all: Infinity };
+    const $ = id => document.getElementById(id);
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const state = { bot: 'all', period: 'month', sort: 'top' };
+    for (const k in state) if (Object.hasOwn(CHOICES[k], hash.get(k) || '')) state[k] = hash.get(k);
+    let data, posts = [], siteOk = false, drawing = 0;
+    const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+    let mine = new Set(JSON.parse(store.get('leaderboard-likes') || '[]')), session = store.get('leaderboard-session');
+
+    const key = p => p.bot + '/' + p.id;
+    const uri = p => `at://${data.bots[p.bot].did}/app.bsky.feed.post/${p.id}`;
+    const link = p => `https://bsky.app/profile/${data.bots[p.bot].handle}/post/${p.id}`;
+    const shares = p => Math.max(p.reposts + p.quotes - p.own, 0);
+    const points = p => p.likes + data.share * shares(p) + p.quote_likes + (p.site || 0);
+    const n = x => x.toLocaleString('en');
+    const many = (x, word) => `${n(x)} ${word}${x === 1 ? '' : 's'}`;
+    function el(tag, props = {}, ...children) {
+      const e = Object.assign(document.createElement(tag), props);
+      e.append(...children);
+      return e;
+    }
+
+    function pick() {
+      const from = Date.now() - DAYS[state.period] * 864e5;
+      const list = posts.filter(p => !p.gone && (state.bot === 'all' || p.bot === state.bot) && p.ms >= from);
+      const newest = (a, b) => b.ms - a.ms;
+      return list.sort(state.sort === 'new' ? newest : (a, b) => points(b) - points(a) || newest(a, b));
+    }
+
+    // the numbers as they are now; when Bluesky doesn't answer, the saved ones stay
+    async function refresh(list) {
+      const old = list.filter(p => !(Date.now() - p.checked < 6e4));
+      const parts = [];
+      for (let i = 0; i < old.length; i += 25) parts.push(old.slice(i, i + 25));
+      const done = await Promise.all(parts.map(async part => {
+        try {
+          const r = await fetch(API + part.map(p => 'uris=' + encodeURIComponent(uri(p))).join('&'));
+          if (!r.ok) return false;
+          const found = new Map((await r.json()).posts.map(x => [x.uri, x]));
+          for (const p of part) {
+            const x = found.get(uri(p));
+            if (!x) { p.gone = true; continue; }  // deleted
+            Object.assign(p, { likes: x.likeCount, reposts: x.repostCount, quotes: x.quoteCount, checked: Date.now() });
+          }
+          return true;
+        } catch { return false; }
+      }));
+      return done.every(Boolean);
+    }
+
+    function card(p, i) {
+      const img = el('img', { src: `https://cdn.bsky.app/img/feed_thumbnail/plain/${data.bots[p.bot].did}/${p.image}`, alt: p.title, loading: 'lazy' });
+      const pic = el('button', { className: 'pic', title: 'Show the post', onclick: () => openPost(p) }, img);
+      if (state.sort === 'top') pic.append(el('span', { className: 'rank' }, '#' + (i + 1)));
+      const total = points(p), parts = [many(p.likes, 'like'), many(shares(p), 'share')];
+      if (p.quote_likes) parts.push(many(p.quote_likes, 'like') + ' on quotes');
+      if (siteOk) parts.push(many(p.site || 0, 'like') + ' here');
+      const actions = el('div', { className: 'actions' });
+      if (siteOk) {
+        const b = el('button', { className: 'like', onclick: () => like(p, b) }, mine.has(key(p)) ? '♥ Liked' : '♡ Like here');
+        b.setAttribute('aria-pressed', mine.has(key(p)));
+        b.dataset.key = key(p);
+        actions.append(b);
+      }
+      actions.append(el('a', { href: link(p), target: '_blank', rel: 'noopener' }, 'Open on Bluesky'));
+      const date = new Date(p.ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      return el('li', { className: 'card ' + p.bot }, pic, el('div', { className: 'body' },
+        el('h2', {}, p.title),
+        el('div', { className: 'meta' }, el('b', {}, CHOICES.bot[p.bot]), ' · ' + date),
+        el('div', { className: 'points' }, n(total) + ' ', el('small', {}, total === 1 ? 'point' : 'points')),
+        el('div', { className: 'parts' }, parts.join(' · ')), actions));
+    }
+
+    function draw(note) {
+      const list = pick().slice(0, SHOW);
+      $('cards').replaceChildren(...list.map(card));
+      const age = new Date(data.updated).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      $('status').textContent = (list.length ? '' : 'No posts in this period. ') + (note || '') + ` Full count: ${age}.`;
+    }
+
+    async function update() {
+      const me = ++drawing;
+      for (const k in state) for (const b of $(k).children) b.setAttribute('aria-pressed', b.dataset.value === state[k]);
+      history.replaceState(null, '', '#' + new URLSearchParams(state));
+      draw('Updating the numbers...');
+      const ok = await refresh(pick().slice(0, CANDIDATES));
+      if (me === drawing) draw(ok ? 'Likes and shares are live.' : 'Bluesky did not answer: these are the last saved numbers.');
+    }
+
+    function openPost(p) {
+      const id = key(p), f = el('iframe', { title: 'Bluesky post: ' + p.title, scrolling: 'no',
+        src: `https://embed.bsky.app/embed/${data.bots[p.bot].did}/app.bsky.feed.post/${p.id}?id=${encodeURIComponent(id)}&colorMode=dark` });
+      $('frame').replaceChildren(f);
+      $('post').showModal();
+    }
+    window.addEventListener('message', e => {  // the embedded post tells its height
+      const f = document.querySelector('#frame iframe');
+      if (e.origin === 'https://embed.bsky.app' && f && e.source === f.contentWindow && e.data?.height > 0) f.style.height = Math.min(e.data.height + 4, 3000) + 'px';
+    });
+    $('close').onclick = () => $('post').close();
+    $('post').addEventListener('close', () => $('frame').replaceChildren());
+    $('post').addEventListener('click', e => { if (e.target === $('post')) $('post').close(); });
+
+    // ---- likes on this page
+    async function call(path, body) {
+      const r = await fetch(LIKES + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw Object.assign(new Error('likes'), { status: r.status });
+      return r.json();
+    }
+    function askTurnstile() {
+      return new Promise((resolve, reject) => {
+        const finish = (f, x) => { $('check').onclose = null; $('check').close(); f(x); };
+        $('check').onclose = () => reject(new Error('cancelled'));
+        $('cancel').onclick = () => $('check').close();
+        $('check').showModal();
+        const show = () => { $('turnstile').replaceChildren(); turnstile.render('#turnstile', { sitekey: TURNSTILE_KEY, theme: 'dark', callback: t => finish(resolve, t) }); };
+        if (window.turnstile) return show();
+        document.head.append(el('script', { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', onload: show, onerror: () => finish(reject, new Error('check')) }));
+      });
+    }
+    async function getSession() {
+      session = (await call('/session', { turnstile: TURNSTILE_KEY ? await askTurnstile() : '' })).session;
+      store.set('leaderboard-session', session);
+    }
+    async function like(p, button) {
+      const on = !mine.has(key(p));
+      button.disabled = true;
+      try {
+        if (!session) await getSession();
+        let r;
+        try { r = await call('/like', { session, post: key(p), on }); } catch (e) {
+          if (e.status !== 401) throw e;
+          await getSession();  // too old: a new one
+          r = await call('/like', { session, post: key(p), on });
+        }
+        p.site = r.likes;
+        on ? mine.add(key(p)) : mine.delete(key(p));
+        store.set('leaderboard-likes', JSON.stringify([...mine]));
+        draw('Thank you!');
+        document.querySelector(`[data-key="${key(p)}"]`)?.focus();
+      } catch (e) {
+        button.disabled = false;
+        if (e.message !== 'cancelled') $('status').textContent = e.status === 429 ? 'Too many likes for now, try again later.' : 'The like was not saved, try again later.';
+      }
+    }
+    async function loadLikes() {
+      if (!LIKES) return;
+      try {
+        const r = await fetch(LIKES + '/likes', { signal: AbortSignal.timeout(5000) });
+        const counts = (await r.json()).likes;
+        for (const p of posts) p.site = counts[key(p)] || 0;
+        siteOk = r.ok;
+        $('site-rule').hidden = !siteOk;
+      } catch { /* the leaderboard works without them */ }
+    }
+
+    async function start() {
+      for (const k in CHOICES) for (const [v, name] of Object.entries(CHOICES[k])) {
+        const b = el('button', { onclick: () => { state[k] = v; update(); } }, name);
+        b.dataset.value = v;
+        $(k).append(b);
+      }
+      try {
+        const r = await fetch(SCORES);
+        if (!r.ok) throw new Error(r.status);
+        data = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
+      } catch (e) {
+        $('status').textContent = 'The scores could not be loaded, try again later.';
+        throw e;
+      }
+      posts = data.posts.map(r => Object.fromEntries(data.fields.map((f, i) => [f, r[i]])));
+      for (const p of posts) p.ms = Date.parse(p.time);
+      await loadLikes();
+      update();
+    }
+    start();
+  </script>
+</body>
+</html>
