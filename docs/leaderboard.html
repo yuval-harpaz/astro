@@ -24,16 +24,23 @@
     #cards + .pages { margin: 22px 0 0; }
     .pages span { min-width: 110px; text-align: center; color: #c5c6c7; font-size: 15px; }
     #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 18px; list-style: none; margin: 0; padding: 0; }
-    .card { --bot: #66fcf1; display: flex; flex-direction: column; background: #1f2833; border-radius: 10px; overflow: hidden; border-top: 3px solid var(--bot); }
-    .card.hst { --bot: #c0c0c0; } .card.roman { --bot: #ff9f68; } .card.euclid { --bot: #b8a1ff; }
+    .card { display: flex; flex-direction: column; background: var(--back); border-radius: 10px; overflow: hidden; border-top: 3px solid var(--bot); }
+    /* colors of the bots' profile pictures: blue Earth, green cactus, Mars, violet */
+    .jwst { --bot: #7cc4f5; --back: #12365c; } .hst { --bot: #a5dc62; --back: #20421c; }
+    .roman { --bot: #f5ad85; --back: #562f1c; } .euclid { --bot: #cbb5fa; --back: #382a57; }
+    .face { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--bot); background: var(--back); object-fit: cover; flex: none; }
+    .meta .face { width: 24px; height: 24px; border-width: 1px; }
+    .meta { display: flex; align-items: center; gap: 6px; }
+    #bot button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+    #bot button:has(.face) { padding: 3px 12px 3px 5px; }
     .pic { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 0; background: #000; }
     .pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }  /* the whole picture, in a square */
     .rank { position: absolute; top: 8px; left: 8px; background: rgba(11, 12, 16, .85); border-radius: 5px; padding: 5px 9px; font-weight: bold; font-size: 18px; }
     .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
     .body h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
-    .meta { color: #a9b4c0; font-size: 14px; } .meta b { color: var(--bot); }
-    .points { font-size: 24px; font-weight: bold; } .points small { font-size: 14px; font-weight: normal; color: #a9b4c0; }
-    .parts { color: #c5c6c7; font-size: 14px; line-height: 1.5; }
+    .meta { color: #d3d8de; font-size: 14px; } .meta b { color: var(--bot); }
+    .points { font-size: 24px; font-weight: bold; } .points small { font-size: 14px; font-weight: normal; color: #d3d8de; }
+    .parts { color: #d3d8de; font-size: 14px; line-height: 1.5; }
     .actions { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
     .like[aria-pressed=true] { background: #ff6b8a; border-color: #ff6b8a; }
     dialog { background: #1f2833; color: #fff; border: 1px solid #8899aa; border-radius: 10px; padding: 14px; width: min(640px, 94vw); max-height: 92vh; }
@@ -47,6 +54,7 @@
       #controls { padding: 8px; gap: 8px; }
       #controls .group { width: 100%; flex-wrap: nowrap; gap: 5px; }
       #controls button { flex: 1 1 auto; padding: 6px 4px; font-size: 14px; white-space: nowrap; }
+      #bot button, #bot button:has(.face) { flex-direction: column; gap: 3px; padding: 5px 2px; font-size: 13px; }
       .pages button { flex: 1; }
       dialog { width: 100vw; max-width: 100vw; max-height: 96dvh; padding: 8px; }
     }
@@ -104,6 +112,25 @@
       return e;
     }
 
+    const faces = {};  // profile pictures, as they are on Bluesky now
+    function face(bot) {
+      const e = el('img', { className: 'face ' + bot, alt: '' });
+      e.dataset.bot = bot;
+      e.src = faces[bot] || 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E';  // the bot's color until it is known
+      return e;
+    }
+    async function loadFaces() {
+      try {
+        const q = Object.values(data.bots).map(b => 'actors=' + b.did).join('&');
+        const { profiles } = await (await fetch('https://public.api.bsky.app/xrpc/app.bsky.actor.getProfiles?' + q)).json();
+        for (const bot in data.bots) {
+          const a = profiles.find(x => x.did === data.bots[bot].did)?.avatar;
+          if (a) faces[bot] = a.replace('/img/avatar/', '/img/avatar_thumbnail/');
+        }
+        for (const e of document.querySelectorAll('.face')) if (faces[e.dataset.bot]) e.src = faces[e.dataset.bot];
+      } catch { /* colored circles stay */ }
+    }
+
     function pick() {
       const from = Date.now() - DAYS[state.period] * 864e5;
       const list = posts.filter(p => !p.gone && (state.bot === 'all' || p.bot === state.bot) && p.ms >= from);
@@ -150,7 +177,7 @@
       const date = new Date(p.ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
       return el('li', { className: 'card ' + p.bot }, pic, el('div', { className: 'body' },
         el('h2', {}, p.title),
-        el('div', { className: 'meta' }, el('b', {}, CHOICES.bot[p.bot]), ' · ' + date),
+        el('div', { className: 'meta' }, face(p.bot), el('b', {}, CHOICES.bot[p.bot]), '· ' + date),
         el('div', { className: 'points' }, n(total) + ' ', el('small', {}, total === 1 ? 'point' : 'points')),
         el('div', { className: 'parts' }, parts.join(' · ')), actions));
     }
@@ -249,6 +276,7 @@
       for (const k in CHOICES) for (const [v, name] of Object.entries(CHOICES[k])) {
         const b = el('button', { onclick: () => { state[k] = v; page = 1; update(); } }, name);
         b.dataset.value = v;
+        if (k === 'bot' && v !== 'all') b.prepend(face(v));
         $(k).append(b);
       }
       const turn = step => { page += step; update(); $('controls').scrollIntoView(); };
@@ -264,6 +292,7 @@
       }
       posts = data.posts.map(r => Object.fromEntries(data.fields.map((f, i) => [f, r[i]])));
       for (const p of posts) p.ms = Date.parse(p.time);
+      loadFaces();
       await loadLikes();
       update();
     }
