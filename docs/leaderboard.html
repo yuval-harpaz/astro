@@ -39,7 +39,7 @@
     #status { color: #a9b4c0; font-size: 14px; min-height: 1.3em; margin-bottom: 12px; }
     .pages { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 0 0 14px; }
     #cards + .pages { margin: 22px 0 0; }
-    .pages span { min-width: 110px; text-align: center; color: #c5c6c7; font-size: 15px; }
+    .pages span { min-width: 170px; text-align: center; color: #c5c6c7; font-size: 15px; }
     #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 18px; list-style: none; margin: 0; padding: 0; }
     .card { display: flex; flex-direction: column; background: var(--back); border-radius: 10px; overflow: hidden; border-top: 3px solid var(--bot); }
     /* colors of the bots' profile pictures: blue Earth, green cactus, Mars, violet */
@@ -75,7 +75,7 @@
       #controls .group { width: 100%; flex-wrap: nowrap; gap: 5px; }
       #controls button { flex: 1 1 auto; padding: 6px 4px; font-size: 14px; white-space: nowrap; }
       #bot button, #bot button:has(.face) { flex-direction: column; gap: 3px; padding: 5px 2px; font-size: 13px; }
-      .pages button { flex: 1; }
+      .pages { gap: 8px; } .pages button { flex: 1 0 auto; padding: 7px 8px; white-space: nowrap; } .pages span { min-width: 0; flex: 1 1 130px; font-size: 14px; }
       dialog { width: 100vw; max-width: 100vw; max-height: 96dvh; padding: 8px; }
     }
     dialog iframe { width: 100%; height: 600px; border: 0; display: block; margin-top: 10px; }
@@ -219,9 +219,12 @@
       page = Math.min(page, last);
       const list = all.slice((page - 1) * SHOW, page * SHOW);
       for (const nav of document.querySelectorAll('.pages')) {
-        const [prev, next] = nav.querySelectorAll('button');
-        prev.disabled = page === 1; next.disabled = page === last;
-        nav.querySelector('span').textContent = `Page ${n(page)} of ${n(last)}`;
+        const [down, up] = nav.querySelectorAll('button'), top = state.sort === 'top';  // left: further down the list
+        down.textContent = top ? '« Lower' : '« Older'; up.textContent = top ? 'Higher »' : 'Newer »';
+        down.disabled = page === last; up.disabled = page === 1;
+        nav.querySelector('span').textContent = !list.length ? '' : top
+          ? `Places ${n((page - 1) * SHOW + 1)}–${n((page - 1) * SHOW + list.length)} of ${n(all.length)}`
+          : new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).formatRange(list.at(-1).ms, list[0].ms);
       }
       $('cards').replaceChildren(...list.map(card));
       const age = new Date(data.updated).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -315,7 +318,7 @@
       }
       const turn = step => { page += step; update(); $('controls').scrollIntoView(); };
       for (const nav of document.querySelectorAll('.pages'))
-        nav.append(el('button', { onclick: () => turn(-1), disabled: true }, '« Prev'), el('span'), el('button', { onclick: () => turn(1), disabled: true }, 'Next »'));
+        nav.append(el('button', { onclick: () => turn(1), disabled: true }, '«'), el('span'), el('button', { onclick: () => turn(-1), disabled: true }, '»'));
       try {
         const r = await fetch(SCORES);
         if (!r.ok) throw new Error(r.status);
