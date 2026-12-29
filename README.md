@@ -35,6 +35,8 @@ Better version: missing data filled from the other filters.<br>NGC 1566<br>65.00
 
 Images: JWST: NASA, ESA, CSA, STScI. Hubble: NASA, ESA, STScI. Roman: NASA, STScI. Euclid: ESA Euclid/Euclid Consortium/NASA/DR1-2026, CC BY-NC 3.0 IGO, color method by [Jackie Branc](https://bsky.app/profile/jackiebranc.com).
 
+**[Leaderboard](https://yuval-harpaz.github.io/astro/leaderboard.html)**: the most liked and shared pictures of the four bots. You can like them there too, without a Bluesky account.
+
 ## News pages
 New public images of each telescope, updated a few times a day:
 - [JWST](https://yuval-harpaz.github.io/astro/jwst_latest_release.html)
