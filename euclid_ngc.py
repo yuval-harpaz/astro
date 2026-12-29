@@ -42,6 +42,7 @@ VERSION = 2  # 2: missing data filled. Posts of an older version get a better pi
 FIX = 'Better version: missing data filled from the other filters.'
 BANDS = ('VIS', 'NISP-Y', 'NISP-J', 'NISP-H')
 FRAME, MAX_SIDE, FINEST = 1.5, 3000, 0.1  # frame / object size, pixels, arcsec per pixel
+NO_SIZE = 40 / 3  # arcmin: an object whose size is not known gets a picture 20 arcmin wide, and a label instead of a circle
 LEAST = 0.9  # least part of the frame with data, every band
 LOW_VIS_SIG, LOW_VIS_PART = 12, 0.35  # drop_low_vis: VIS this many x its noise, and below this part, under what Y predicts
 LIMS, FACTOR = [.03, .98], 1.0  # factor 2 (posts until 2026-12-27) left the faint arms too dark
@@ -94,11 +95,16 @@ def plan(name, release='DR1W'):
     if c.empty:
         raise ValueError(f'{name}: not in the NGC list')
     r = c.iloc[0]
-    size = float(r['size'])
+    size, source = float(r['size'] or 0), 'OpenNGC'
+    if not size:
+        size, source = catalogs.wikipedia_size(name), 'Wikipedia'
+        if not size:
+            size, source = NO_SIZE, ''
+        log(f'{name}: no size in OpenNGC, ' + (f'{size:g} arcmin in Wikipedia' if source else 'nor in Wikipedia: label without a circle'))
     side = size * FRAME * 60
     n = int(min(MAX_SIDE, side / FINEST))
     order = next((k for k, p in ((10, .4026), (11, .2013)) if p <= side / n * 1.02), 12)  # tiles at least as fine as the picture
-    return {'name': name, 'release': release, 'ra': float(r['ra']), 'dec': float(r['dec']), 'size': size, 'n': n,
+    return {'name': name, 'release': release, 'ra': float(r['ra']), 'dec': float(r['dec']), 'size': size, 'size_from': source, 'n': n,
             'region': [float(r['ra']), float(r['dec']), size * FRAME / 120], 'orders': {b: order if b == 'VIS' else min(order, 11) for b in BANDS}}
 
 
@@ -325,6 +331,8 @@ def circles(rgb, p):
     marks = []
     for i in np.nonzero(near)[0]:
         name, size = c['label'].iloc[i], float(c['size'].iloc[i] or 0)
+        if name == p['name']:
+            size = p['size'] if p['size_from'] else 0
         if name == p['name'] or (size > 0 and 0 <= x[i] < p['n'] and 0 <= y[i] < p['n']):
             marks.append((name != p['name'], -size, name, x[i] * k, (p['n'] - 1 - y[i]) * k, size, size * 60 / (p['region'][2] * 7200) * CIRCLE_SIDE / 2))
     marks = sorted(marks)[:6]
@@ -332,16 +340,22 @@ def circles(rgb, p):
     d, font = ImageDraw.Draw(im), ImageFont.truetype(font_manager.findfont('DejaVu Sans'), 24)
     for *_, name, x, y, size, rad in marks:
         rad = max(rad, 8)
-        for w, color in ((5, 'black'), (2, 'cyan')):
+        for w, color in ((5, 'black'), (2, 'cyan')) if size else ():
             d.ellipse([x - rad - w // 2, y - rad - w // 2, x + rad + w // 2, y + rad + w // 2], outline=color, width=w)
         a, b, e, g = d.textbbox((0, 0), name, font=font, stroke_width=2)
-        ty = next((q for q in (y - rad - 34, y + rad + 6) if 4 < q < im.height - 34), y - 12)
+        ty = y - (b + g) / 2 if not size else next((q for q in (y - rad - 34, y + rad + 6) if 4 < q < im.height - 34), y - 12)
         d.text((min(max(x - (e - a) / 2, 4), im.width - (e - a) - 6), min(max(ty, 4), im.height - 34)), name, font=font, fill='cyan', stroke_width=2, stroke_fill='black')
     buf = io.BytesIO()
     im.save(buf, 'JPEG', quality=92)
+    marks, bare = [m for m in marks if m[5]], [m for m in marks if not m[5]]
     sizes = ', '.join(f'{m[2]} {m[5]:g}′' for m in marks)
-    text = f"{'Circles' if len(marks) > 1 else 'Circle'}: position and size in the OpenNGC catalog ({sizes})."
-    return buf.getvalue(), im.size, text, f'The same picture, smaller, with {sizes} marked by circles.'
+    text = f"{'Circles' if len(marks) > 1 else 'Circle'}: position and size in the OpenNGC catalog ({sizes})." if marks else ''
+    if p['size_from'] == 'Wikipedia':
+        text += f" The size of {p['name']} is from Wikipedia."
+    if bare:
+        text = f"{p['name']}: the label is at its position in the OpenNGC catalog, which gives no size. {text}".strip()
+    return buf.getvalue(), im.size, text, 'The same picture, smaller, with ' + ' and '.join(
+        ([f"a label at the center of {p['name']}"] if bare else []) + ([f'{sizes} marked by circles'] if marks else [])) + '.'
 
 
 def make(name, folder, release='DR1W'):

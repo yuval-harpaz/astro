@@ -133,6 +133,33 @@ def openngc(ra=None, dec=None, rad=None):
     return df.reset_index(drop=True)
 
 
+def size_in(wikitext):
+    """Apparent size (arcmin, the larger one) in the infobox of a Wikipedia article (size_v = ...), None when there is none."""
+    m = re.search(r'^\s*\|\s*size_v\s*=(.*)$', wikitext, re.M)
+    if not m:
+        return None
+    s = re.sub(r'<ref.*|<!--.*?-->|\{\{(?:r|sfn|efn)\|.*', '', m.group(1), flags=re.I)
+    unit = next((f for rx, f in ((r'arcsec|″|\'\'|"|\{\{(?:pprime|dprime)|\bul?=\"', 1 / 60), (r"arcmin|′|'|\{\{prime", 1),
+                                 (r'°|\bdeg|\{\{deg', 60)) if re.search(rx, s, re.I)), None)
+    n = [float(x) for x in re.findall(r'\d+(?:\.\d+)?', s)]
+    return max(n[:2]) * unit if n and unit and max(n[:2]) > 0 else None
+
+
+def wikipedia_size(name):
+    """Apparent size of an object from its English Wikipedia article, None when it has no article or no size."""
+    try:
+        r = requests.get('https://en.wikipedia.org/w/api.php', timeout=(10, 30), headers={'User-Agent': 'Mozilla/5.0'}, params={
+            'action': 'query', 'format': 'json', 'formatversion': 2, 'redirects': 1, 'prop': 'revisions', 'rvprop': 'content',
+            'rvslots': 'main', 'titles': name})
+        r.raise_for_status()
+        q = r.json()['query']
+        if any('tofragment' in x for x in q.get('redirects', [])) or q['pages'][0].get('missing'):  # a line in a list
+            return None
+        return size_in(q['pages'][0]['revisions'][0]['slots']['main']['content'])
+    except (requests.RequestException, KeyError, ValueError):
+        return None
+
+
 def leda(ra, dec, rad, check=True):
     """LEDA galaxies within rad degrees: same columns as openngc. Raises when VizieR does not answer."""
     r = requests.get(VIZIER, timeout=(15, 60), params={
