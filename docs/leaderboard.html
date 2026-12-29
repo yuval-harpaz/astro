@@ -3,19 +3,34 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Space bots leaderboard</title>
+  <title>Yuval's astrobots leaderboard</title>
   <link rel="icon" type="image/x-icon" href="camelfav.ico">
   <script src="nav.js" defer></script>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0 auto; max-width: 1500px; padding: 50px 20px 30px; font-family: Arial, sans-serif; background: #0b0c10; color: #fff; }
-    h1 { margin: 0 0 6px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-bottom: 10px; }
+    h1 { margin: 0; font-size: 28px; line-height: 1.25; }
+    .nowrap { white-space: nowrap; }
+    .butterfly { height: .9em; vertical-align: -.1em; }
+    .accounts { display: flex; gap: 10px; }
+    .accounts a { display: block; border-radius: 50%; }
+    .accounts .face { width: 56px; height: 56px; display: block; }
+    .secret { background: none; border: 0; padding: 8px; margin: -8px; min-height: 0; cursor: default; line-height: 1; }
+    /* the butterfly turns the profile pictures over: telescopes on the back */
+    .accounts a { perspective: 400px; }
+    .coin { display: block; position: relative; transform-style: preserve-3d; transition: transform 1.3s cubic-bezier(.3, .1, .2, 1); }
+    .coin .face { backface-visibility: hidden; }
+    .coin .telescope { position: absolute; inset: 0; transform: rotateY(180deg); }
+    .turned .coin { transform: rotateY(540deg); }
+    .accounts a:nth-child(2) .coin { transition-delay: .12s; } .accounts a:nth-child(3) .coin { transition-delay: .24s; } .accounts a:nth-child(4) .coin { transition-delay: .36s; }
+    @media (prefers-reduced-motion: reduce) { .coin { transition: none; } }
     a { color: #66fcf1; }
     .intro { color: #c5c6c7; margin: 0 0 18px; line-height: 1.5; }
     #controls { scroll-margin-top: 50px; display: flex; flex-wrap: wrap; gap: 10px 24px; background: #1f2833; border-radius: 8px; padding: 12px 15px; margin-bottom: 12px; }
     .group { display: flex; flex-wrap: wrap; gap: 6px; }
     button { font: inherit; cursor: pointer; border-radius: 5px; border: 1px solid #8899aa; background: #0b0c10; color: #fff; padding: 7px 13px; }
-    @media (hover: hover) { button:not(.pic, :disabled, [aria-pressed=true]):hover { background: #3a4a60; } }
+    @media (hover: hover) { button:not(.pic, .secret, :disabled, [aria-pressed=true]):hover { background: #3a4a60; } }
     button:disabled { opacity: .4; cursor: default; }
     button[aria-pressed=true] { background: #66fcf1; border-color: #66fcf1; color: #0b0c10; font-weight: bold; }
     :focus-visible { outline: 2px solid #ffd166; outline-offset: 2px; }
@@ -27,7 +42,7 @@
     .card { display: flex; flex-direction: column; background: var(--back); border-radius: 10px; overflow: hidden; border-top: 3px solid var(--bot); }
     /* colors of the bots' profile pictures: blue Earth, green cactus, Mars, violet */
     .jwst { --bot: #7cc4f5; --back: #12365c; } .hst { --bot: #a5dc62; --back: #20421c; }
-    .roman { --bot: #f5ad85; --back: #562f1c; } .euclid { --bot: #cbb5fa; --back: #382a57; }
+    .roman { --bot: #f5ad85; --back: #5c1916; } .euclid { --bot: #cbb5fa; --back: #382a57; }
     .face { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--bot); background: var(--back); object-fit: cover; flex: none; }
     .meta .face { width: 24px; height: 24px; border-width: 1px; }
     .meta { display: flex; align-items: center; gap: 6px; }
@@ -46,10 +61,10 @@
     dialog { background: #1f2833; color: #fff; border: 1px solid #8899aa; border-radius: 10px; padding: 14px; width: min(640px, 94vw); max-height: 92vh; }
     dialog::backdrop { background: rgba(0, 0, 0, .75); }
     #post > button { position: sticky; top: 0; z-index: 1; }
-    @media (max-width: 600px), (pointer: coarse) { button, .actions a { min-height: 44px; } .actions a { display: inline-flex; align-items: center; } }
+    @media (max-width: 600px), (pointer: coarse) { button, .actions a { min-height: 44px; } .secret { min-height: 0; } .actions a { display: inline-flex; align-items: center; } }
     @media (max-width: 600px) {
       body { padding: 50px 12px 24px; }
-      h1 { font-size: 25px; }
+      h1 { font-size: 22px; }
       .intro { font-size: 14px; margin-bottom: 12px; }
       #controls { padding: 8px; gap: 8px; }
       #controls .group { width: 100%; flex-wrap: nowrap; gap: 5px; }
@@ -62,9 +77,17 @@
   </style>
 </head>
 <body>
-  <h1>Space bots leaderboard</h1>
-  <p class="intro">The most liked and shared pictures of my bots on Bluesky. By <a href="https://bsky.app/profile/yuvharpaz.bsky.social">Yuval Harpaz</a>.<br>
-    Points: 1 for a like, 5 for a repost or a quote, 1 for a like on a post that quotes the picture<span id="site-rule" hidden>, 1 for a like here</span>. My own shares don't count.</p>
+  <header>
+    <h1>The most liked and shared pictures of <a href="https://bsky.app/profile/yuvharpaz.bsky.social" target="_blank" rel="noopener">Yuval</a>'s astrobots on <span class="nowrap">Bluesky <button class="secret" id="butterfly" aria-label="Butterfly"><img class="butterfly" src="bsky.png" alt=""></button></span></h1>
+    <div class="accounts">
+      <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank" rel="noopener" title="JWST bot on Bluesky"><span class="coin"><img class="face jwst" data-bot="jwst" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="JWST bot on Bluesky"><img class="face jwst telescope" src="telescopes/jwst.jpg" alt=""></span></a>
+      <a href="https://bsky.app/profile/astrobothst.bsky.social" target="_blank" rel="noopener" title="Hubble bot on Bluesky"><span class="coin"><img class="face hst" data-bot="hst" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Hubble bot on Bluesky"><img class="face hst telescope" src="telescopes/hst.jpg" alt=""></span></a>
+      <a href="https://bsky.app/profile/astrobotroman.bsky.social" target="_blank" rel="noopener" title="Roman bot on Bluesky"><span class="coin"><img class="face roman" data-bot="roman" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Roman bot on Bluesky"><img class="face roman telescope" src="telescopes/roman.jpg" alt=""></span></a>
+      <a href="https://bsky.app/profile/astroboteuclid.bsky.social" target="_blank" rel="noopener" title="Euclid bot on Bluesky"><span class="coin"><img class="face euclid" data-bot="euclid" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Euclid bot on Bluesky"><img class="face euclid telescope" src="telescopes/euclid.jpg" alt=""></span></a>
+    </div>
+  </header>
+  <p class="intro" id="credit" hidden>Telescope pictures: JWST, Hubble and Roman by NASA. Euclid by <a href="https://commons.wikimedia.org/wiki/File:Euclid_looking_into_the_Universe_ESA24697255_(cropped).jpg">ESA</a>, <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>, cropped.</p>
+  <p class="intro">Points: 1 for a like, 5 for a repost or a quote, 1 for a like on a post that quotes the picture<span id="site-rule" hidden>, 1 for a like here</span>. My own shares don't count.</p>
   <div id="controls">
     <div class="group" id="bot" role="group" aria-label="Bot"></div>
     <div class="group" id="period" role="group" aria-label="Posted in the last"></div>
@@ -218,6 +241,8 @@
     $('close').onclick = () => $('post').close();
     $('post').addEventListener('close', () => $('frame').replaceChildren());
     $('post').addEventListener('click', e => { if (e.target === $('post')) $('post').close(); });
+
+    $('butterfly').onclick = () => { $('credit').hidden = !document.querySelector('.accounts').classList.toggle('turned'); };
 
     // ---- likes on this page
     async function call(path, body) {
