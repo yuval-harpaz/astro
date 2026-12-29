@@ -32,7 +32,7 @@
     #controls { scroll-margin-top: 50px; display: flex; flex-wrap: wrap; gap: 10px 24px; background: #1f2833; border-radius: 8px; padding: 12px 15px; margin-bottom: 12px; }
     .group { display: flex; flex-wrap: wrap; gap: 6px; }
     button { font: inherit; cursor: pointer; border-radius: 5px; border: 1px solid #8899aa; background: #0b0c10; color: #fff; padding: 7px 13px; }
-    @media (hover: hover) { button:not(.pic, .secret, :disabled, [aria-pressed=true]):hover { background: #3a4a60; } }
+    @media (hover: hover) { button:not(.pic, .secret, .like, :disabled, [aria-pressed=true]):hover { background: #3a4a60; } }
     button:disabled { opacity: .4; cursor: default; }
     button[aria-pressed=true] { background: #66fcf1; border-color: #66fcf1; color: #0b0c10; font-weight: bold; }
     :focus-visible { outline: 2px solid #ffd166; outline-offset: 2px; }
@@ -59,7 +59,10 @@
     .points { font-size: 24px; font-weight: bold; } .points small { font-size: 14px; font-weight: normal; color: #d3d8de; }
     .parts { color: #d3d8de; font-size: 14px; line-height: 1.5; }
     .actions { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
-    .like[aria-pressed=true] { background: #ff6b8a; border-color: #ff6b8a; }
+    .like, .like[aria-pressed=true] { background: none; border: 0; padding: 6px; margin: -6px 0 -6px -6px; line-height: 0; }
+    .like svg { width: 32px; height: 32px; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linejoin: round; transition: transform .15s; }
+    .like[aria-pressed=true] svg { fill: #f5223d; stroke: #f5223d; }
+    @media (hover: hover) { .like:not(:disabled):hover svg { transform: scale(1.15); } }
     dialog { background: #1f2833; color: #fff; border: 1px solid #8899aa; border-radius: 10px; padding: 14px; width: min(640px, 94vw); max-height: 92vh; }
     dialog::backdrop { background: rgba(0, 0, 0, .75); }
     #post > button { position: sticky; top: 0; z-index: 1; }
@@ -82,13 +85,13 @@
   <header>
     <h1>The most liked and shared pictures of <a href="https://bsky.app/profile/yuvharpaz.bsky.social" target="_blank" rel="noopener">Yuval</a>'s astrobots on <span class="nowrap">Bluesky <button class="secret" id="butterfly" aria-label="Butterfly"><img class="butterfly" src="bsky.png" alt=""></button></span></h1>
     <div class="accounts">
-      <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank" rel="noopener" title="JWST bot on Bluesky"><span class="coin"><img class="face jwst" data-bot="jwst" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="JWST bot on Bluesky"><img class="face jwst telescope" src="telescopes/jwst.jpg" alt=""></span></a>
       <a href="https://bsky.app/profile/astrobothst.bsky.social" target="_blank" rel="noopener" title="Hubble bot on Bluesky"><span class="coin"><img class="face hst" data-bot="hst" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Hubble bot on Bluesky"><img class="face hst telescope" src="telescopes/hst.jpg" alt=""></span></a>
-      <a href="https://bsky.app/profile/astrobotroman.bsky.social" target="_blank" rel="noopener" title="Roman bot on Bluesky"><span class="coin"><img class="face roman" data-bot="roman" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Roman bot on Bluesky"><img class="face roman telescope" src="telescopes/roman.jpg" alt=""></span></a>
+      <a href="https://bsky.app/profile/astrobotjwst.bsky.social" target="_blank" rel="noopener" title="JWST bot on Bluesky"><span class="coin"><img class="face jwst" data-bot="jwst" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="JWST bot on Bluesky"><img class="face jwst telescope" src="telescopes/jwst.jpg" alt=""></span></a>
       <a href="https://bsky.app/profile/astroboteuclid.bsky.social" target="_blank" rel="noopener" title="Euclid bot on Bluesky"><span class="coin"><img class="face euclid" data-bot="euclid" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Euclid bot on Bluesky"><img class="face euclid telescope" src="telescopes/euclid.jpg" alt=""></span></a>
+      <a href="https://bsky.app/profile/astrobotroman.bsky.social" target="_blank" rel="noopener" title="Roman bot on Bluesky"><span class="coin"><img class="face roman" data-bot="roman" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Roman bot on Bluesky"><img class="face roman telescope" src="telescopes/roman.jpg" alt=""></span></a>
     </div>
   </header>
-  <p id="credit">Image credits: JWST: NASA, ESA, CSA, STScI · Hubble: NASA, ESA, STScI · Roman: NASA, STScI · Euclid: ESA/Euclid/Euclid Consortium/NASA, <a href="https://creativecommons.org/licenses/by-nc/3.0/igo/">CC BY-NC 3.0 IGO</a> · Telescopes: NASA, <a href="https://commons.wikimedia.org/wiki/File:Euclid_looking_into_the_Universe_ESA24697255_(cropped).jpg" title="Picture of Euclid by ESA, cut to fit the circle">ESA</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>)</p>
+  <p id="credit">Image credits: Hubble: NASA, ESA, STScI · JWST: NASA, ESA, CSA, STScI · Euclid: ESA/Euclid/Euclid Consortium/NASA, <a href="https://creativecommons.org/licenses/by-nc/3.0/igo/">CC BY-NC 3.0 IGO</a> · Roman: NASA, STScI · Telescopes: NASA, <a href="https://commons.wikimedia.org/wiki/File:Euclid_looking_into_the_Universe_ESA24697255_(cropped).jpg" title="Picture of Euclid by ESA, cut to fit the circle">ESA</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>)</p>
   <p class="intro">Points: 1 for a like, 5 for a repost or a quote, 1 for a reply, 1 for a like on a post that quotes the picture<span id="site-rule" hidden>, 1 for a like here</span>. My own shares and the bots' replies don't count.</p>
   <div id="controls">
     <div class="group" id="bot" role="group" aria-label="Bot"></div>
@@ -111,7 +114,7 @@
     const API = 'https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?';
     const SHOW = 20, AROUND = 15;  // posts on a page; the page and 15 posts before and after it are counted again live
     const CHOICES = {
-      bot: { all: 'All bots', jwst: 'JWST', hst: 'Hubble', roman: 'Roman', euclid: 'Euclid' },
+      bot: { all: 'All bots', hst: 'Hubble', jwst: 'JWST', euclid: 'Euclid', roman: 'Roman' },  // by launch
       period: { week: 'Week', month: 'Month', year: 'Year', all: 'All time' },
       sort: { top: 'Top', new: 'Newest' } };
     const DAYS = { week: 7, month: 30, year: 365, all: Infinity };
@@ -195,7 +198,9 @@
       if (siteOk) parts.push(many(p.site || 0, 'like') + ' here');
       const actions = el('div', { className: 'actions' });
       if (siteOk) {
-        const b = el('button', { className: 'like', onclick: () => like(p, b) }, mine.has(key(p)) ? '♥ Liked' : '♡ Like here');
+        const b = el('button', { className: 'like', title: mine.has(key(p)) ? 'Take the like back' : 'Like', onclick: () => like(p, b),
+          innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4 12.6a5 5 0 0 1 7-7.1l1 1 1-1a5 5 0 0 1 7 7.1z"/></svg>' });
+        b.setAttribute('aria-label', 'Like ' + p.title);
         b.setAttribute('aria-pressed', mine.has(key(p)));
         b.dataset.key = key(p);
         actions.append(b);
