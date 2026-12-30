@@ -36,6 +36,7 @@ S3 = 'https://nasa-irsa-euclid-dr1.s3.us-east-1.amazonaws.com/'
 TILES = os.path.join(HERE, 'docs', 'euclid_mer_tiles.csv')
 LOG = os.path.join(HERE, 'docs', 'bot_euclid_posts.csv')
 FAILED = os.path.join(HERE, 'docs', 'bot_euclid_failed.csv')
+TARGETS = os.path.join(HERE, 'docs', 'targets.csv')  # objects without NGC numbers
 LIST = os.path.join(HERE, 'docs', 'euclid_ngc_list.csv')
 LOG_COLUMNS = ['name', 'ra', 'dec', 'size', 'pixels', 'posted', 'post', 'version', 'fix', 'circle']
 VERSION = 2  # 2: missing data filled. Posts of an older version get a better picture as a reply
@@ -91,11 +92,16 @@ def get_range(url, a, b):
 # ---------- the picture ----------
 def plan(name, release='DR1W'):
     c = catalogs.openngc()
-    c = c[c['label'] == name]
-    if c.empty:
-        raise ValueError(f'{name}: not in the NGC list')
-    r = c.iloc[0]
-    size, source = float(r['size'] or 0), 'OpenNGC'
+    c, source = c[c['label'] == name], 'OpenNGC'
+    if c.empty:  # beyond NGC: planetary nebulae and others
+        with open(TARGETS) as f:
+            c = [t for t in csv.DictReader(f) if t['name'] == name]
+        if not c:
+            raise ValueError(f'{name}: not in the NGC list, nor in targets.csv')
+        r, source = c[0], 'HASH' if c[0]['kind'] == 'PN' else 'Stellarium'
+    else:
+        r = c.iloc[0]
+    size = float(r['size'] or 0)
     if not size:
         size, source = catalogs.wikipedia_size(name), 'Wikipedia'
         if not size:
@@ -159,10 +165,10 @@ def cutout(p, band, folder):
 def band_image(p, band, folder):
     """The band on the picture's grid, first row at the bottom, nan = no data."""
     k, n = p['orders'][band], p['n']
-    d = os.path.join(folder, 'tiles', f'{band}_{k}')
+    d = os.path.join(folder, 'tiles', f'{band}_{k}' if p['release'] == 'DR1W' else f'{p["release"]}_{band}_{k}')
     os.makedirs(d, exist_ok=True)
     ids = [int(t) for t in cl.euclid_tile_list(p['region'], n, k)]
-    base = cl.euclid_hips(f'Euclid-DR1W_{band}.fits')
+    base = cl.euclid_hips(f'Euclid-{p["release"]}_{band}.fits')  # DR1W wide survey, DR1D deep fields
     with ThreadPoolExecutor(8) as ex:
         paths = list(ex.map(_tile, [(cl.hpx_tile_url(base, k, t), os.path.join(d, f'{t}.fits')) for t in ids]))
     have = sorted((t, f) for t, f in zip(ids, paths) if f)
@@ -324,7 +330,9 @@ def circles(rgb, p):
     """A small copy with a circle for each NGC / IC object in the picture. rgb: first row at the bottom -> jpg, (width, height), text, alt"""
     from matplotlib import font_manager
     from PIL import Image, ImageDraw, ImageFont
-    c = catalogs.openngc()
+    c = catalogs.openngc()[['label', 'ra', 'dec', 'size']]
+    if p['name'] not in set(c['label']):
+        c.loc[len(c)] = [p['name'], p['ra'], p['dec'], p['size']]
     x, y = WCS(fits.Header.fromstring(cl.euclid_header(p['region'], p['n']))).world_to_pixel_values(c['ra'].astype(float), c['dec'].astype(float))
     near = (np.abs(c['dec'].astype(float) - p['dec']) < 1).values & np.isfinite(x) & np.isfinite(y)
     k = CIRCLE_SIDE / p['n']
@@ -349,7 +357,7 @@ def circles(rgb, p):
     im.save(buf, 'JPEG', quality=92)
     marks, bare = [m for m in marks if m[5]], [m for m in marks if not m[5]]
     sizes = ', '.join(f'{m[2]} {m[5]:g}′' for m in marks)
-    text = f"{'Circles' if len(marks) > 1 else 'Circle'}: position and size in the OpenNGC catalog ({sizes})." if marks else ''
+    text = f"{'Circles' if len(marks) > 1 else 'Circle'}: position and size in the {p['size_from'] if p['size_from'] in ('HASH', 'Stellarium') else 'OpenNGC'} catalog ({sizes})." if marks else ''
     if p['size_from'] == 'Wikipedia':
         text += f" The size of {p['name']} is from Wikipedia."
     if bare:
