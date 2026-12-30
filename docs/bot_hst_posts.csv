@@ -605,3 +605,4 @@ NGC4294,2026-12-29 12:41:06.000,ifoq50020_drc.fits,f657n,NGC 4294;LEDA 93117,htt
 ANY,2026-12-29 12:32:02.000,jfoq50010_drc.fits;jfoq50ezq_drc.fits,f814w;f606w,,skip: no named objects
 NGC-1399,2026-12-30 01:42:59.000,ifey01010_drc.fits,f275w,,skip: UV only
 NGC-1399,2026-12-30 06:48:36.000,ifey02010_drc.fits;ifey02020_drc.fits;ifey01020_drc.fits;ifey01010_drc.fits,f275w,,skip: UV only
+NAME-FORNAX-H3,2026-12-30 13:00:45.000,iflf15gaq_drc.fits;iflf15g9q_drc.fits;iflf07010_drc.fits,f343n;f336w,,skip: UV only
