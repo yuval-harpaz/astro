@@ -112,6 +112,8 @@ def main():
     m = update(m.astype(str), old, dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d'))
     texts = mosaic_texts()
     posted |= {n for n in m['name'] if re.match(r'(NGC|IC|M) \d', n) and re.search(rf'\b{re.escape(n)}(?![\dA-Z])', texts)}
+    # posts say 'HH 502' for the 'HH 502 star' of the list, and 'PN 021.9-00.8' for '021.9-00.8'
+    posted |= {n for n in m['name'] if (re.match(r'HH \d+(?= ?(star|jet))', n) or [''])[0] in posted or f'PN {n}' in posted}
     m.loc[m['name'].isin(posted) & (m['status'] == ''), 'status'] = 'posted'
     m.to_csv(FOUND, index=False)
     new = m[~m['name'].isin(old['name'])]

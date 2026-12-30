@@ -100,15 +100,15 @@ def offsets(ra, dec, ra0, dec0):
     return ((ra - ra0 + 180) % 360 - 180) * np.cos(np.radians(dec0)), dec - dec0
 
 
-def bot_lists(csv):
-    """The lists (file names) of the fields the GitHub bot announced, or still will."""
+def new_lists(csv):
+    """The lists (file names) of the fields the GitHub bot will still announce: it goes first."""
     lg = rn.read_log()
-    if 'objects' in lg:
-        lg = lg[lg['objects'] == '']
+    lg = lg[lg['objects'] == '']
     done = set(zip(lg['proposal_id'], lg['title'], lg['target'], lg['field']))
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     new = csv['last_release'].map(lambda t: now - dt.datetime.strptime(t, rn.TFMT) < dt.timedelta(days=rn.ANNOUNCE_DAYS))
-    return set(csv[new | [k in done for k in zip(csv['proposal_id'], csv['title'], csv['target'], csv['field'])]]['tiles']) - {''}
+    wait = [k not in done for k in zip(csv['proposal_id'], csv['title'], csv['target'], csv['field'])]
+    return set(csv[new & wait]['tiles']) - {''}
 
 
 def picture_tiles(t, ra, dec, side, visits=rn.MAX_VISITS):
@@ -205,18 +205,22 @@ def make_queue():
     t, idx = all_tiles()
     csv = rn.read_csv().astype(str)
     csv = csv[(csv['level'] == '3') & (csv['calib'] == '0')]
-    every = t
-    t = t[~t['file'].isin(bot_lists(csv))]
+    # also fields the bot announced: its mosaic shows one object of a field. What has a picture is known from the watch list
+    import roman_watch
+    found = roman_watch.read_found()
+    todo = set(found.loc[(found['status'] == '') & found['why'].isin(['ngc', 'messier']), 'name'])
+    t = t[~t['file'].isin(new_lists(csv))]
     pos = t.drop_duplicates('pos')[['ra', 'dec']].to_numpy(float)
     objs = catalogs.openngc()
     objs['size'] = pd.to_numeric(objs['size'], errors='coerce').fillna(0)
     objs = objs[~objs['otype'].isin(rn.NOT_NAMED) & objs['ids'].map(lambda x: any(i.startswith('NGC') for i in x))]
-    objs = objs[[o['label'] in AGAIN or in_tiles(o, pos) for _, o in objs.iterrows()]].sort_values('size', ascending=False, kind='stable')
+    objs = objs[objs['label'].isin(todo)]
+    objs = objs[[in_tiles(o, pos) for _, o in objs.iterrows()]].sort_values('size', ascending=False, kind='stable')
     rows, used = [], set()
     for i, o in objs.iterrows():
         if i in used:
             continue
-        use = every if o['label'] in AGAIN else t
+        use = t
         side = fitting_side(use, o)
         p = picture_tiles(use, o['ra'], o['dec'], side)
         if not len(p):
