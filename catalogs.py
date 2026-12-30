@@ -23,6 +23,8 @@ VIZIER = 'https://vizier.cfa.harvard.edu/viz-bin/asu-tsv'
 # OpenNGC types -> SIMBAD object type codes
 OTYPES = {'G': 'G', 'GPair': 'PaG', 'GTrpl': 'GrG', 'GGroup': 'GrG', 'GCl': 'GlC', 'OCl': 'OpC', 'Cl+N': 'OpC', '*Ass': 'As*', 'PN': 'PN',
           'SNR': 'SNR', 'HII': 'HII', 'RfN': 'RNe', 'EmN': 'HII', 'Neb': 'GNe', 'Nova': 'No*', '*': '*', '**': '**', 'Other': '?'}
+# Messier objects with no NGC or IC number (the other two, M 24 and M 25, have IC numbers)
+MESSIER_ONLY = [['M 45', 'OpC', 56.60083, 24.11389, 120.0, 'M 45'], ['M 40', '**', 185.55221, 58.08294, 0.83, 'M 40']]
 SAME_ARCSEC = 6  # an NGC / IC galaxy without a LEDA entry of its name is the LEDA galaxy this close to it
 # alternate names in LEDA that make a better label than the LEDA number
 LEDA_NAMES = [r'(NGC)(\d+[A-Z]?)', r'(IC)(\d+[A-Z]?)', r'(UGC)(\d+[A-Z]?)', r'(ESO)(\d+-\d+[A-Z]?)']
@@ -54,6 +56,7 @@ def build():
                         'ra': df['raj2000'].astype(float).round(5), 'dec': df['dej2000'].astype(float).round(5),
                         'size': (pd.to_numeric(df['maj_ax_deg']) * 60).round(2),  # major axis, arcmin
                         'ids': [';'.join(ids[n]) for n in df['label']]})
+    out = pd.concat([out, pd.DataFrame(MESSIER_ONLY, columns=out.columns)], ignore_index=True)
     out.to_csv(OPENNGC, index=False)
     return out
 

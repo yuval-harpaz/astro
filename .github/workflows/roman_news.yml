@@ -27,11 +27,17 @@ jobs:
           HF_HUB_DISABLE_PROGRESS_BARS: 1
       run: |
         python roman_news.py
+    - name: watch list
+      env:
+          HF_ROMAN: ${{ secrets.HF_ROMAN }}
+      run: |
+        # docs/roman_found.csv: objects of the list (docs/targets.csv, NGC, IC, Messier) that have Roman data now
+        python roman_watch.py || git checkout -- docs/roman_found.csv
     - name: check news
       run: |
         git config --global user.name "actions"
         git config --global user.email "actions@github"
-        if [ -n "$(git status --porcelain docs/roman_latest.csv docs/roman_state.json docs/bot_roman_posts.csv)" ] || [ -n "$(git log origin/main..HEAD --oneline)" ]; then
+        if [ -n "$(git status --porcelain docs/roman_latest.csv docs/roman_state.json docs/bot_roman_posts.csv docs/roman_found.csv)" ] || [ -n "$(git log origin/main..HEAD --oneline)" ]; then
           echo "IS_NEW=true" >> $GITHUB_ENV
         else
           echo "no changes"
@@ -39,7 +45,7 @@ jobs:
         fi
     - name: commit files
       run: |
-        git add docs/roman_latest.csv docs/roman_state.json
+        git add docs/roman_latest.csv docs/roman_state.json docs/roman_found.csv
         [ -f docs/bot_roman_posts.csv ] && git add docs/bot_roman_posts.csv
         git diff --cached --quiet || git commit -m "auto update roman csv"
         git pull --no-rebase --no-edit
