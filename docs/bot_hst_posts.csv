@@ -603,3 +603,4 @@ J0548-3716,2026-12-29 11:35:56.000,ifptl7caq_drz.fits,f105w,,skip: no named obje
 J0101+422,2026-12-29 10:15:29.000,ifpz01020_drc.fits;ifpz01030_drc.fits;ifpz01010_drz.fits,f160w;f621m,,skip: no named objects
 NGC4294,2026-12-29 12:41:06.000,ifoq50020_drc.fits,f657n,NGC 4294;LEDA 93117,https://bsky.app/profile/astrobothst.bsky.social/post/3n5tciy57z52y
 ANY,2026-12-29 12:32:02.000,jfoq50010_drc.fits;jfoq50ezq_drc.fits,f814w;f606w,,skip: no named objects
+NGC-1399,2026-12-30 01:42:59.000,ifey01010_drc.fits,f275w,,skip: UV only
