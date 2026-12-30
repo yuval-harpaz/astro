@@ -425,13 +425,14 @@ def post_text(r, csv=None):
     csv = rn.read_csv().astype(str) if csv is None else csv
     names, filts, progs = r['objects'].split(';'), r['filters'].split(';'), r['proposal_id'].split(';')
     pis = [next((x for x in csv.loc[csv['proposal_id'] == i, 'pi'] if x.strip() and x != 'nan'), '') for i in progs]  # MAST does not tell all
+    kind = 'Filter' if len(filts) == 1 else 'Filters, averaged in grey' if r['note'].startswith('grey') else 'RGB filters'
     prog = '; '.join(f"{i}, PI {pi}" if pi else i for i, pi in zip(progs, pis))
     if r['fix_of']:
         text = rn.with_names(lambda some: f"\U0001F916 A fuller #Roman picture of {some or names[0]}: the first one missed visits that cover its black areas.\n"
                              f"{float(r['ra']):.3f} {float(r['dec']):+.3f}\n{'RGB filters' if len(filts) > 1 else 'Filter'}: {', '.join(filts)}. {rn.CREDIT}", names)
         return text
     text = rn.with_names(lambda some: f"\U0001F916 {'Again, now whole. ' if names[0] in AGAIN else ''}From the #Roman archive, not new data ({released(r)}): "
-                         f"{some or names[0]}\n{float(r['ra']):.3f} {float(r['dec']):+.3f}\n{'RGB filters' if len(filts) > 1 else 'Filter'}: {', '.join(filts)}. "
+                         f"{some or names[0]}\n{float(r['ra']):.3f} {float(r['dec']):+.3f}\n{kind}: {', '.join(filts)}. "
                          f"Program{'s' if len(progs) > 1 else ''} {prog}. {rn.CREDIT}", names)
     if not text.endswith(rn.CREDIT) or len(text) > rn.BSKY_LIMIT:
         raise ValueError(f'the text is too long, the credit would be cut: {text}')
