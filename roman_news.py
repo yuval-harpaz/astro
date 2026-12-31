@@ -1125,8 +1125,21 @@ def with_names(text, names):
 
 def read_log():
     if os.path.isfile(LOG):
-        return pd.read_csv(LOG, dtype=str, keep_default_na=False).reindex(columns=LOG_COLUMNS, fill_value='')
+        return one_each(pd.read_csv(LOG, dtype=str, keep_default_na=False).reindex(columns=LOG_COLUMNS, fill_value=''))
     return pd.DataFrame(columns=LOG_COLUMNS)
+
+
+def one_each(lg):
+    """One row per post. The workflow and roman_ngc.py (on the computer) add rows to the log at the same time; git keeps the lines of
+    both (.gitattributes: merge=union), which can leave an older copy of a row that one of them completed: the fullest stays."""
+    key = [a if a.startswith('http') else m if m.startswith('http') else f'row {i}' for i, (a, m) in enumerate(zip(lg['announce'], lg['mosaic']))]
+    full = (lg != '').sum(axis=1).tolist()
+    best = {}
+    for i, k in enumerate(key):
+        if k not in best or full[i] > full[best[k]]:
+            best[k] = i
+    first = list(dict.fromkeys(key))  # in the order they were posted
+    return lg.iloc[[best[k] for k in first]].reset_index(drop=True)
 
 
 def tiles_of(row):

@@ -1,0 +1,2 @@
+# the workflow and roman_ngc.py add rows at the same time: keep both (roman_news.one_each drops double rows)
+docs/bot_roman_posts.csv merge=union

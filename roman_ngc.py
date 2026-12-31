@@ -611,7 +611,7 @@ def push_list():
     for wait in (5, 30, None):  # the GitHub bot may push at the same time
         git('fetch', '-q', REMOTE, 'main')
         base = git('rev-parse', 'FETCH_HEAD').decode().strip()
-        lg = pd.read_csv(io.BytesIO(git('show', f'{base}:{path}')), dtype=str, keep_default_na=False).reindex(columns=rn.LOG_COLUMNS, fill_value='')
+        lg = rn.one_each(pd.read_csv(io.BytesIO(git('show', f'{base}:{path}')), dtype=str, keep_default_na=False).reindex(columns=rn.LOG_COLUMNS, fill_value=''))
         new = []
         for _, r in q.iterrows():
             reply = r['reply'] if r['reply'].startswith('http') else ''
