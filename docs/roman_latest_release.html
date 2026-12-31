@@ -64,7 +64,8 @@
     .tools button:disabled { opacity: 0.5; cursor: default; }
     .batchbar { display: none; border-left: 3px solid #d4a72c; padding-left: 10px; }
     .batchbar.on { display: flex; }
-    .grid .cell.focus { outline: 3px solid #45e0ff; outline-offset: -3px; z-index: 1; }
+    .grid .cell.focus, .grid .nofile { outline: 3px solid #ff3b30; outline-offset: -3px; z-index: 1; }
+    .grid .nofile { width: 76px; height: 76px; display: grid; place-items: center; text-align: center; font-size: 11px; color: #ffb3ae; }
     .map { display: block; margin: 4px 0; background: #000; cursor: crosshair; touch-action: none; }
     .grid .rowlab { font-size: 10px; color: #8899aa; align-self: center; padding-right: 4px; white-space: nowrap; }
     #search { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
@@ -278,7 +279,7 @@
           try {
             const t = (await fileList(r.tiles)).filter(t => t.ra !== '' && Sky.sep(+t.ra, +t.dec, ra, dec) <= HIT)
               .map(t => ({ ...t, sep: Sky.sep(+t.ra, +t.dec, ra, dec) })).sort((a, b) => a.sep - b.sep);
-            if (t.length) { match.add(r.id); hits[r.id] = { label, tiles: t }; }
+            if (t.length) { match.add(r.id); hits[r.id] = { label, tiles: t, ra, dec }; }
           } catch (e) { match.add(r.id); hits[r.id] = { label, near: true }; }
         } else { match.add(r.id); hits[r.id] = { label, near: true }; }
       }));
@@ -393,12 +394,17 @@
       let fld = st.fields.findIndex(f => f.label === s.field);
       const focus = (s.tile || s.at) && st.files.find(t => t.cell === (s.tile || s.at));
       if (focus) fld = focus.fld;
+      const found = s.q ? await targets(st, s.q, r.id) : [];  // the tiles that hold the position searched for
+      if (fld < 0 && found.length) fld = found[0].fld;
       if (fld < 0) fld = st.fields.findIndex(f => f.label === r.field);  // the card's own field first
       st.fld = fld = Math.max(fld, 0);
       const field = st.fields.length > 1 ? st.fields[fld].label : '';
       const filters = st.filters.filter(f => st.files.some(t => t.fld === fld && t.filter === f));
       const count = f => st.files.filter(t => t.fld === fld && t.filter === f).length;
-      const filt = filters.includes(s.filter) ? s.filter : filters.reduce((a, f) => count(f) > count(a) ? f : a, filters[0]);
+      const mark = s.at && focus ? [focus] : found.filter(t => t.fld === fld);
+      st.marks = [...new Map(mark.map(t => [t.pos, { col: t.col, row: t.row, pos: t.pos }])).values()];
+      const there = filters.filter(f => mark.length && st.files.some(t => t.pos === mark[0].pos && t.filter === f));  // rather a filter that has the tile
+      const filt = filters.includes(s.filter) ? s.filter : (there.length ? there : filters).reduce((a, f) => count(f) > count(a) ? f : a);
       if (s.filter !== filt || s.field !== field) history.replaceState(null, '', href({ ...s, filter: filt, field }));  // the address names what is shown
       s = state();
       const cells = cellsOf(st, filt);
@@ -418,7 +424,7 @@
           <button class="dir" title="Files are saved straight into this folder, without asking for each one. Click to choose another">Save to: choose folder…</button>
           <button class="sh" title="A shell script with one curl line per file (always the whole ASDF files: curl cannot cut out the image)">curl script (ASDF)</button></div>
           <div class="tools batchbar"><span>Batch select, filters:</span><span class="bf"></span><span class="wait">then click tiles to select them (click again to unselect)</span></div>
-          <canvas class="map" title="The whole field, a dot per tile; the box is the part shown below. Click or drag to move there"></canvas>
+          <canvas class="map" title="The whole field, a dot per tile; the blue box is the part shown below, a red square the tile searched for. Click or drag to move there"></canvas>
           <div class="grid"></div><p class="wait">${st.l3 ? "North up, east left, as on the sky; each box is a 4.6' tile (skycell). Where STScI reprocessed a tile (pipeline 1.2.0), that version is shown; older previews (east right) are mirrored to match."
             : 'A row per exposure (in time order), a column per detector (WFI01-18).'} Click one for all its files.</p></div>`);
         p = div.querySelector('.panel');
@@ -455,11 +461,33 @@
       st.here = filters; st.filt = filt; batchBar(p, st);
       st.cells = cells;
       drawCells(div, st, s);
-      if (s.at) {
-        const c = p.querySelector(`.cell[data-cell="${CSS.escape(s.at)}"]`);
-        if (c) { c.classList.add('focus'); c.scrollIntoView({ block: 'center', inline: 'center' }); }
+      // the tile searched for: marked, and in the middle of the box when the grid opens (not again after the reader moves away)
+      const g = p.querySelector('.grid');
+      st.marks.forEach(m => {
+        const i = cells.findIndex(c => c.files[0].pos === m.pos);
+        if (i >= 0) {
+          const el = g.querySelectorAll('.cell')[i], im = el.querySelector('img'); el.classList.add('focus');
+          if (im) { im.fetchPriority = 'high'; im.loading = 'eager'; }  // its picture before the hundreds around it
+        }
+        else g.insertAdjacentHTML('beforeend', `<div class="nofile" style="grid-column:${m.col + 1};grid-row:${m.row + 1}">no ${esc(filt)} here</div>`);
+      });
+      if (st.marks.length) {
+        const m = st.marks[0], key = fld + ':' + m.pos;
+        if (s.at || p.dataset.jump !== key) {
+          g.scrollLeft = (m.col + 0.5) * CELL - g.clientWidth / 2; g.scrollTop = (m.row + 0.5) * CELL - g.clientHeight / 2;
+          if (s.at) g.scrollIntoView({ block: 'center' });
+        }
+        p.dataset.jump = key;
       }
       return st;
+    }
+    const TILE_IN = 0.0385;  // degrees, half a tile
+    async function targets(st, q, id) {  // level-3 files whose tile holds the position of the search, the nearest tile first
+      const h = st.l3 && await search(q).then(x => x.hits[id]).catch(() => null);
+      if (!h || !h.tiles) return [];
+      const by = new Map(st.files.map(t => [t.obs_id, t])), c = Math.cos(h.dec * Math.PI / 180);
+      const ts = h.tiles.map(t => by.get(t.obs_id)).filter(Boolean);
+      return ts.filter((t, i) => t.pos === ts[0].pos || (Math.abs(((t.ra - h.ra + 540) % 360) - 180) * c < TILE_IN && Math.abs(t.dec - h.dec) < TILE_IN));
     }
     function drawCells(div, st, s) {
       const g = div.querySelector('.grid'), cells = st.cells;
@@ -553,6 +581,8 @@
       c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, m.width, m.height); c.drawImage(st.mapBase, 0, 0);
       c.setTransform(dpr, 0, 0, dpr, 0, 0); c.strokeStyle = '#45e0ff'; c.lineWidth = 1.5;
       c.strokeRect(g.scrollLeft / CELL * k, g.scrollTop / CELL * k, Math.max(g.clientWidth / CELL * k, 3), Math.max(g.clientHeight / CELL * k, 3));
+      c.strokeStyle = '#ff3b30'; c.lineWidth = 2;  // the tiles searched for
+      (st.marks || []).forEach(t => { const a = Math.max(k, 7); c.strokeRect((t.col + 0.5) * k - a / 2, (t.row + 0.5) * k - a / 2, a, a); });
     }
 
     // ---------- viewer: a patch of the grid, or one of a card's first 8 previews ----------
