@@ -422,7 +422,8 @@
           <span class="nsel"></span>
           <button class="dl" title="One file after the other, into the folder you choose (where the browser allows it), else as ordinary browser downloads">Download selected</button>
           <button class="dir" title="Files are saved straight into this folder, without asking for each one. Click to choose another">Save to: choose folder…</button>
-          <button class="sh" title="A shell script with one curl line per file (always the whole ASDF files: curl cannot cut out the image)">curl script (ASDF)</button></div>
+          ${st.l3 ? `<button class="py" title="A Python script (nothing to install) that saves only the image and a header of each selected file, as FITS: a fraction of the download. Works for all files, also those that are only on MAST">Script: FITS, small (Python)</button>` : ''}
+          <button class="sh" title="A shell script with one curl line per file: STScI's whole ASDF files, with all arrays (errors, weights, context...)">Script: ASDF, whole (curl)</button></div>
           <div class="tools batchbar"><span>Batch select, filters:</span><span class="bf"></span><span class="wait">then click tiles to select them (click again to unselect)</span></div>
           <canvas class="map" title="The whole field, a dot per tile; the blue box is the part shown below, a red square the tile searched for. Click or drag to move there"></canvas>
           <div class="grid"></div><p class="wait">${st.l3 ? "North up, east left, as on the sky; each box is a 4.6' tile (skycell). Where STScI reprocessed a tile (pipeline 1.2.0), that version is shown; older previews (east right) are mirrored to match."
@@ -444,6 +445,7 @@
           e.preventDefault(); e.stopPropagation(); batchClick(div, st, a.dataset.cell);
         });
         p.querySelector('.sh').addEventListener('click', () => scriptSel(st));
+        if (st.l3) p.querySelector('.py').addEventListener('click', () => fitsScript(st));
         // overview map: a click or drag centers the grid there
         const m = p.querySelector('canvas.map'), g = p.querySelector('.grid');
         const goMap = e => { if (e.type === 'pointermove' && !e.buttons) return; const b = m.getBoundingClientRect(), k = st.mapK;
@@ -907,13 +909,25 @@
         setTimeout(() => { if (!BUSY) toast(''); }, 12000); throw e;
       }
     }
+    const noneSel = () => alert('Select files first (Batch select, Select all in filter, or the boxes in a tile).');
+    function saveText(text, name) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+      a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
     function scriptSel(st) {
       const files = selFiles(st), d = DATA[st.level];
-      if (!files.length) return alert('Select files first (Batch select, Select all in filter, or the boxes in a tile).');
-      const sh = `#!/bin/sh\n# ${files.length} Roman level-${st.level} ${d.what} files (ASDF), ${d.size} each. Credit: NASA, STScI.\n# Run it in the folder the files should go to: sh roman_download.sh (run it again to resume)\n` +
-        files.map(([url, name]) => `curl -f -L -C - -o ${name} '${url}'`).join('\n') + '\n';
-      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([sh], { type: 'text/plain' }));
-      a.download = 'roman_download.sh'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      if (!files.length) return noneSel();
+      saveText(`#!/bin/sh\n# ${files.length} Roman level-${st.level} ${d.what} files (ASDF), ${d.size} each. Credit: NASA, STScI.\n# Run it in the folder the files should go to: sh roman_download.sh (run it again to resume)\n` +
+        files.map(([url, name]) => `curl -f -L -C - -o ${name} '${url}'`).join('\n') + '\n', 'roman_download.sh');
+    }
+    async function fitsScript(st) {  // roman_fits.py with the list of the selected files in it
+      const files = selFiles(st);
+      if (!files.length) return noneSel();
+      try {
+        const res = await fetch('roman_fits.py', { cache: 'no-cache' }); if (!res.ok) throw new Error(res.status);
+        saveText((await res.text()).replace('@FILES@', () => files.map(f => f[0]).join('\n')), 'roman_fits.py');
+        toast(`roman_fits.py: ${files.length} file${files.length > 1 ? 's' : ''}. Run it in the folder for the images: python3 roman_fits.py`); setTimeout(() => { if (!BUSY) toast(''); }, 12000);
+      } catch (e) { toast('The script could not be loaded; reload the page to try again.'); setTimeout(() => toast(''), 6000); }
     }
 
     // ---------- render the page from the address ----------
