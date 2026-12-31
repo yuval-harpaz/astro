@@ -609,3 +609,5 @@ NAME-FORNAX-H3,2026-12-30 13:00:45.000,iflf15gaq_drc.fits;iflf15g9q_drc.fits;ifl
 NGC-1399,2026-12-30 23:41:10.000,ifey03010_drc.fits;ifey02010_drc.fits;ifey02020_drc.fits;ifey01020_drc.fits;ifey01010_drc.fits,f275w,,skip: UV only
 DW1240P3216,2026-12-31 05:20:02.000,jfmy0a010_drc.fits;jfmy0a020_drc.fits,f814w;f606w,,skip: no named objects
 182,2026-12-31 04:04:24.000,ifev5bmzq_drz.fits,f160w,,skip: no named objects
+IC-10-EAST,2026-12-31 12:06:53.000,jfcpcm020_drc.fits;jfcpcm010_drc.fits,f814w;f606w,IC 10,https://bsky.app/profile/astrobothst.bsky.social/post/3n5yddlmhjl2p
+IC-10-EAST,2026-12-31 08:50:05.000,ifcpcm040_drz.fits;ifcpcm030_drz.fits,f160w;f125w,IC 10,https://bsky.app/profile/astrobothst.bsky.social/post/3n5yde3jlsc2u
