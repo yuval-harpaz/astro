@@ -612,3 +612,5 @@ DW1240P3216,2026-12-31 05:20:02.000,jfmy0a010_drc.fits;jfmy0a020_drc.fits,f814w;
 IC-10-EAST,2026-12-31 12:06:53.000,jfcpcm020_drc.fits;jfcpcm010_drc.fits,f814w;f606w,IC 10,https://bsky.app/profile/astrobothst.bsky.social/post/3n5yddlmhjl2p
 IC-10-EAST,2026-12-31 08:50:05.000,ifcpcm040_drz.fits;ifcpcm030_drz.fits,f160w;f125w,IC 10,https://bsky.app/profile/astrobothst.bsky.social/post/3n5yde3jlsc2u
 NGC-1399,2027-01-01 03:33:03.000,ifey03020_drc.fits;ifey04010_drc.fits;ifey03010_drc.fits;ifey02010_drc.fits;ifey02020_drc.fits;ifey01020_drc.fits;ifey01010_drc.fits,f275w,,skip: UV only
+TDE2025ABCR,2027-01-01 12:25:12.000,ifo901010_drc.fits,f625w,LEDA 174145,https://bsky.app/profile/astrobothst.bsky.social/post/3n627s37pqk26
+NGC-1399,2027-01-01 05:19:39.000,ifey04020_drc.fits;ifey03020_drc.fits;ifey04010_drc.fits;ifey03010_drc.fits;ifey02010_drc.fits;ifey02020_drc.fits;ifey01020_drc.fits;ifey01010_drc.fits,f275w,,skip: UV only
